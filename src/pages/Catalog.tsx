@@ -90,9 +90,6 @@ export default function Catalog() {
           <h1 className="text-2xl font-bold tracking-tight text-white">
             Catálogo & Lista de Preços
           </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Cadastro de produtos, peças de reposição e mão de obra de serviços com preços padrão
-          </p>
         </div>
 
         <Button
@@ -143,7 +140,7 @@ export default function Catalog() {
                 </Label>
                 <Input
                   required
-                  placeholder="Ex: Filtro de Ar Split Antibactéria"
+                  placeholder="Ex: Painel Evaporativo (Colméia) Celdek 7090"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   className="bg-slate-900 border-slate-700 text-xs text-white"
@@ -159,8 +156,8 @@ export default function Catalog() {
                     className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
                   >
                     <option value="part">Peça de Reposição</option>
-                    <option value="product">Produto / Gás</option>
-                    <option value="service">Serviço / PMOC</option>
+                    <option value="product">Produto / Insumo</option>
+                    <option value="service">Serviço / Mão de Obra</option>
                   </select>
                 </div>
                 <div className="space-y-1">

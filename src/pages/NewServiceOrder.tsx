@@ -118,7 +118,7 @@ export default function NewServiceOrder() {
             </Label>
             <Input
               required
-              placeholder="Ex: Manutenção Preventiva e Higienização de Split"
+              placeholder="Ex: Manutenção Preventiva e Higienização de Climatizador"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               className="bg-slate-900 border-slate-700 text-xs text-white"
@@ -189,7 +189,7 @@ export default function NewServiceOrder() {
                 onChange={(e) => setServiceType(e.target.value as ServiceType)}
                 className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
               >
-                <option value="preventive">Preventiva (PMOC)</option>
+                <option value="preventive">Preventiva</option>
                 <option value="corrective">Corretiva</option>
                 <option value="installation">Instalação</option>
                 <option value="inspection">Vistoria / Laudo</option>

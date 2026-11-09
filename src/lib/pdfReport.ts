@@ -126,7 +126,7 @@ export function generateReportPrintWindow(data: ServiceReportData) {
       <div class="header-bar">
         <div>
           <h1 style="margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em;">CLIMATIZADORES PERFERRO</h1>
-          <p style="margin: 4px 0 0; font-size: 12px; opacity: 0.9;">Relatório Técnico de Execução e Manutenção em Climatização</p>
+          <p style="margin: 4px 0 0; font-size: 12px; opacity: 0.9;">Relatório Técnico de Execução e Manutenção de Climatizadores Evaporativos</p>
         </div>
         <div style="text-align: right;">
           <div class="accent-pill">${order.order_number}</div>
@@ -151,7 +151,7 @@ export function generateReportPrintWindow(data: ServiceReportData) {
             <div class="section-title">Equipamento</div>
             <div style="font-size: 13px; font-weight: 700;">${equipment?.name || order.expand?.equipment_id?.name || 'Não especificado'}</div>
             <div style="font-size: 11px; color: #64748b;">Tag: <strong>${equipment?.code || '-'}</strong></div>
-            <div style="font-size: 11px; color: #64748b;">Tipo: ${equipment?.type || '-'} (${equipment?.capacity_btu || '-'})</div>
+           <div style="font-size: 11px; color: #64748b;">Tipo: ${equipment?.type || '-'}${equipment?.capacity_btu ? ` (${equipment.capacity_btu} m³/h)` : ''}</div>
             <div style="font-size: 11px; color: #64748b;">Local: ${equipment?.location_area || '-'}</div>
           </div>
           ${
@@ -248,9 +248,9 @@ export function generateReportPrintWindow(data: ServiceReportData) {
       </div>
 
       <div style="margin-top: 28px; text-align: center; font-size: 10px; color: #94a3b8; border-top: 1px solid #f1f5f9; padding-top: 8px;">
-        Relatório gerado eletronicamente pelo Sistema de Gestão de Equipe Perferro Climatização.
-        Escaneie o QR Code do equipamento para consultar o histórico completo de manutenções.
-      </div>
+       Relatório gerado eletronicamente pelo Sistema de Gestão de Equipe Perferro Climatizadores.
+       Escaneie o QR Code do equipamento para consultar o histórico completo de manutenções.
+     </div>
     </body>
     </html>
   `

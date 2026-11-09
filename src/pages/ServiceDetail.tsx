@@ -25,8 +25,8 @@ import {
   Printer,
   QrCode,
   PlayCircle,
+  PauseCircle,
   CheckCircle2,
-  AlertTriangle,
   User as UserIcon,
   MapPin,
   ExternalLink,
@@ -84,8 +84,33 @@ export default function ServiceDetail() {
     load()
   }, [id])
 
+  // Serviço finalizado é imutável para técnicos: só o administrador pode alterar
+  const finishedLocked = order?.status === 'finished' && !isAdmin
+
+  // Pausar / Retomar: técnico pausa quando não consegue terminar no dia
+  const handlePauseResume = async () => {
+    if (!order) return
+    const pausing = order.status !== 'paused'
+    try {
+      const updated = await serviceOrdersService.update(order.id, {
+        status: pausing ? 'paused' : 'in_progress',
+      })
+      setOrder(updated)
+      setStatus(updated.status)
+      toast.success(pausing ? 'Serviço pausado. Pode ser retomado outro dia.' : 'Serviço retomado!')
+    } catch (err) {
+      toast.error('Erro ao atualizar o estado do serviço.')
+    }
+  }
+
   const handleSave = async () => {
     if (!id || !order) return
+    if (finishedLocked) {
+      toast.error(
+        'Este serviço está Finalizado: somente o administrador pode alterar o estado ou o relatório.',
+      )
+      return
+    }
     setSaving(true)
     try {
       const updated = await serviceOrdersService.update(id, {
@@ -191,13 +216,15 @@ export default function ServiceDetail() {
                   status === 'finished'
                     ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                     : status === 'in_progress'
-                      ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                      : status === 'delayed'
-                        ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                        : 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
+                      ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
+                      : status === 'paused'
+                        ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                        : status === 'delayed'
+                          ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                          : 'bg-slate-500/20 text-slate-300 border border-slate-500/30'
                 }
               >
-                {status.toUpperCase()}
+                {status === 'paused' ? 'PAUSADO' : status.toUpperCase()}
               </Badge>
             </div>
             <h1 className="text-xl font-bold text-white">{order.title}</h1>
@@ -205,8 +232,25 @@ export default function ServiceDetail() {
 
           <div className="flex items-center gap-2">
             <Button
+              onClick={handlePauseResume}
+              disabled={saving || finishedLocked}
+              className="border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs h-9"
+            >
+              {order.status === 'paused' ? (
+                <>
+                  <PlayCircle className="w-3.5 h-3.5 mr-1.5" />
+                  Retomar
+                </>
+              ) : (
+                <>
+                  <PauseCircle className="w-3.5 h-3.5 mr-1.5" />
+                  Pausar
+                </>
+              )}
+            </Button>
+            <Button
               onClick={handleSave}
-              disabled={saving}
+              disabled={saving || finishedLocked}
               className="bg-[#314366] hover:bg-[#25344f] text-white text-xs h-9 border border-slate-700"
             >
               <Save className="w-3.5 h-3.5 mr-1.5" />
@@ -226,6 +270,7 @@ export default function ServiceDetail() {
             >
               <option value="open">Aberto</option>
               <option value="in_progress">Executando</option>
+              <option value="paused">Pausado</option>
               <option value="finished">Finalizado</option>
               <option value="delayed">Atrasado</option>
               <option value="canceled">Cancelado</option>
@@ -370,7 +415,7 @@ export default function ServiceDetail() {
                   {order.expand.equipment_id.brand || '-'})
                 </div>
                 <div className="text-slate-400">
-                  Capacidade: {order.expand.equipment_id.capacity_btu || '-'}
+                  Vazão de ar: {order.expand.equipment_id.capacity_btu || '-'}
                 </div>
                 <div className="text-slate-400">
                   Local: {order.expand.equipment_id.location_area || '-'}

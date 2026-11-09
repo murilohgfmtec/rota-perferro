@@ -31,52 +31,54 @@ import {
   PackageCheck,
   AlertCircle,
   Loader2,
+  PauseCircle,
+  PlayCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-// Standard checklist for HVAC (climatização) PMOC / Corretiva
+// Checklist padrão de manutenção de climatizador evaporativo
 const DEFAULT_CHECKLIST: ChecklistItem[] = [
   {
-    question: 'Limpeza e higienização química da serpentina / aletas',
+    question: 'Inspeção e higienização do painel evaporativo / colméia',
     isOk: true,
-    answer: 'Conforme',
+    answer: 'Painel limpo e saturado uniformemente',
   },
   {
-    question: 'Lavagem da bandeja de condensado e desobstrução do dreno',
+    question: 'Verificação da bomba d\u2019água e da circulação de água',
     isOk: true,
-    answer: 'Livre e desobstruído',
+    answer: 'Bomba operando com vazão nominal',
   },
   {
-    question: 'Troca ou higienização do elemento filtrante de ar',
+    question: 'Limpeza do distribuidor de água sobre o painel',
     isOk: true,
-    answer: 'Filtro limpo',
+    answer: 'Distribuidor limpo e sem obstrução',
   },
   {
-    question: 'Medição da pressão de sucção/descarga do refrigerante',
+    question: 'Limpeza do tanque e do filtro de água (drenagem e reenchimento)',
     isOk: true,
-    answer: 'Pressão dentro da faixa ideal',
+    answer: 'Tanque higienizado e água limpa',
   },
   {
-    question: 'Verificação da corrente elétrica do compressor (A)',
+    question: 'Verificação do ventilador, correias e rotação do motor',
     isOk: true,
-    answer: 'Corrente nominal de placa',
+    answer: 'Rotação nominal e sem vibração',
   },
   {
-    question: 'Teste de aperto dos bornes elétricos e comando',
+    question: 'Verificação do dreno e da válvula de sangria (purga)',
     isOk: true,
-    answer: 'Apertados e sem oxidação',
+    answer: 'Dreno livre, purga regulada',
   },
   {
-    question: 'Inspeção de ruídos mecânicos, vibrações ou vazamentos',
+    question: 'Nivelamento do equipamento e aperto dos bornes elétricos',
     isOk: true,
-    answer: 'Silencioso e sem anomalias',
+    answer: 'Nivelado, conexões firmes e sem oxidação',
   },
 ]
 
 export default function ExecuteService() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { user } = useAuth()
+  const { user, isAdmin } = useAuth()
 
   const [order, setOrder] = useState<ServiceOrder | null>(null)
   const [existingReport, setExistingReport] = useState<ServiceReport | null>(null)
@@ -190,6 +192,13 @@ export default function ExecuteService() {
   // Submit and finalize report
   const handleFinalizeReport = async (markFinished: boolean = true) => {
     if (!order || !id) return
+    // Serviço finalizado é imutável para técnicos: só o administrador pode alterar
+    if (order.status === 'finished' && !isAdmin) {
+      toast.error(
+        'Este serviço está Finalizado: somente o administrador pode alterar o estado ou o relatório.',
+      )
+      return
+    }
     setSubmitting(true)
 
     try {
@@ -260,6 +269,24 @@ export default function ExecuteService() {
     )
   }
 
+  // Serviço finalizado: apenas administrador pode alterar estado ou relatório
+  const finishedLocked = order.status === 'finished' && !isAdmin
+
+  // Pausar / Retomar: técnico pausa quando não consegue terminar no dia
+  const handlePauseResume = async () => {
+    if (!order) return
+    const pausing = order.status !== 'paused'
+    try {
+      const updated = await serviceOrdersService.update(order.id, {
+        status: pausing ? 'paused' : 'in_progress',
+      })
+      setOrder(updated)
+      toast.success(pausing ? 'Serviço pausado. Você pode retomar outro dia.' : 'Serviço retomado!')
+    } catch (err) {
+      toast.error('Erro ao atualizar o estado do serviço.')
+    }
+  }
+
   return (
     <div className="max-w-4xl mx-auto space-y-6">
       {/* Top Header */}
@@ -278,8 +305,28 @@ export default function ExecuteService() {
           <Button
             type="button"
             variant="outline"
+            onClick={handlePauseResume}
+            disabled={submitting || finishedLocked}
+            className="border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs h-9"
+          >
+            {order.status === 'paused' ? (
+              <>
+                <PlayCircle className="w-4 h-4 mr-1.5" />
+                Retomar Serviço
+              </>
+            ) : (
+              <>
+                <PauseCircle className="w-4 h-4 mr-1.5" />
+                Pausar Serviço
+              </>
+            )}
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
             onClick={() => handleFinalizeReport(false)}
-            disabled={submitting}
+            disabled={submitting || finishedLocked}
             className="border-slate-700 bg-slate-800 text-slate-200 text-xs h-9"
           >
             <Save className="w-4 h-4 mr-1.5" />
@@ -289,7 +336,7 @@ export default function ExecuteService() {
           <Button
             type="button"
             onClick={() => handleFinalizeReport(true)}
-            disabled={submitting}
+            disabled={submitting || finishedLocked}
             className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
           >
             {submitting ? (
@@ -303,6 +350,22 @@ export default function ExecuteService() {
           </Button>
         </div>
       </div>
+
+      {finishedLocked && (
+        <div className="bg-rose-950/30 border border-rose-900/50 rounded-2xl p-4 flex items-center gap-3 text-xs text-rose-300">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          Este serviço está <strong>Finalizado</strong>: somente o administrador pode alterar o
+          estado ou o relatório.
+        </div>
+      )}
+
+      {order.status === 'paused' && !finishedLocked && (
+        <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex items-center gap-3 text-xs text-amber-300">
+          <PauseCircle className="w-4 h-4 shrink-0" />
+          Serviço <strong>Pausado</strong>: o trabalho pode ser retomado outro dia sem perder o
+          relatório preenchido.
+        </div>
+      )}
 
       {/* Service Order Banner */}
       <div className="bg-[#121926] border border-slate-800 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -367,7 +430,7 @@ export default function ExecuteService() {
                   </span>
                 </div>
                 <Input
-                  placeholder="Ex: Leitura de 125 PSI / Limpeza realizada com detergente neutro..."
+                  placeholder="Ex: Vazão de 6.000 m³/h / Colméia trocada e higienizada..."
                   value={item.answer || ''}
                   onChange={(e) => handleChecklistAnswerChange(index, e.target.value)}
                   className="bg-slate-950 border-slate-700 text-xs text-slate-200 h-8 mt-1"
@@ -526,7 +589,7 @@ export default function ExecuteService() {
 
         <Textarea
           rows={4}
-          placeholder="Ex: Realizada higienização com aplicação de bactericida neutro. Equipamento operando em 21°C com delta T de 12°C. Recomendada substituição do isolamento térmico na próxima revisão."
+          placeholder="Ex: Realizada higienização da colméia e do tanque de água com produto bactericida neutro. Climatizador operando com vazão de 6.000 m³/h. Recomendada troca do painel evaporativo na próxima revisão."
           value={technicalSummary}
           onChange={(e) => setTechnicalSummary(e.target.value)}
           className="bg-slate-900 border-slate-700 text-xs text-slate-200 resize-none"
@@ -616,8 +679,28 @@ export default function ExecuteService() {
           <Button
             type="button"
             variant="outline"
+            onClick={handlePauseResume}
+            disabled={submitting || finishedLocked}
+            className="border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs h-10"
+          >
+            {order.status === 'paused' ? (
+              <>
+                <PlayCircle className="w-4 h-4 mr-1.5" />
+                Retomar
+              </>
+            ) : (
+              <>
+                <PauseCircle className="w-4 h-4 mr-1.5" />
+                Pausar
+              </>
+            )}
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
             onClick={() => handleFinalizeReport(false)}
-            disabled={submitting}
+            disabled={submitting || finishedLocked}
             className="border-slate-700 bg-slate-800 text-slate-200 text-xs h-10"
           >
             <Save className="w-4 h-4 mr-1.5" />
@@ -627,7 +710,7 @@ export default function ExecuteService() {
           <Button
             type="button"
             onClick={() => handleFinalizeReport(true)}
-            disabled={submitting}
+            disabled={submitting || finishedLocked}
             className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-bold text-xs h-10 px-6 shadow-lg shadow-[#81C64D]/25"
           >
             {submitting ? (

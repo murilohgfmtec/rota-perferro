@@ -200,12 +200,12 @@ export default function ClientDetail() {
                     onChange={(e) => setEqType(e.target.value)}
                     className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
                   >
-                    <option value="Split Hi-Wall">Split Hi-Wall</option>
-                    <option value="Cassete">Cassete</option>
-                    <option value="Piso Teto">Piso Teto</option>
-                    <option value="VRF Duto">VRF Duto</option>
-                    <option value="Chiller">Chiller</option>
-                    <option value="Multi-Split">Multi-Split</option>
+                    <option value="Climatizador Portátil">Climatizador Portátil</option>
+                    <option value="Climatizador Industrial">
+                      Climatizador Industrial (CP600–CP1500)
+                    </option>
+                    <option value="Climatizador de Parede">Climatizador de Parede</option>
+                    <option value="Climatizador de Duto">Climatizador de Duto</option>
                   </select>
                 </div>
               </div>
@@ -216,7 +216,7 @@ export default function ClientDetail() {
                 </Label>
                 <Input
                   required
-                  placeholder="Ex: Split Inverter Sala de Reunião 01"
+                  placeholder="Ex: Climatizador Industrial Galpão 01"
                   value={eqName}
                   onChange={(e) => setEqName(e.target.value)}
                   className="bg-slate-900 border-slate-700 text-xs text-white"
@@ -227,16 +227,16 @@ export default function ClientDetail() {
                 <div className="space-y-1">
                   <Label className="text-xs text-slate-300">Marca / Fabricante</Label>
                   <Input
-                    placeholder="Ex: Daikin / Carrier"
+                    placeholder="Ex: Master / Vortice"
                     value={eqBrand}
                     onChange={(e) => setEqBrand(e.target.value)}
                     className="bg-slate-900 border-slate-700 text-xs text-white"
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs text-slate-300">Capacidade Térmica</Label>
+                  <Label className="text-xs text-slate-300">Vazão de Ar (m³/h)</Label>
                   <Input
-                    placeholder="Ex: 24.000 BTU/h"
+                    placeholder="Ex: 6000"
                     value={eqBtu}
                     onChange={(e) => setEqBtu(e.target.value)}
                     className="bg-slate-900 border-slate-700 text-xs text-white"
@@ -335,7 +335,8 @@ export default function ClientDetail() {
                     <h3 className="text-sm font-bold text-white leading-tight">{eq.name}</h3>
 
                     <div className="text-slate-400">
-                      Marca/Capacidade: {eq.brand || '-'} ({eq.capacity_btu || '-'})
+                      Marca/Vazão: {eq.brand || '-'} (
+                      {eq.capacity_btu ? `${eq.capacity_btu} m³/h` : '-'})
                     </div>
                     <div className="text-slate-400">
                       Local: <strong className="text-slate-200">{eq.location_area || '-'}</strong>

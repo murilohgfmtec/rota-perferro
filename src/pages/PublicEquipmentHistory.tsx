@@ -102,7 +102,7 @@ export default function PublicEquipmentHistory() {
                 CLIMATIZADORES PERFERRO
               </div>
               <div className="text-[11px] uppercase tracking-wider text-[#81C64D] font-semibold">
-                Certificado Digital de Manutenção & PMOC
+                Certificado Digital de Manutenção
               </div>
             </div>
           </div>
@@ -153,9 +153,11 @@ export default function PublicEquipmentHistory() {
             </div>
             <div className="bg-slate-900/60 p-3 rounded-xl border border-slate-800">
               <span className="text-slate-500 block text-[10px] uppercase font-semibold">
-                Capacidade
+                Vazão de Ar
               </span>
-              <span className="text-white font-medium">{equipment.capacity_btu || '-'}</span>
+              <span className="text-white font-medium">
+                {equipment.capacity_btu ? `${equipment.capacity_btu} m³/h` : '-'}
+              </span>
             </div>
             <div className="bg-slate-900/60 p-3 rounded-xl border border-slate-800">
               <span className="text-slate-500 block text-[10px] uppercase font-semibold">
@@ -275,7 +277,7 @@ export default function PublicEquipmentHistory() {
 
         {/* Public Footer */}
         <div className="text-center text-xs text-slate-500 pt-6 border-t border-slate-800/60">
-          Perferro Climatização • Sistema de Histórico e Auditoria Pública de Ar Condicionado
+          Perferro Climatizadores • Histórico Público de Manutenções do Climatizador
         </div>
       </div>
     </div>
