@@ -55,15 +55,18 @@ export function DayHourGrid({
         })
         const isDropTarget = isAdmin
         return (
-          <div key={hourMin} className="flex gap-2 border-b border-slate-800/70 last:border-b-0">
-            <div className="w-14 text-right pr-1 pt-2.5 text-[10px] font-mono text-slate-400 shrink-0">
+          <div
+            key={hourMin}
+            className="flex gap-1.5 sm:gap-2 border-b border-slate-800/70 last:border-b-0"
+          >
+            <div className="w-10 sm:w-14 text-right pr-1 pt-2.5 text-[10px] font-mono text-slate-400 shrink-0">
               {label}
             </div>
             <div
               onDragOver={isDropTarget ? onDragOver : undefined}
               onDrop={isDropTarget ? (e) => onDrop(e, selectedDayIso, label) : undefined}
               onClick={isAdmin ? () => onNewOrderAt(selectedDayIso, hourMin) : undefined}
-              className={`flex-1 min-h-[52px] rounded-lg p-1.5 flex flex-wrap gap-1.5 content-start transition-colors ${
+              className={`flex-1 min-w-0 min-h-[52px] rounded-lg p-1.5 flex flex-col sm:flex-row sm:flex-wrap gap-1.5 content-start transition-colors ${
                 isAdmin
                   ? 'border border-dashed border-slate-800 hover:border-[#81C64D]/60 hover:bg-slate-900/40 cursor-pointer'
                   : 'border border-transparent'
@@ -111,7 +114,7 @@ function OrderChip({
         e.stopPropagation()
         onNavigate(`/servicos/${order.id}`)
       }}
-      className={`p-2 rounded-lg border ${cfg.border} ${cfg.bg} hover:brightness-110 transition-all text-left space-y-0.5 shadow-sm min-w-[190px] max-w-[260px] ${
+      className={`p-2 rounded-lg border ${cfg.border} ${cfg.bg} hover:brightness-110 transition-all text-left space-y-0.5 shadow-sm w-full sm:w-auto sm:min-w-[190px] sm:max-w-[260px] ${
         isAdmin ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
       }`}
     >

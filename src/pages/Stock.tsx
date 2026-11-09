@@ -112,10 +112,6 @@ export default function Stock() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Controle de Estoque</h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Gestão de peças e materiais por equipe (geral) e estoque móvel no veículo de cada
-            técnico
-          </p>
         </div>
 
         <Button

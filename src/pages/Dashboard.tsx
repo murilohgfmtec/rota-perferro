@@ -212,14 +212,11 @@ export default function Dashboard() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
-            <span>Painel Operacional</span>
+            <span>Dashboard</span>
             <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#81C64D]/20 text-[#81C64D] border border-[#81C64D]/30 font-semibold">
               Ao Vivo
             </span>
           </h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Agendamentos, controle de campo e reagendamento interativo por arrastar e soltar
-          </p>
         </div>
 
         <div className="flex items-center gap-2">
@@ -234,7 +231,7 @@ export default function Dashboard() {
       </div>
 
       {/* KPI Counters */}
-      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
         <div className="bg-[#121926] border border-slate-800 rounded-xl p-3">
           <div className="text-[11px] text-slate-400 font-medium">Total de Ordens</div>
           <div className="text-xl font-bold text-white mt-1">{totalCount}</div>
@@ -322,16 +319,17 @@ export default function Dashboard() {
           </div>
 
           {/* Status & Tech Filters */}
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
             {/* Status pills */}
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
-              className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+              className="flex-1 min-w-[130px] bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D] h-9"
             >
               <option value="all">Todos os Estados</option>
               <option value="open">Aberto</option>
               <option value="in_progress">Executando</option>
+              <option value="paused">Pausado</option>
               <option value="finished">Finalizado</option>
               <option value="delayed">Atrasado</option>
               <option value="canceled">Cancelado</option>
@@ -341,7 +339,7 @@ export default function Dashboard() {
             <select
               value={filterTech}
               onChange={(e) => setFilterTech(e.target.value)}
-              className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-1.5 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+              className="flex-1 min-w-[130px] bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D] h-9"
             >
               <option value="all">Todos os Técnicos</option>
               {technicians.map((t) => (
@@ -353,8 +351,16 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Drag Hint */}
-        <div className="flex items-center gap-2 text-[11px] text-slate-400 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-800">
+        {/* Drag Hint — dica de arrastar só faz sentido em desktop (mouse); no mobile, toque */}
+        <div className="flex sm:hidden items-center gap-2 text-[11px] text-slate-400 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-800">
+          <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#81C64D]" />
+          <span>
+            <strong>Dica:</strong> deslize a semana para o lado e toque em um dia para ver a grade
+            de horas.
+            {isAdmin ? ' No desktop, arraste uma ordem para reagendar.' : ''}
+          </span>
+        </div>
+        <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-400 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-800">
           <Sparkles className="w-3.5 h-3.5 text-[#81C64D]" />
           <span>
             {isAdmin ? (
@@ -371,9 +377,11 @@ export default function Dashboard() {
           </span>
         </div>
 
-        {/* Content: weekly grid or daily hour grid */}
+        {/* Content: weekly grid or daily hour grid.
+            Mobile: rolagem horizontal com snap por dia + botões de navegação de dia,
+            para não depender de drag (que é exclusivo do admin/desktop). */}
         {view === 'week' && (
-          <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
+          <div className="flex md:grid md:grid-cols-7 gap-3 overflow-x-auto md:overflow-visible pb-2 md:pb-0 -mx-1 px-1 md:mx-0 md:px-0 snap-x snap-mandatory scroll-smooth">
             {weekDays.map((day) => {
               const dayOrders = filteredOrders.filter((o) => o.scheduled_date === day.iso)
 
@@ -382,7 +390,7 @@ export default function Dashboard() {
                   key={day.iso}
                   onDragOver={handleDragOver}
                   onDrop={(e) => handleDrop(e, day.iso)}
-                  className={`min-h-[380px] flex flex-col rounded-xl border p-2.5 transition-colors ${
+                  className={`min-h-[280px] md:min-h-[380px] w-[85vw] sm:w-[230px] md:w-auto max-w-[300px] shrink-0 md:shrink snap-start flex flex-col rounded-xl border p-2.5 transition-colors ${
                     day.isToday
                       ? 'bg-[#1b263b]/70 border-[#81C64D]/50 shadow-sm shadow-[#81C64D]/10'
                       : 'bg-[#0f1624] border-slate-800/80 hover:border-slate-700'
@@ -395,8 +403,8 @@ export default function Dashboard() {
                     className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800 w-full text-left hover:opacity-80 transition-opacity"
                   >
                     <div className="flex items-baseline gap-1.5">
-                      <span className="font-extrabold text-sm text-white">{day.dayNumber}</span>
-                      <span className="text-[11px] font-medium text-slate-400">{day.dayName}</span>
+                      <span className="font-extrabold text-base text-white">{day.dayNumber}</span>
+                      <span className="text-xs font-medium text-slate-400">{day.dayName}</span>
                     </div>
                     <div className="flex items-center gap-1.5">
                       {day.isToday && (
@@ -448,7 +456,7 @@ export default function Dashboard() {
                               <span>{order.expand?.client_id?.name || 'Cliente'}</span>
                             </div>
 
-                            <div className="pt-1 border-t border-white/10 flex items-center justify-between text-[10px] text-slate-400">
+                            <div className="pt-1.5 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
                               <span className="flex items-center gap-1">
                                 <Clock className="w-3 h-3 text-slate-400" />
                                 {order.scheduled_time || 'Horário livre'}

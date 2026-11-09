@@ -91,9 +91,6 @@ export default function Technicians() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Equipe de Técnicos</h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Cadastro de técnicos de campo, identificação de veículos e login individual para OS
-          </p>
         </div>
 
         <Button
