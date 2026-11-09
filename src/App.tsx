@@ -15,6 +15,7 @@ import ClientDetail from './pages/ClientDetail'
 import Catalog from './pages/Catalog'
 import Stock from './pages/Stock'
 import Technicians from './pages/Technicians'
+import Settings from './pages/Settings'
 import PublicEquipmentHistory from './pages/PublicEquipmentHistory'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
@@ -64,6 +65,7 @@ const App = () => (
             <Route path="/catalogo" element={<Catalog />} />
             <Route path="/estoques" element={<Stock />} />
             <Route path="/tecnicos" element={<Technicians />} />
+            <Route path="/configuracoes" element={<Settings />} />
           </Route>
 
           <Route path="*" element={<NotFound />} />

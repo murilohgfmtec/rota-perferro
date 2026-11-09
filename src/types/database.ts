@@ -116,11 +116,40 @@ export interface ServiceOrder {
   }
 }
 
+// Tipos de resposta do questionário personalizado criado no painel de Configurações
+export type QuestionType = 'check' | 'text' | 'single' | 'multiple' | 'number'
+
 export interface ChecklistItem {
   question: string
   answer?: string
   notes?: string
   isOk?: boolean
+  // Preenchidos quando a pergunta vem do questionário personalizado (painel de Configurações)
+  type?: QuestionType
+  options?: string[]
+  required?: boolean
+}
+
+export interface QuestionnaireQuestion {
+  question: string
+  type: QuestionType
+  options?: string[]
+  required?: boolean
+}
+
+// Template de questionário por tipo de serviço ('*' = padrão para todas as OS)
+export interface QuestionnaireTemplate {
+  id: string
+  name: string
+  service_type?: string
+  active?: boolean
+  questions?: QuestionnaireQuestion[]
+  created_by?: string
+  created?: string
+  updated?: string
+  expand?: {
+    created_by?: User
+  }
 }
 
 export interface UsedItem {

@@ -7,6 +7,7 @@ import {
   Box,
   Layers,
   UserCog,
+  Settings,
   LogOut,
   Wrench,
   Shield,
@@ -44,6 +45,7 @@ export default function Layout() {
     { to: '/catalogo', label: 'Catálogo de Preços', icon: Box },
     { to: '/estoques', label: 'Controle de Estoque', icon: Layers },
     ...(isAdmin ? [{ to: '/tecnicos', label: 'Equipe de Técnicos', icon: UserCog }] : []),
+    ...(isAdmin ? [{ to: '/configuracoes', label: 'Configurações', icon: Settings }] : []),
   ]
 
   return (

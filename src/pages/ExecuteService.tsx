@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { SignaturePad } from '@/components/SignaturePad'
-import { generateReportPrintWindow } from '@/lib/pdfReport'
+import { questionnaireService } from '@/services/questionnaire'
 import {
   ArrowLeft,
   CheckCircle2,
@@ -36,7 +36,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
-// Checklist padrão de manutenção de climatizador evaporativo
+// Checklist padrão de manutenção de climatizador evaporativo (usado quando
+// não há questionário personalizado criado no painel de Configurações)
 const DEFAULT_CHECKLIST: ChecklistItem[] = [
   {
     question: 'Inspeção e higienização do painel evaporativo / colméia',
@@ -89,6 +90,7 @@ export default function ExecuteService() {
   // Form execution state
   const [startedAt, setStartedAt] = useState('')
   const [completedAt, setCompletedAt] = useState('')
+  const [questionnaireName, setQuestionnaireName] = useState<string | null>(null)
   const [checklist, setChecklist] = useState<ChecklistItem[]>(DEFAULT_CHECKLIST)
   const [usedItems, setUsedItems] = useState<UsedItem[]>([])
   const [technicalSummary, setTechnicalSummary] = useState('')
@@ -108,6 +110,23 @@ export default function ExecuteService() {
         setLoading(true)
         const ord = await serviceOrdersService.getById(id)
         setOrder(ord)
+
+        // Questionário personalizado do painel de Configurações (se houver
+        // um ativo para o tipo de serviço, ou o padrão geral '*'):
+        // passa a substituir o checklist padrão evaporativo.
+        const tpl = await questionnaireService.resolveForServiceType(ord.service_type)
+        if (tpl && tpl.questions && tpl.questions.length > 0) {
+          setQuestionnaireName(tpl.name)
+          setChecklist(
+            tpl.questions.map((q) => ({
+              question: q.question,
+              type: q.type,
+              options: q.options,
+              required: q.required,
+              isOk: q.type === 'check' ? true : undefined,
+            })),
+          )
+        }
 
         // Find existing report
         const rep = await serviceReportsService.getByServiceOrder(id)
@@ -413,63 +432,126 @@ export default function ExecuteService() {
           </div>
         </div>
 
+        {questionnaireName && (
+          <div className="text-[11px] text-[#81C64D] bg-[#81C64D]/10 border border-[#81C64D]/30 rounded-lg px-3 py-2">
+            Questionário personalizado aplicado: <strong>{questionnaireName}</strong> (criado no
+            painel de Configurações do administrador)
+          </div>
+        )}
         <div className="space-y-3">
-          {checklist.map((item, index) => (
-            <div
-              key={index}
-              className={`p-3.5 rounded-xl border transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-                item.isOk !== false
-                  ? 'bg-slate-900/60 border-slate-800'
-                  : 'bg-rose-950/20 border-rose-900/50'
-              }`}
-            >
-              <div className="flex-1 space-y-1">
-                <div className="text-xs font-semibold text-slate-100 flex items-center gap-2">
-                  <span>
-                    {index + 1}. {item.question}
-                  </span>
+          {checklist.map((item, index) => {
+            const isCheck = (item.type || 'check') === 'check'
+            return (
+              <div
+                key={index}
+                className={`p-3.5 rounded-xl border transition-colors flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${
+                  isCheck && item.isOk === false
+                    ? 'bg-rose-950/20 border-rose-900/50'
+                    : 'bg-slate-900/60 border-slate-800'
+                }`}
+              >
+                <div className="flex-1 space-y-1">
+                  <div className="text-xs font-semibold text-slate-100 flex items-center gap-2">
+                    <span>
+                      {index + 1}. {item.question}
+                      {item.required && <span className="text-rose-400 ml-0.5">*</span>}
+                    </span>
+                  </div>
+
+                  {isCheck ? (
+                    <Input
+                      placeholder="Ex: Vazão de 6.000 m³/h / Colméia trocada e higienizada..."
+                      value={item.answer || ''}
+                      onChange={(e) => handleChecklistAnswerChange(index, e.target.value)}
+                      className="bg-slate-950 border-slate-700 text-xs text-slate-200 h-8 mt-1"
+                    />
+                  ) : item.type === 'single' || item.type === 'multiple' ? (
+                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                      {(item.options || []).filter(Boolean).map((opt) => {
+                        const selected =
+                          item.type === 'single'
+                            ? item.answer === opt
+                            : (item.answer || '').split('|').filter(Boolean).includes(opt)
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => {
+                              if (item.type === 'single') {
+                                handleChecklistAnswerChange(index, selected ? '' : opt)
+                              } else {
+                                const cur = (item.answer || '').split('|').filter(Boolean)
+                                const next = selected ? cur.filter((v) => v !== opt) : [...cur, opt]
+                                handleChecklistAnswerChange(index, next.join('|'))
+                              }
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                              selected
+                                ? 'bg-[#81C64D] text-[#121926] border-[#81C64D]'
+                                : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : item.type === 'number' ? (
+                    <Input
+                      type="number"
+                      inputMode="decimal"
+                      placeholder="Informe o valor / leitura"
+                      value={item.answer || ''}
+                      onChange={(e) => handleChecklistAnswerChange(index, e.target.value)}
+                      className="bg-slate-950 border-slate-700 text-xs text-slate-200 h-8 mt-1"
+                    />
+                  ) : (
+                    <Textarea
+                      rows={2}
+                      placeholder="Escreva a resposta..."
+                      value={item.answer || ''}
+                      onChange={(e) => handleChecklistAnswerChange(index, e.target.value)}
+                      className="bg-slate-950 border-slate-700 text-xs text-slate-200 resize-none mt-1"
+                    />
+                  )}
                 </div>
-                <Input
-                  placeholder="Ex: Vazão de 6.000 m³/h / Colméia trocada e higienizada..."
-                  value={item.answer || ''}
-                  onChange={(e) => handleChecklistAnswerChange(index, e.target.value)}
-                  className="bg-slate-950 border-slate-700 text-xs text-slate-200 h-8 mt-1"
-                />
-              </div>
 
-              <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={item.isOk !== false ? 'default' : 'outline'}
-                  onClick={() => handleToggleChecklistOk(index)}
-                  className={
-                    item.isOk !== false
-                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8'
-                      : 'border-slate-700 text-slate-400 text-xs h-8'
-                  }
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                  Conforme
-                </Button>
+                {isCheck && (
+                  <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={item.isOk !== false ? 'default' : 'outline'}
+                      onClick={() => handleToggleChecklistOk(index)}
+                      className={
+                        item.isOk !== false
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8'
+                          : 'border-slate-700 text-slate-400 text-xs h-8'
+                      }
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                      Conforme
+                    </Button>
 
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={item.isOk === false ? 'destructive' : 'outline'}
-                  onClick={() => handleToggleChecklistOk(index)}
-                  className={
-                    item.isOk === false
-                      ? 'bg-rose-600 hover:bg-rose-700 text-white text-xs h-8'
-                      : 'border-slate-700 text-slate-400 text-xs h-8'
-                  }
-                >
-                  <XCircle className="w-3.5 h-3.5 mr-1" />
-                  Irregular
-                </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={item.isOk === false ? 'destructive' : 'outline'}
+                      onClick={() => handleToggleChecklistOk(index)}
+                      className={
+                        item.isOk === false
+                          ? 'bg-rose-600 hover:bg-rose-700 text-white text-xs h-8'
+                          : 'border-slate-700 text-slate-400 text-xs h-8'
+                      }
+                    >
+                      <XCircle className="w-3.5 h-3.5 mr-1" />
+                      Irregular
+                    </Button>
+                  </div>
+                )}
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       </div>
 
