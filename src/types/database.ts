@@ -101,6 +101,7 @@ export interface ServiceOrder {
   status: ServiceOrderStatus
   client_id: string
   equipment_id?: string
+  equipment_ids?: string[]
   technician_id?: string
   scheduled_date: string // YYYY-MM-DD
   scheduled_time?: string
@@ -112,6 +113,7 @@ export interface ServiceOrder {
   expand?: {
     client_id?: Client
     equipment_id?: Equipment
+    equipment_ids?: Equipment[]
     technician_id?: User
   }
 }
@@ -175,6 +177,7 @@ export interface ServiceReport {
   customer_signature?: string
   photos?: string[]
   rating?: number
+  equipment_sections?: any
   created?: string
   updated?: string
   expand?: {

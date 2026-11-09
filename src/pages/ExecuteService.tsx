@@ -12,6 +12,7 @@ import type {
   CatalogItem,
   ChecklistItem,
   UsedItem,
+  Equipment,
 } from '@/types/database'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -19,6 +20,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { SignaturePad } from '@/components/SignaturePad'
 import { questionnaireService } from '@/services/questionnaire'
+import { equipmentsService } from '@/services/equipments'
 import { validateImageFile, compressImage, type ProcessedImage } from '@/lib/imageCompressor'
 import {
   ArrowLeft,
@@ -36,6 +38,7 @@ import {
   PlayCircle,
   Image as ImageIcon,
   ZoomIn,
+  Wrench,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -85,6 +88,7 @@ export default function ExecuteService() {
   const { user, isAdmin } = useAuth()
 
   const [order, setOrder] = useState<ServiceOrder | null>(null)
+  const [orderEquipments, setOrderEquipments] = useState<Equipment[]>([])
   const [existingReport, setExistingReport] = useState<ServiceReport | null>(null)
   const [techStock, setTechStock] = useState<StockItem[]>([])
   const [loading, setLoading] = useState(true)
@@ -120,6 +124,27 @@ export default function ExecuteService() {
         setLoading(true)
         const ord = await serviceOrdersService.getById(id)
         setOrder(ord)
+
+        // Resolve equipments
+        let resolvedEquips: Equipment[] = []
+        if (Array.isArray(ord.expand?.equipment_ids) && ord.expand.equipment_ids.length > 0) {
+          resolvedEquips = ord.expand.equipment_ids
+        } else if (Array.isArray(ord.equipment_ids) && ord.equipment_ids.length > 0) {
+          const fetched = await Promise.all(
+            ord.equipment_ids.map((eqId) => equipmentsService.getById(eqId).catch(() => null)),
+          )
+          resolvedEquips = fetched.filter(Boolean) as Equipment[]
+        } else if (ord.expand?.equipment_id) {
+          resolvedEquips = [ord.expand.equipment_id]
+        } else if (ord.equipment_id) {
+          try {
+            const single = await equipmentsService.getById(ord.equipment_id)
+            if (single) resolvedEquips = [single]
+          } catch {
+            /* ignore */
+          }
+        }
+        setOrderEquipments(resolvedEquips)
 
         // Questionário personalizado do painel de Configurações (se houver
         // um ativo para o tipo de serviço, ou o padrão geral '*'):
@@ -527,33 +552,66 @@ export default function ExecuteService() {
       )}
 
       {/* Service Order Banner */}
-      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="font-mono text-xs font-extrabold text-[#81C64D]">
-              {order.order_number}
-            </span>
-            <span className="text-xs text-slate-400">•</span>
-            <span className="text-xs text-slate-300 font-medium">
-              {order.expand?.client_id?.name}
-            </span>
+      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-5 space-y-3">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-xs font-extrabold text-[#81C64D]">
+                {order.order_number}
+              </span>
+              <span className="text-xs text-slate-400">•</span>
+              <span className="text-xs text-slate-300 font-medium">
+                {order.expand?.client_id?.name}
+              </span>
+            </div>
+            <h1 className="text-lg font-bold text-white mt-1">{order.title}</h1>
           </div>
-          <h1 className="text-lg font-bold text-white mt-1">{order.title}</h1>
-          {order.expand?.equipment_id && (
-            <p className="text-xs text-slate-400 mt-0.5">
-              Equipamento: <strong>{order.expand.equipment_id.name}</strong> (Tag:{' '}
-              {order.expand.equipment_id.code})
-            </p>
-          )}
+
+          <div className="text-left md:text-right text-xs text-slate-400">
+            <div>
+              Técnico:{' '}
+              <strong className="text-white">
+                {order.expand?.technician_id?.name || 'Técnico'}
+              </strong>
+            </div>
+            <div>Data Agendada: {order.scheduled_date}</div>
+          </div>
         </div>
 
-        <div className="text-right text-xs text-slate-400">
-          <div>
-            Técnico:{' '}
-            <strong className="text-white">{order.expand?.technician_id?.name || 'Técnico'}</strong>
+        {/* Equipamentos Vinculados */}
+        {orderEquipments.length > 0 && (
+          <div className="pt-2 border-t border-slate-800">
+            <div className="flex items-center gap-2 mb-2">
+              <Wrench className="w-3.5 h-3.5 text-[#81C64D]" />
+              <span className="text-xs font-semibold text-slate-300">
+                {orderEquipments.length > 1
+                  ? `Equipamentos atendidos nesta OS (${orderEquipments.length}):`
+                  : 'Equipamento atendido:'}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+              {orderEquipments.map((eq) => (
+                <div
+                  key={eq.id}
+                  className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 flex flex-col justify-between"
+                >
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="font-mono font-bold text-[#81C64D] text-xs">{eq.code}</span>
+                    {eq.type && (
+                      <span className="text-[10px] text-slate-400 truncate">{eq.type}</span>
+                    )}
+                  </div>
+                  <div className="text-xs font-semibold text-white truncate mt-0.5">{eq.name}</div>
+                  {eq.location_area && (
+                    <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                      📍 {eq.location_area}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
           </div>
-          <div>Data Agendada: {order.scheduled_date}</div>
-        </div>
+        )}
       </div>
 
       {/* 1. Checklist Técnico */}

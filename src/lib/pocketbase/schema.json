@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-09T20:25:17.204Z",
+  "generatedAt": "2026-11-09T20:47:51.575Z",
   "collections": [
     {
       "name": "users",
@@ -507,6 +507,13 @@
           "required": true,
           "system": false,
           "selectValues": ["open", "in_progress", "finished", "canceled", "delayed", "paused"]
+        },
+        {
+          "name": "equipment_ids",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "equipments"
         }
       ],
       "indexes": [
@@ -615,6 +622,12 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "equipment_sections",
+          "type": "json",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": ["CREATE INDEX idx_report_so ON service_reports (service_order_id)"]

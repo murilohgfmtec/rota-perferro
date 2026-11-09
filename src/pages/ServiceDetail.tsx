@@ -47,6 +47,7 @@ export default function ServiceDetail() {
   const [order, setOrder] = useState<ServiceOrder | null>(null)
   const [report, setReport] = useState<ServiceReport | null>(null)
   const [technicians, setTechnicians] = useState<User[]>([])
+  const [orderEquipments, setOrderEquipments] = useState<Equipment[]>([])
   const [loading, setLoading] = useState(true)
 
   // Editable fields
@@ -74,6 +75,28 @@ export default function ServiceDetail() {
         setScheduledTime(ord.scheduled_time || '')
         setNotes(ord.notes || '')
         setTechnicians(allTechs)
+
+        // Resolve all equipments (via expand or explicit fetch)
+        let resolvedEquips: Equipment[] = []
+        if (Array.isArray(ord.expand?.equipment_ids) && ord.expand.equipment_ids.length > 0) {
+          resolvedEquips = ord.expand.equipment_ids
+        } else if (Array.isArray(ord.equipment_ids) && ord.equipment_ids.length > 0) {
+          // If expand wasn't populated as array, fetch them
+          const fetched = await Promise.all(
+            ord.equipment_ids.map((eqId) => equipmentsService.getById(eqId).catch(() => null)),
+          )
+          resolvedEquips = fetched.filter(Boolean) as Equipment[]
+        } else if (ord.expand?.equipment_id) {
+          resolvedEquips = [ord.expand.equipment_id]
+        } else if (ord.equipment_id) {
+          try {
+            const single = await equipmentsService.getById(ord.equipment_id)
+            if (single) resolvedEquips = [single]
+          } catch {
+            /* ignore */
+          }
+        }
+        setOrderEquipments(resolvedEquips)
 
         // Fetch execution report if exists
         const rep = await serviceReportsService.getByServiceOrder(id)
@@ -139,7 +162,8 @@ export default function ServiceDetail() {
     generateReportPrintWindow({
       order,
       report,
-      equipment: order.expand?.equipment_id,
+      equipment: orderEquipments[0] || order.expand?.equipment_id,
+      equipments: orderEquipments.length > 0 ? orderEquipments : undefined,
       client: order.expand?.client_id,
     })
   }
@@ -399,17 +423,27 @@ export default function ServiceDetail() {
           </div>
         </div>
 
-        {/* Equipamento & QR Code Card */}
+        {/* Equipamento(s) & QR Code Card */}
         <div className="bg-[#121926] border border-slate-800 rounded-2xl p-5 space-y-3">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-              Equipamento & QR Code
-            </span>
-            {order.expand?.equipment_id && (
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                {orderEquipments.length > 1
+                  ? `Equipamentos da OS (${orderEquipments.length})`
+                  : 'Equipamento & QR Code'}
+              </span>
+              {orderEquipments.length > 1 && (
+                <Badge
+                  variant="outline"
+                  className="text-[10px] bg-[#81C64D]/15 text-[#81C64D] border-[#81C64D]/40"
+                >
+                  {orderEquipments.length} aparelhos
+                </Badge>
+              )}
+            </div>
+            {orderEquipments.length === 1 && (
               <a
-                href={getPublicEquipmentUrl(
-                  order.expand.equipment_id.code || order.expand.equipment_id.id,
-                )}
+                href={getPublicEquipmentUrl(orderEquipments[0].code || orderEquipments[0].id)}
                 target="_blank"
                 rel="noreferrer"
                 className="text-xs text-[#81C64D] hover:underline flex items-center gap-1"
@@ -419,31 +453,51 @@ export default function ServiceDetail() {
             )}
           </div>
 
-          {order.expand?.equipment_id ? (
-            <div className="flex items-center justify-between gap-4">
-              <div className="space-y-1 text-xs">
-                <div className="text-sm font-bold text-white">{order.expand.equipment_id.name}</div>
-                <div className="text-slate-400">
-                  Tag: <strong className="text-slate-200">{order.expand.equipment_id.code}</strong>
-                </div>
-                <div className="text-slate-400">
-                  Tipo/Marca: {order.expand.equipment_id.type || '-'} (
-                  {order.expand.equipment_id.brand || '-'})
-                </div>
-                <div className="text-slate-400">
-                  Vazão de ar: {order.expand.equipment_id.capacity_btu || '-'}
-                </div>
-                <div className="text-slate-400">
-                  Local: {order.expand.equipment_id.location_area || '-'}
-                </div>
-              </div>
+          {orderEquipments.length > 0 ? (
+            <div className="space-y-3">
+              {orderEquipments.map((eq, idx) => {
+                const eqQr = generateQRCodeSvg(getPublicEquipmentUrl(eq.code || eq.id), 90)
+                return (
+                  <div
+                    key={eq.id || idx}
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-900/60 border border-slate-800/80"
+                  >
+                    <div className="space-y-1 text-xs flex-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono font-bold text-[#81C64D] text-xs">
+                          {eq.code}
+                        </span>
+                        <a
+                          href={getPublicEquipmentUrl(eq.code || eq.id)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-slate-400 hover:text-[#81C64D] inline-flex items-center gap-0.5 text-[10px]"
+                          title="Abrir página pública"
+                        >
+                          Histórico <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
+                      </div>
+                      <div className="text-sm font-bold text-white truncate">{eq.name}</div>
+                      <div className="text-slate-400 text-[11px]">
+                        Tipo: {eq.type || '-'} {eq.brand ? `(${eq.brand})` : ''}
+                        {eq.capacity_btu ? ` • ${eq.capacity_btu}` : ''}
+                      </div>
+                      {eq.location_area && (
+                        <div className="text-slate-400 text-[11px]">
+                          📍 Local: <span className="text-slate-300">{eq.location_area}</span>
+                        </div>
+                      )}
+                    </div>
 
-              {qrUrl && (
-                <div className="bg-white p-2 rounded-xl text-center shrink-0 border border-slate-700">
-                  <img src={qrUrl} alt="QR Code" className="w-20 h-20" />
-                  <div className="text-[9px] text-slate-800 font-bold mt-1">Escaneie</div>
-                </div>
-              )}
+                    {eqQr && (
+                      <div className="bg-white p-1.5 rounded-lg text-center shrink-0 border border-slate-700">
+                        <img src={eqQr} alt="QR Code" className="w-16 h-16" />
+                        <div className="text-[8px] text-slate-800 font-bold mt-0.5">Escaneie</div>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
             </div>
           ) : (
             <div className="text-xs text-slate-500 py-4 text-center">

@@ -68,7 +68,13 @@ export default function ServicesList() {
       const matchNumber = o.order_number?.toLowerCase().includes(q)
       const matchTitle = o.title?.toLowerCase().includes(q)
       const matchClient = o.expand?.client_id?.name?.toLowerCase().includes(q)
-      const matchEquip = o.expand?.equipment_id?.name?.toLowerCase().includes(q)
+      const matchEquip =
+        o.expand?.equipment_id?.name?.toLowerCase().includes(q) ||
+        o.expand?.equipment_id?.code?.toLowerCase().includes(q) ||
+        (Array.isArray(o.expand?.equipment_ids) &&
+          o.expand.equipment_ids.some(
+            (eq) => eq.name?.toLowerCase().includes(q) || eq.code?.toLowerCase().includes(q),
+          ))
       if (!matchNumber && !matchTitle && !matchClient && !matchEquip) return false
     }
     return true
@@ -194,14 +200,30 @@ export default function ServicesList() {
                         {order.expand?.client_id?.name || 'Cliente'}
                       </strong>
                     </span>
-                    {order.expand?.equipment_id && (
+                    {Array.isArray(order.expand?.equipment_ids) &&
+                    order.expand.equipment_ids.length > 1 ? (
+                      <span className="flex items-center gap-1.5">
+                        <span className="text-slate-500">❄️</span>
+                        <span className="text-[#81C64D] font-medium">
+                          {order.expand.equipment_ids.length} equipamentos
+                        </span>
+                        <span className="text-slate-500 text-[11px]">
+                          (
+                          {order.expand.equipment_ids
+                            .map((eq) => eq.code)
+                            .filter(Boolean)
+                            .join(', ')}
+                          )
+                        </span>
+                      </span>
+                    ) : order.expand?.equipment_id ? (
                       <span className="flex items-center gap-1.5">
                         <span className="text-slate-500">❄️</span>
                         <span>
                           {order.expand.equipment_id.name} ({order.expand.equipment_id.code})
                         </span>
                       </span>
-                    )}
+                    ) : null}
                   </div>
                 </div>
 

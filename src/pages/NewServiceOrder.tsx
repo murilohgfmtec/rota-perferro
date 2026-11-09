@@ -10,7 +10,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { ArrowLeft, Plus, Loader2 } from 'lucide-react'
+import { ArrowLeft, Plus, Loader2, Search, X, Check, Wrench } from 'lucide-react'
+import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
 
 export default function NewServiceOrder() {
@@ -27,7 +28,9 @@ export default function NewServiceOrder() {
   // Form states
   const [title, setTitle] = useState('')
   const [clientId, setClientId] = useState('')
-  const [equipmentId, setEquipmentId] = useState('')
+  const [selectedEquipmentIds, setSelectedEquipmentIds] = useState<string[]>([])
+  const [equipmentSearch, setEquipmentSearch] = useState('')
+  const [isEquipmentDropdownOpen, setIsEquipmentDropdownOpen] = useState(false)
   const [technicianId, setTechnicianId] = useState(isAdmin ? '' : user?.id || '')
   const [serviceType, setServiceType] = useState<ServiceType>('preventive')
   const [priority, setPriority] = useState<ServicePriority>('medium')
@@ -61,6 +64,37 @@ export default function NewServiceOrder() {
   // Filter equipments by selected client
   const clientEquipments = equipments.filter((eq) => !clientId || eq.client_id === clientId)
 
+  // Filtered by search query
+  const filteredEquipments = clientEquipments.filter((eq) => {
+    if (!equipmentSearch.trim()) return true
+    const q = equipmentSearch.toLowerCase()
+    return (
+      (eq.name || '').toLowerCase().includes(q) ||
+      (eq.code || '').toLowerCase().includes(q) ||
+      (eq.location_area || '').toLowerCase().includes(q) ||
+      (eq.brand || '').toLowerCase().includes(q)
+    )
+  })
+
+  const toggleEquipment = (eqId: string) => {
+    setSelectedEquipmentIds((prev) =>
+      prev.includes(eqId) ? prev.filter((id) => id !== eqId) : [...prev, eqId],
+    )
+  }
+
+  const removeEquipment = (eqId: string) => {
+    setSelectedEquipmentIds((prev) => prev.filter((id) => id !== eqId))
+  }
+
+  const selectAllClientEquipments = () => {
+    const allIds = clientEquipments.map((e) => e.id)
+    setSelectedEquipmentIds(allIds)
+  }
+
+  const clearAllEquipments = () => {
+    setSelectedEquipmentIds([])
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!title.trim() || !clientId || !scheduledDate) {
@@ -73,11 +107,16 @@ export default function NewServiceOrder() {
       // Auto-generate OS order number
       const orderNumber = `OS-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`
 
+      // Primary equipment_id for backwards compatibility + equipment_ids array
+      const primaryEquipmentId =
+        selectedEquipmentIds.length > 0 ? selectedEquipmentIds[0] : undefined
+
       const newOrder = await serviceOrdersService.create({
         order_number: orderNumber,
         title,
         client_id: clientId,
-        equipment_id: equipmentId || undefined,
+        equipment_id: primaryEquipmentId,
+        equipment_ids: selectedEquipmentIds,
         technician_id: technicianId || undefined,
         service_type: serviceType,
         status: 'open',
@@ -87,7 +126,9 @@ export default function NewServiceOrder() {
         description,
       })
 
-      toast.success(`Ordem ${orderNumber} criada com sucesso!`)
+      toast.success(
+        `Ordem ${orderNumber} criada com sucesso! (${selectedEquipmentIds.length} equipamento(s))`,
+      )
       navigate(`/servicos/${newOrder.id}`)
     } catch (err) {
       console.error(err)
@@ -127,44 +168,185 @@ export default function NewServiceOrder() {
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <Label className="text-xs text-slate-300">
-                Cliente <span className="text-[#81C64D]">*</span>
-              </Label>
-              <select
-                required
-                value={clientId}
-                onChange={(e) => {
-                  setClientId(e.target.value)
-                  setEquipmentId('')
-                }}
-                className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
-              >
-                <option value="">Selecione um cliente...</option>
-                {clients.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-300">
+              Cliente <span className="text-[#81C64D]">*</span>
+            </Label>
+            <select
+              required
+              value={clientId}
+              onChange={(e) => {
+                setClientId(e.target.value)
+                setSelectedEquipmentIds([])
+                setEquipmentSearch('')
+              }}
+              className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+            >
+              <option value="">Selecione um cliente...</option>
+              {clients.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Seleção Múltipla de Equipamentos com Pesquisa, Chips e Contador */}
+          <div className="space-y-2 p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-[#81C64D]" />
+                <Label className="text-xs font-semibold text-slate-200">
+                  Equipamentos Vinculados
+                </Label>
+                <Badge
+                  variant="outline"
+                  className={`text-[11px] font-bold ${
+                    selectedEquipmentIds.length > 0
+                      ? 'bg-[#81C64D]/15 text-[#81C64D] border-[#81C64D]/40'
+                      : 'text-slate-400 border-slate-700'
+                  }`}
+                >
+                  {selectedEquipmentIds.length}{' '}
+                  {selectedEquipmentIds.length === 1 ? 'selecionado' : 'selecionados'}
+                </Badge>
+              </div>
+
+              {clientEquipments.length > 0 && (
+                <div className="flex items-center gap-2 text-xs">
+                  {selectedEquipmentIds.length < clientEquipments.length ? (
+                    <button
+                      type="button"
+                      onClick={selectAllClientEquipments}
+                      className="text-[11px] text-[#81C64D] hover:underline"
+                    >
+                      Selecionar todos ({clientEquipments.length})
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={clearAllEquipments}
+                      className="text-[11px] text-slate-400 hover:text-rose-400 hover:underline"
+                    >
+                      Limpar seleção
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs text-slate-300">Equipamento (opcional)</Label>
-              <select
-                value={equipmentId}
-                onChange={(e) => setEquipmentId(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
-              >
-                <option value="">Nenhum / Não vinculado</option>
-                {clientEquipments.map((eq) => (
-                  <option key={eq.id} value={eq.id}>
-                    {eq.code} — {eq.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+            {/* Chips dos equipamentos já selecionados */}
+            {selectedEquipmentIds.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {selectedEquipmentIds.map((eqId) => {
+                  const eq = equipments.find((e) => e.id === eqId)
+                  if (!eq) return null
+                  return (
+                    <span
+                      key={eq.id}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-[#81C64D]/15 border border-[#81C64D]/40 text-slate-100 font-medium"
+                    >
+                      <strong className="text-[#81C64D] font-mono text-[11px]">{eq.code}</strong>
+                      <span className="truncate max-w-[200px]">{eq.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeEquipment(eq.id)}
+                        className="text-slate-400 hover:text-white p-0.5 rounded-full hover:bg-slate-800 ml-0.5"
+                        title="Remover"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  )
+                })}
+              </div>
+            )}
+
+            {/* Campo de pesquisa de equipamentos do cliente */}
+            {clientEquipments.length === 0 ? (
+              <div className="text-xs text-slate-500 py-2 italic">
+                {clientId
+                  ? 'Nenhum equipamento cadastrado para este cliente.'
+                  : 'Selecione um cliente acima para listar os equipamentos.'}
+              </div>
+            ) : (
+              <div className="space-y-2 pt-1">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <Input
+                    type="text"
+                    placeholder="Pesquisar por tag, nome, modelo ou local..."
+                    value={equipmentSearch}
+                    onChange={(e) => {
+                      setEquipmentSearch(e.target.value)
+                      setIsEquipmentDropdownOpen(true)
+                    }}
+                    onFocus={() => setIsEquipmentDropdownOpen(true)}
+                    className="pl-8 bg-slate-950 border-slate-700 text-xs text-white h-8"
+                  />
+                  {equipmentSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setEquipmentSearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Lista de equipamentos selecionáveis */}
+                <div className="max-h-48 overflow-y-auto space-y-1 pr-1 rounded-lg border border-slate-800 bg-slate-950/60 p-1">
+                  {filteredEquipments.length === 0 ? (
+                    <div className="text-xs text-slate-500 p-2 text-center">
+                      Nenhum equipamento encontrado com &ldquo;{equipmentSearch}&rdquo;.
+                    </div>
+                  ) : (
+                    filteredEquipments.map((eq) => {
+                      const isSelected = selectedEquipmentIds.includes(eq.id)
+                      return (
+                        <div
+                          key={eq.id}
+                          onClick={() => toggleEquipment(eq.id)}
+                          className={`flex items-center justify-between p-2 rounded-md text-xs cursor-pointer transition-colors ${
+                            isSelected
+                              ? 'bg-[#81C64D]/20 border border-[#81C64D]/40 text-white'
+                              : 'hover:bg-slate-800/80 text-slate-300 border border-transparent'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <div
+                              className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                                isSelected
+                                  ? 'bg-[#81C64D] border-[#81C64D] text-[#121926]'
+                                  : 'border-slate-600 bg-slate-900'
+                              }`}
+                            >
+                              {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                            </div>
+                            <div className="truncate">
+                              <span className="font-mono font-bold text-[#81C64D] mr-2">
+                                {eq.code}
+                              </span>
+                              <span className="font-medium text-slate-100">{eq.name}</span>
+                              {eq.location_area && (
+                                <span className="text-[11px] text-slate-400 ml-2">
+                                  • {eq.location_area}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <span className="text-[10px] text-slate-400 shrink-0 ml-2">
+                            {eq.brand || eq.type || ''}
+                          </span>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -8,6 +8,7 @@ export interface ServiceReportData {
   order: ServiceOrder
   report?: ServiceReport | null
   equipment?: Equipment | null
+  equipments?: Equipment[]
   client?: Client | null
 }
 
@@ -22,9 +23,21 @@ function esc(value?: string | null): string {
 }
 
 export function generateReportPrintWindow(data: ServiceReportData) {
-  const { order, report, equipment, client } = data
-  const qrUrl = equipment
-    ? generateQRCodeSvg(getPublicEquipmentUrl(equipment.code || equipment.id), 120)
+  const { order, report, equipment, equipments, client } = data
+  const allEquipments: Equipment[] =
+    equipments && equipments.length > 0
+      ? equipments
+      : equipment
+        ? [equipment]
+        : order.expand?.equipment_ids && order.expand.equipment_ids.length > 0
+          ? order.expand.equipment_ids
+          : order.expand?.equipment_id
+            ? [order.expand.equipment_id]
+            : []
+
+  const singleEquip = allEquipments[0]
+  const qrUrl = singleEquip
+    ? generateQRCodeSvg(getPublicEquipmentUrl(singleEquip.code || singleEquip.id), 120)
     : ''
 
   const checklistHtml = report?.checklist_data?.length
@@ -210,23 +223,56 @@ export function generateReportPrintWindow(data: ServiceReportData) {
           <div style="font-size: 12px; color: #64748b;">Telefone: ${esc(cliente?.phone || '-')} | E-mail: ${esc(cliente?.email || '-')}</div>
         </div>
 
-        <div class="box" style="margin-bottom: 0; display: flex; align-items: center; justify-content: space-between;">
-          <div>
-            <div class="section-title">Equipamento</div>
-            <div style="font-size: 13px; font-weight: 700;">${esc(equipamento?.name || 'Não especificado')}</div>
-            <div style="font-size: 11px; color: #64748b;">Tag: <strong>${esc(equipamento?.code || '-')}</strong></div>
-            <div style="font-size: 11px; color: #64748b;">Tipo: ${esc(equipamento?.type || '-')}${equipamento?.capacity_btu ? ` (${esc(equipamento.capacity_btu)} m³/h)` : ''}</div>
-            <div style="font-size: 11px; color: #64748b;">Local: ${esc(equipamento?.location_area || '-')}</div>
+        <div class="box" style="margin-bottom: 0;">
+          <div class="section-title">
+            ${allEquipments.length > 1 ? `Equipamentos Atendidos (${allEquipments.length})` : 'Equipamento'}
           </div>
           ${
-            qrUrl
-              ? `
-            <div style="text-align: center; margin-left: 10px;">
-              <img src="${qrUrl}" alt="QR Histórico" style="width: 80px; height: 80px; border-radius: 4px; border: 1px solid #cbd5e1; padding: 2px; background: white;" />
-              <div style="font-size: 9px; color: #64748b; margin-top: 2px;">QR Histórico</div>
-            </div>
-          `
-              : ''
+            allEquipments.length === 0
+              ? '<div style="font-size: 12px; color: #64748b;">Nenhum equipamento vinculado</div>'
+              : allEquipments.length === 1
+                ? `
+                <div style="display: flex; align-items: center; justify-content: space-between;">
+                  <div>
+                    <div style="font-size: 13px; font-weight: 700;">${esc(singleEquip.name)}</div>
+                    <div style="font-size: 11px; color: #64748b;">Tag: <strong>${esc(singleEquip.code || '-')}</strong></div>
+                    <div style="font-size: 11px; color: #64748b;">Tipo: ${esc(singleEquip.type || '-')}${singleEquip.capacity_btu ? ` (${esc(singleEquip.capacity_btu)} m³/h)` : ''}</div>
+                    <div style="font-size: 11px; color: #64748b;">Local: ${esc(singleEquip.location_area || '-')}</div>
+                  </div>
+                  ${
+                    qrUrl
+                      ? `
+                    <div style="text-align: center; margin-left: 10px;">
+                      <img src="${qrUrl}" alt="QR Histórico" style="width: 70px; height: 70px; border-radius: 4px; border: 1px solid #cbd5e1; padding: 2px; background: white;" />
+                      <div style="font-size: 9px; color: #64748b; margin-top: 2px;">QR Histórico</div>
+                    </div>
+                  `
+                      : ''
+                  }
+                </div>
+              `
+                : `
+                <div style="display: flex; flex-direction: column; gap: 8px; max-height: 140px; overflow-y: auto;">
+                  ${allEquipments
+                    .map((eq) => {
+                      const eqQr = generateQRCodeSvg(getPublicEquipmentUrl(eq.code || eq.id), 55)
+                      return `
+                        <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f1f5f9; padding-bottom: 4px;">
+                          <div>
+                            <div style="font-size: 11px; font-weight: 700; color: #0f172a;">${esc(eq.code || '')} — ${esc(eq.name || '')}</div>
+                            <div style="font-size: 10px; color: #64748b;">${esc(eq.location_area || eq.type || '-')}</div>
+                          </div>
+                          ${
+                            eqQr
+                              ? `<img src="${eqQr}" alt="QR" style="width: 40px; height: 40px; border: 1px solid #e2e8f0; border-radius: 4px;" />`
+                              : ''
+                          }
+                        </div>
+                      `
+                    })
+                    .join('')}
+                </div>
+              `
           }
         </div>
       </div>
