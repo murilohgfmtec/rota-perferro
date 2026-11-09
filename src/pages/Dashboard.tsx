@@ -1,14 +1,24 @@
 import React, { useEffect, useState } from 'react'
 import { serviceOrdersService } from '@/services/serviceOrders'
 import { usersService } from '@/services/users'
-import type { ServiceOrder, User } from '@/types/database'
+import type { ServiceOrder, ServiceOrderStatus, User } from '@/types/database'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
-import { ChevronLeft, ChevronRight, Plus, Clock, Sparkles, Lock } from 'lucide-react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  Clock,
+  Sparkles,
+  RefreshCw,
+  SlidersHorizontal,
+} from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
-import { STATUS_CONFIG, minutesToLabel } from '@/lib/schedule'
+import { STATUS_CONFIG, STATUS_LEGEND_ORDER, minutesToLabel } from '@/lib/schedule'
 import { DayHourGrid } from '@/components/DayHourGrid'
+import { MiniMonthCalendar, toIsoDate } from '@/components/MiniMonthCalendar'
+import { PendingActivities } from '@/components/PendingActivities'
 import { toast } from 'sonner'
 
 export default function Dashboard() {
@@ -17,24 +27,16 @@ export default function Dashboard() {
   const [orders, setOrders] = useState<ServiceOrder[]>([])
   const [technicians, setTechnicians] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
-  const [currentWeekStart, setCurrentWeekStart] = useState<Date>(() => {
-    const now = new Date()
-    // Monday of current week
-    const day = now.getDay()
-    const diff = now.getDate() - day + (day === 0 ? -6 : 1)
-    const monday = new Date(now.setDate(diff))
-    monday.setHours(0, 0, 0, 0)
-    return monday
-  })
+  const [currentWeekStart, setCurrentWeekStart] = useState<Date>(() => mondayOf(new Date()))
+  const [filtersOpen, setFiltersOpen] = useState(false)
 
   const [filterStatus, setFilterStatus] = useState<string>('all')
   const [filterTech, setFilterTech] = useState<string>('all')
   const [view, setView] = useState<'week' | 'day'>('week')
   const [draggedOrderId, setDraggedOrderId] = useState<string | null>(null)
-  const [selectedDayIso, setSelectedDayIso] = useState<string>(() => {
-    const now = new Date()
-    return now.toISOString().slice(0, 10)
-  })
+  const [selectedDayIso, setSelectedDayIso] = useState<string>(() => toIsoDate(new Date()))
+
+  const todayIso = toIsoDate(new Date())
 
   const loadData = async () => {
     try {
@@ -57,13 +59,20 @@ export default function Dashboard() {
     loadData()
   }, [])
 
+  /** Seleciona um dia (mini-calendário ou grade) e leva a semana exibida até ele */
+  const selectDay = (iso: string) => {
+    setSelectedDayIso(iso)
+    const d = new Date(iso + 'T12:00:00')
+    setCurrentWeekStart(mondayOf(d))
+  }
+
   // Compute 7 days of the currently viewed week (Monday through Sunday)
   const weekDays = Array.from({ length: 7 }, (_, i) => {
     const d = new Date(currentWeekStart)
     d.setDate(currentWeekStart.getDate() + i)
-    const isoString = d.toISOString().slice(0, 10)
+    const isoString = toIsoDate(d)
     const dayName = d.toLocaleDateString('pt-BR', { weekday: 'short' })
-    const isToday = new Date().toISOString().slice(0, 10) === isoString
+    const isToday = todayIso === isoString
     return {
       date: d,
       iso: isoString,
@@ -83,35 +92,23 @@ export default function Dashboard() {
   const nextDay = () => {
     const next = new Date(selectedDayIso + 'T12:00:00')
     next.setDate(next.getDate() + 1)
-    setSelectedDayIso(next.toISOString().slice(0, 10))
+    selectDay(toIsoDate(next))
   }
 
   const prevDay = () => {
     const prev = new Date(selectedDayIso + 'T12:00:00')
     prev.setDate(prev.getDate() - 1)
-    setSelectedDayIso(prev.toISOString().slice(0, 10))
+    selectDay(toIsoDate(prev))
   }
 
   const resetToCurrentPeriod = () => {
-    const now = new Date()
-    const todayIso = now.toISOString().slice(0, 10)
-    setSelectedDayIso(todayIso)
-    resetToCurrentWeek()
+    selectDay(todayIso)
   }
 
   const prevWeek = () => {
     const prev = new Date(currentWeekStart)
     prev.setDate(prev.getDate() - 7)
     setCurrentWeekStart(prev)
-  }
-
-  const resetToCurrentWeek = () => {
-    const now = new Date()
-    const day = now.getDay()
-    const diff = now.getDate() - day + (day === 0 ? -6 : 1)
-    const monday = new Date(now.setDate(diff))
-    monday.setHours(0, 0, 0, 0)
-    setCurrentWeekStart(monday)
   }
 
   // Drag and Drop handlers to reschedule service (ADMIN ONLY)
@@ -178,7 +175,7 @@ export default function Dashboard() {
 
   /** Clicar em um dia na visão semanal abre a visão de dia (grade de horas) */
   const handleDayClick = (iso: string) => {
-    setSelectedDayIso(iso)
+    selectDay(iso)
     setView('day')
   }
 
@@ -199,297 +196,370 @@ export default function Dashboard() {
     return true
   })
 
-  // KPI Metrics
-  const totalCount = orders.length
-  const inProgressCount = orders.filter((o) => o.status === 'in_progress').length
-  const openCount = orders.filter((o) => o.status === 'open').length
-  const finishedCount = orders.filter((o) => o.status === 'finished').length
-  const delayedCount = orders.filter((o) => o.status === 'delayed').length
+  // Datas com atividade para o mini-calendário (todas as OS, independente de filtro)
+  const activityDates = new Set(
+    orders.map((o) => o.scheduled_date).filter((d): d is string => Boolean(d)),
+  )
+
+  const hasActiveFilters = filterStatus !== 'all' || filterTech !== 'all'
+  const clearFilters = () => {
+    setFilterStatus('all')
+    setFilterTech('all')
+  }
 
   return (
-    <div className="space-y-6">
-      {/* Top Banner & Action */}
+    <div className="space-y-5">
+      {/* Cabeçalho estilo Field: título + Atualizar / Filtrar / Nova OS */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
-            <span>Dashboard</span>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-[#81C64D]/20 text-[#81C64D] border border-[#81C64D]/30 font-semibold">
-              Ao Vivo
-            </span>
-          </h1>
+        <div className="flex items-center gap-2">
+          <h1 className="text-2xl font-bold tracking-tight text-white">Calendário de atividades</h1>
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#81C64D]/15 text-[#81C64D] border border-[#81C64D]/30 font-semibold flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#81C64D] animate-pulse" />
+            Ao Vivo
+          </span>
         </div>
 
         <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={loadData}
+            disabled={loading}
+            className="border-slate-700 bg-[#121926] text-slate-200 hover:bg-slate-800 hover:text-white text-xs h-9"
+          >
+            <RefreshCw className={`w-4 h-4 mr-1.5 ${loading ? 'animate-spin' : ''}`} />
+            Atualizar
+          </Button>
+
+          {/* Filtros por estado e técnico (dropdown) */}
+          <div className="relative">
+            <Button
+              variant="outline"
+              onClick={() => setFiltersOpen((v) => !v)}
+              className={`border-slate-700 bg-[#121926] text-slate-200 hover:bg-slate-800 hover:text-white text-xs h-9 ${
+                hasActiveFilters ? 'border-[#81C64D]/60 text-[#81C64D]' : ''
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4 mr-1.5" />
+              Filtrar
+              {hasActiveFilters && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-[#81C64D]" />}
+            </Button>
+
+            {filtersOpen && (
+              <>
+                {/* Camada de fechamento ao clicar fora */}
+                <div className="fixed inset-0 z-30" onClick={() => setFiltersOpen(false)} />
+                <div className="absolute right-0 top-11 z-40 w-64 bg-[#121926] border border-slate-800 rounded-xl shadow-2xl p-3 space-y-3">
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+                      Situação
+                    </span>
+                    <select
+                      value={filterStatus}
+                      onChange={(e) => setFilterStatus(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D] h-9"
+                    >
+                      <option value="all">Todos os Estados</option>
+                      <option value="open">Aberto</option>
+                      <option value="in_progress">Executando</option>
+                      <option value="paused">Pausado</option>
+                      <option value="finished">Finalizado</option>
+                      <option value="delayed">Atrasado</option>
+                      <option value="canceled">Cancelado</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+                      Técnico
+                    </span>
+                    <select
+                      value={filterTech}
+                      onChange={(e) => setFilterTech(e.target.value)}
+                      className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D] h-9"
+                    >
+                      <option value="all">Todos os Técnicos</option>
+                      {technicians.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {hasActiveFilters && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={clearFilters}
+                      className="w-full text-[11px] text-slate-300 hover:text-white h-8"
+                    >
+                      Limpar filtros
+                    </Button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+
           <Button
             onClick={() => navigate('/servicos/novo')}
             className="bg-[#81C64D] hover:bg-[#71b142] text-[#121926] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
           >
             <Plus className="w-4 h-4 mr-1.5" />
-            Nova Ordem de Serviço
+            Nova OS
           </Button>
         </div>
       </div>
 
-      {/* KPI Counters */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-        <div className="bg-[#121926] border border-slate-800 rounded-xl p-3">
-          <div className="text-[11px] text-slate-400 font-medium">Total de Ordens</div>
-          <div className="text-xl font-bold text-white mt-1">{totalCount}</div>
-        </div>
-        <div className="bg-[#121926] border border-sky-500/20 rounded-xl p-3">
-          <div className="text-[11px] text-sky-400 font-medium">Abertas</div>
-          <div className="text-xl font-bold text-sky-300 mt-1">{openCount}</div>
-        </div>
-        <div className="bg-[#121926] border border-amber-500/20 rounded-xl p-3">
-          <div className="text-[11px] text-amber-400 font-medium">Em Execução</div>
-          <div className="text-xl font-bold text-amber-300 mt-1">{inProgressCount}</div>
-        </div>
-        <div className="bg-[#121926] border border-emerald-500/20 rounded-xl p-3">
-          <div className="text-[11px] text-emerald-400 font-medium">Finalizadas</div>
-          <div className="text-xl font-bold text-emerald-300 mt-1">{finishedCount}</div>
-        </div>
-        <div className="bg-[#121926] border border-rose-500/20 rounded-xl p-3 col-span-2 sm:col-span-1">
-          <div className="text-[11px] text-rose-400 font-medium">Atrasadas</div>
-          <div className="text-xl font-bold text-rose-300 mt-1">{delayedCount}</div>
-        </div>
-      </div>
-
-      {/* Calendar Navigation & Filters */}
-      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-4 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          {/* Week Selector */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5">
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={view === 'week' ? prevWeek : prevDay}
-                className="h-8 w-8 text-slate-300 hover:text-white"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={resetToCurrentPeriod}
-                className="h-8 px-2.5 text-xs text-slate-300 hover:text-white"
-              >
-                {view === 'week' ? 'Semana Atual' : 'Hoje'}
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={view === 'week' ? nextWeek : nextDay}
-                className="h-8 w-8 text-slate-300 hover:text-white"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </Button>
-            </div>
-
-            <span className="text-xs font-semibold text-slate-300">
-              {view === 'week'
-                ? `${weekDays[0].dayNumber} ${weekDays[0].monthName} — ${weekDays[6].dayNumber} ${weekDays[6].monthName} ${weekDays[6].date.getFullYear()}`
-                : `${selectedDayLabel.dayName}, ${selectedDayLabel.dayNumber} de ${selectedDayLabel.monthName}`}
-            </span>
-
-            {/* Semana / Dia toggle */}
-            <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5 ml-1">
-              <button
-                onClick={() => setView('week')}
-                className={`px-3 py-1 text-xs rounded-md font-semibold transition-colors ${
-                  view === 'week'
-                    ? 'bg-[#81C64D] text-[#121926]'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Semana
-              </button>
-              <button
-                onClick={() => {
-                  setSelectedDayIso(currentWeekStart.toISOString().slice(0, 10))
-                  setView('day')
-                }}
-                className={`px-3 py-1 text-xs rounded-md font-semibold transition-colors ${
-                  view === 'day' ? 'bg-[#81C64D] text-[#121926]' : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                Dia
-              </button>
-            </div>
-          </div>
-
-          {/* Status & Tech Filters */}
-          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-            {/* Status pills */}
-            <select
-              value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value)}
-              className="flex-1 min-w-[130px] bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D] h-9"
-            >
-              <option value="all">Todos os Estados</option>
-              <option value="open">Aberto</option>
-              <option value="in_progress">Executando</option>
-              <option value="paused">Pausado</option>
-              <option value="finished">Finalizado</option>
-              <option value="delayed">Atrasado</option>
-              <option value="canceled">Cancelado</option>
-            </select>
-
-            {/* Tech filter */}
-            <select
-              value={filterTech}
-              onChange={(e) => setFilterTech(e.target.value)}
-              className="flex-1 min-w-[130px] bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D] h-9"
-            >
-              <option value="all">Todos os Técnicos</option>
-              {technicians.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </div>
+      {/* Corpo: coluna lateral (mini-calendário + pendentes) e calendário principal */}
+      <div className="grid grid-cols-1 lg:grid-cols-[240px_1fr] gap-5 items-start">
+        {/* Lateral estilo Field */}
+        <div className="space-y-5 order-2 lg:order-1">
+          <MiniMonthCalendar
+            todayIso={todayIso}
+            selectedDayIso={selectedDayIso}
+            activityDates={activityDates}
+            onSelectDay={selectDay}
+          />
+          <PendingActivities orders={orders} onSelectOrder={(id) => navigate(`/servicos/${id}`)} />
         </div>
 
-        {/* Drag Hint — dica de arrastar só faz sentido em desktop (mouse); no mobile, toque */}
-        <div className="flex sm:hidden items-center gap-2 text-[11px] text-slate-400 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-800">
-          <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#81C64D]" />
-          <span>
-            <strong>Dica:</strong> deslize a semana para o lado e toque em um dia para ver a grade
-            de horas.
-            {isAdmin ? ' No desktop, arraste uma ordem para reagendar.' : ''}
-          </span>
-        </div>
-        <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-400 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-800">
-          <Sparkles className="w-3.5 h-3.5 text-[#81C64D]" />
-          <span>
-            {isAdmin ? (
-              <>
-                <strong>Dica:</strong> Arraste e solte qualquer ordem para outro dia ou horário para
-                reagendar automaticamente. Clique em um dia para ver a grade de horas do dia.
-              </>
-            ) : (
-              <>
-                <strong>Modo leitura:</strong> apenas administradores podem alterar o agendamento
-                (arrastar ou trocar data/hora) das ordens de serviço.
-              </>
-            )}
-          </span>
-        </div>
+        {/* Calendário principal */}
+        <div className="bg-[#121926] border border-slate-800 rounded-2xl p-4 space-y-4 order-1 lg:order-2">
+          {/* Navegação de período + alternância Semana/Dia */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={view === 'week' ? prevWeek : prevDay}
+                  className="h-8 w-8 text-slate-300 hover:text-white"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={resetToCurrentPeriod}
+                  className="h-8 px-2.5 text-xs text-slate-300 hover:text-white"
+                >
+                  {view === 'week' ? 'Semana Atual' : 'Hoje'}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={view === 'week' ? nextWeek : nextDay}
+                  className="h-8 w-8 text-slate-300 hover:text-white"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </Button>
+              </div>
 
-        {/* Content: weekly grid or daily hour grid.
-            Mobile: rolagem horizontal com snap por dia + botões de navegação de dia,
-            para não depender de drag (que é exclusivo do admin/desktop). */}
-        {view === 'week' && (
-          <div className="flex md:grid md:grid-cols-7 gap-3 overflow-x-auto md:overflow-visible pb-2 md:pb-0 -mx-1 px-1 md:mx-0 md:px-0 snap-x snap-mandatory scroll-smooth">
-            {weekDays.map((day) => {
-              const dayOrders = filteredOrders.filter((o) => o.scheduled_date === day.iso)
+              <span className="text-xs font-semibold text-slate-300">
+                {view === 'week'
+                  ? `${weekDays[0].dayNumber} ${weekDays[0].monthName} — ${weekDays[6].dayNumber} ${weekDays[6].monthName} ${weekDays[6].date.getFullYear()}`
+                  : `${selectedDayLabel.dayName}, ${selectedDayLabel.dayNumber} de ${selectedDayLabel.monthName}`}
+              </span>
 
-              return (
-                <div
-                  key={day.iso}
-                  onDragOver={handleDragOver}
-                  onDrop={(e) => handleDrop(e, day.iso)}
-                  className={`min-h-[280px] md:min-h-[380px] w-[85vw] sm:w-[230px] md:w-auto max-w-[300px] shrink-0 md:shrink snap-start flex flex-col rounded-xl border p-2.5 transition-colors ${
-                    day.isToday
-                      ? 'bg-[#1b263b]/70 border-[#81C64D]/50 shadow-sm shadow-[#81C64D]/10'
-                      : 'bg-[#0f1624] border-slate-800/80 hover:border-slate-700'
+              {/* Semana / Dia toggle */}
+              <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5 ml-1">
+                <button
+                  onClick={() => setView('week')}
+                  className={`px-3 py-1 text-xs rounded-md font-semibold transition-colors ${
+                    view === 'week'
+                      ? 'bg-[#81C64D] text-[#121926]'
+                      : 'text-slate-300 hover:text-white'
                   }`}
                 >
-                  {/* Day Header — click opens the day view (hour grid) */}
-                  <button
-                    type="button"
-                    onClick={() => handleDayClick(day.iso)}
-                    className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800 w-full text-left hover:opacity-80 transition-opacity"
+                  Semana
+                </button>
+                <button
+                  onClick={() => setView('day')}
+                  className={`px-3 py-1 text-xs rounded-md font-semibold transition-colors ${
+                    view === 'day'
+                      ? 'bg-[#81C64D] text-[#121926]'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Dia
+                </button>
+              </div>
+            </div>
+
+            {/* Indicador de filtro ativo */}
+            {hasActiveFilters && (
+              <button
+                onClick={clearFilters}
+                className="text-[11px] text-[#81C64D] hover:underline font-semibold"
+              >
+                Filtros ativos — limpar
+              </button>
+            )}
+          </div>
+
+          {/* Drag Hint — dica de arrastar só faz sentido em desktop (mouse); no mobile, toque */}
+          <div className="flex sm:hidden items-center gap-2 text-[11px] text-slate-400 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-800">
+            <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#81C64D]" />
+            <span>
+              <strong>Dica:</strong> deslize a semana para o lado e toque em um dia para ver a grade
+              de horas.
+              {isAdmin ? ' No desktop, arraste uma ordem para reagendar.' : ''}
+            </span>
+          </div>
+          <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-400 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-800">
+            <Sparkles className="w-3.5 h-3.5 text-[#81C64D]" />
+            <span>
+              {isAdmin ? (
+                <>
+                  <strong>Dica:</strong> Arraste e solte qualquer ordem para outro dia ou horário
+                  para reagendar automaticamente. Clique em um dia para ver a grade de horas do dia.
+                </>
+              ) : (
+                <>
+                  <strong>Modo leitura:</strong> apenas administradores podem alterar o agendamento
+                  (arrastar ou trocar data/hora) das ordens de serviço.
+                </>
+              )}
+            </span>
+          </div>
+
+          {/* Content: weekly grid or daily hour grid.
+              Mobile: rolagem horizontal com snap por dia + botões de navegação de dia,
+              para não depender de drag (que é exclusivo do admin/desktop). */}
+          {view === 'week' && (
+            <div className="flex md:grid md:grid-cols-7 gap-3 overflow-x-auto md:overflow-visible pb-2 md:pb-0 -mx-1 px-1 md:mx-0 md:px-0 snap-x snap-mandatory scroll-smooth">
+              {weekDays.map((day) => {
+                const dayOrders = filteredOrders.filter((o) => o.scheduled_date === day.iso)
+
+                return (
+                  <div
+                    key={day.iso}
+                    onDragOver={handleDragOver}
+                    onDrop={(e) => handleDrop(e, day.iso)}
+                    className={`min-h-[280px] md:min-h-[380px] w-[85vw] sm:w-[230px] md:w-auto max-w-[300px] shrink-0 md:shrink snap-start flex flex-col rounded-xl border p-2.5 transition-colors ${
+                      day.isToday
+                        ? 'bg-[#1b263b]/70 border-[#81C64D]/50 shadow-sm shadow-[#81C64D]/10'
+                        : 'bg-[#0f1624] border-slate-800/80 hover:border-slate-700'
+                    }`}
                   >
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="font-extrabold text-base text-white">{day.dayNumber}</span>
-                      <span className="text-xs font-medium text-slate-400">{day.dayName}</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {day.isToday && (
-                        <Badge className="bg-[#81C64D] text-[#121926] text-[9px] px-1.5 py-0 font-bold hover:bg-[#81C64D]">
-                          Hoje
-                        </Badge>
-                      )}
-                      {dayOrders.length > 0 && (
-                        <span className="text-[10px] text-slate-400 font-semibold bg-slate-800 rounded-full px-1.5 py-0.2">
-                          {dayOrders.length}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                  {/* Day Orders Container */}
-                  <div className="flex-1 space-y-2 overflow-y-auto">
-                    {dayOrders.length === 0 ? (
-                      <div className="h-full flex items-center justify-center p-3 text-center border-2 border-dashed border-slate-800/60 rounded-lg text-slate-500 text-[10px]">
-                        Sem ordens
+                    {/* Day Header — click opens the day view (hour grid) */}
+                    <button
+                      type="button"
+                      onClick={() => handleDayClick(day.iso)}
+                      className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800 w-full text-left hover:opacity-80 transition-opacity"
+                    >
+                      <div className="flex items-baseline gap-1.5">
+                        <span className="font-extrabold text-base text-white">{day.dayNumber}</span>
+                        <span className="text-xs font-medium text-slate-400">{day.dayName}</span>
                       </div>
-                    ) : (
-                      dayOrders.map((order) => {
-                        const cfg = STATUS_CONFIG[order.status] || STATUS_CONFIG.open
-                        return (
-                          <div
-                            key={order.id}
-                            draggable={isAdmin}
-                            onDragStart={(e) => handleDragStart(e, order.id)}
-                            onClick={() => navigate(`/servicos/${order.id}`)}
-                            className={`p-2.5 rounded-lg border ${cfg.border} ${cfg.bg} hover:brightness-110 transition-all text-left space-y-1.5 shadow-sm group ${
-                              isAdmin ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
-                            }`}
-                          >
-                            <div className="flex items-center justify-between gap-1">
-                              <span className="text-[10px] font-bold text-white font-mono truncate">
-                                {order.order_number}
-                              </span>
-                              <span className={`text-[9px] font-semibold ${cfg.color}`}>
-                                {cfg.label}
-                              </span>
-                            </div>
+                      <div className="flex items-center gap-1.5">
+                        {day.isToday && (
+                          <Badge className="bg-[#81C64D] text-[#121926] text-[9px] px-1.5 py-0 font-bold hover:bg-[#81C64D]">
+                            Hoje
+                          </Badge>
+                        )}
+                        {dayOrders.length > 0 && (
+                          <span className="text-[10px] text-slate-400 font-semibold bg-slate-800 rounded-full px-1.5 py-0.2">
+                            {dayOrders.length}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                    {/* Day Orders Container */}
+                    <div className="flex-1 space-y-2 overflow-y-auto">
+                      {dayOrders.length === 0 ? (
+                        <div className="h-full flex items-center justify-center p-3 text-center border-2 border-dashed border-slate-800/60 rounded-lg text-slate-500 text-[10px]">
+                          Sem ordens
+                        </div>
+                      ) : (
+                        dayOrders.map((order) => {
+                          const cfg = STATUS_CONFIG[order.status] || STATUS_CONFIG.open
+                          return (
+                            <div
+                              key={order.id}
+                              draggable={isAdmin}
+                              onDragStart={(e) => handleDragStart(e, order.id)}
+                              onClick={() => navigate(`/servicos/${order.id}`)}
+                              className={`p-2.5 rounded-lg border ${cfg.border} ${cfg.bg} hover:brightness-110 transition-all text-left space-y-1.5 shadow-sm group ${
+                                isAdmin ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-[10px] font-bold text-white font-mono truncate">
+                                  {order.order_number}
+                                </span>
+                                <span className={`text-[9px] font-semibold ${cfg.color}`}>
+                                  {cfg.label}
+                                </span>
+                              </div>
 
-                            <div className="text-xs font-semibold text-slate-100 line-clamp-2 leading-tight">
-                              {order.title}
-                            </div>
+                              <div className="text-xs font-semibold text-slate-100 line-clamp-2 leading-tight">
+                                {order.title}
+                              </div>
 
-                            <div className="text-[10px] text-slate-300 truncate flex items-center gap-1">
-                              <span className="text-slate-400">👤</span>
-                              <span>{order.expand?.client_id?.name || 'Cliente'}</span>
-                            </div>
+                              <div className="text-[10px] text-slate-300 truncate flex items-center gap-1">
+                                <span className="text-slate-400">👤</span>
+                                <span>{order.expand?.client_id?.name || 'Cliente'}</span>
+                              </div>
 
-                            <div className="pt-1.5 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
-                              <span className="flex items-center gap-1">
-                                <Clock className="w-3 h-3 text-slate-400" />
-                                {order.scheduled_time || 'Horário livre'}
-                              </span>
-                              <span className="truncate max-w-[80px] font-medium text-slate-300">
-                                {order.expand?.technician_id?.name?.split(' ')[0] || 'Sem téc.'}
-                              </span>
+                              <div className="pt-1.5 border-t border-white/10 flex items-center justify-between text-[11px] text-slate-400">
+                                <span className="flex items-center gap-1">
+                                  <Clock className="w-3 h-3 text-slate-400" />
+                                  {order.scheduled_time || 'Horário livre'}
+                                </span>
+                                <span className="truncate max-w-[80px] font-medium text-slate-300">
+                                  {order.expand?.technician_id?.name?.split(' ')[0] || 'Sem téc.'}
+                                </span>
+                              </div>
                             </div>
-                          </div>
-                        )
-                      })
-                    )}
+                          )
+                        })
+                      )}
+                    </div>
                   </div>
-                </div>
+                )
+              })}
+            </div>
+          )}
+
+          {/* Content: daily hour grid (Field-style day agenda) */}
+          {view === 'day' && (
+            <DayHourGrid
+              orders={filteredOrders}
+              isAdmin={isAdmin}
+              selectedDayIso={selectedDayIso}
+              onNavigate={(path) => navigate(path)}
+              onDragStart={handleDragStart}
+              onDragOver={handleDragOver}
+              onDrop={handleDrop}
+              onNewOrderAt={handleOpenNewOrderAt}
+            />
+          )}
+
+          {/* Legenda de situações (rodapé, estilo Field) */}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-3 border-t border-slate-800">
+            <span className="text-[11px] font-bold text-white">Situações das atividades:</span>
+            {STATUS_LEGEND_ORDER.map((status: ServiceOrderStatus) => {
+              const cfg = STATUS_CONFIG[status]
+              return (
+                <span key={status} className="flex items-center gap-1.5">
+                  <span className={`w-2 h-2 rounded-full ${cfg.dot}`} />
+                  <span className="text-[11px] text-slate-300">{cfg.label}</span>
+                </span>
               )
             })}
           </div>
-        )}
-
-        {/* Content: daily hour grid (Field-style day agenda) */}
-        {view === 'day' && (
-          <DayHourGrid
-            orders={filteredOrders}
-            isAdmin={isAdmin}
-            selectedDayIso={selectedDayIso}
-            onNavigate={(path) => navigate(path)}
-            onDragStart={handleDragStart}
-            onDragOver={handleDragOver}
-            onDrop={handleDrop}
-            onNewOrderAt={handleOpenNewOrderAt}
-          />
-        )}
+        </div>
       </div>
     </div>
   )
+}
+
+/** Segunda-feira da semana que contém a data informada (00:00) */
+function mondayOf(d: Date): Date {
+  const day = d.getDay()
+  const diff = d.getDate() - day + (day === 0 ? -6 : 1)
+  const monday = new Date(d)
+  monday.setDate(diff)
+  monday.setHours(0, 0, 0, 0)
+  return monday
 }

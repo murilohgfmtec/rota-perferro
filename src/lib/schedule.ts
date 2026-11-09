@@ -3,45 +3,61 @@ import type { ServiceOrderStatus } from '@/types/database'
 
 export const STATUS_CONFIG: Record<
   ServiceOrderStatus,
-  { label: string; color: string; bg: string; border: string }
+  { label: string; color: string; bg: string; border: string; dot: string }
 > = {
   open: {
     label: 'Aberto',
     color: 'text-sky-400',
     bg: 'bg-sky-500/15',
     border: 'border-sky-500/30',
+    dot: 'bg-sky-400',
   },
   in_progress: {
     label: 'Executando',
     color: 'text-amber-400',
     bg: 'bg-amber-500/15',
     border: 'border-amber-500/30',
+    dot: 'bg-amber-400',
   },
   finished: {
     label: 'Finalizado',
     color: 'text-emerald-400',
     bg: 'bg-emerald-500/15',
     border: 'border-emerald-500/30',
+    dot: 'bg-emerald-400',
   },
   canceled: {
     label: 'Cancelado',
     color: 'text-slate-400',
     bg: 'bg-slate-500/15',
     border: 'border-slate-500/30',
+    dot: 'bg-slate-400',
   },
   delayed: {
     label: 'Atrasado',
     color: 'text-rose-400',
     bg: 'bg-rose-500/15',
     border: 'border-rose-500/30',
+    dot: 'bg-rose-400',
   },
   paused: {
     label: 'Pausado',
     color: 'text-violet-400',
     bg: 'bg-violet-500/15',
     border: 'border-violet-500/30',
+    dot: 'bg-violet-400',
   },
 }
+
+/** Ordem dos estados na legenda "Situações das atividades" do rodapé do painel */
+export const STATUS_LEGEND_ORDER: ServiceOrderStatus[] = [
+  'canceled',
+  'finished',
+  'in_progress',
+  'open',
+  'delayed',
+  'paused',
+]
 
 /** Minutos da meia-noite para rótulo "HH:MM" */
 export function minutesToLabel(min: number): string {

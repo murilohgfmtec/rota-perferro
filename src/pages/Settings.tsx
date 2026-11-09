@@ -8,7 +8,17 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Settings, Plus, Trash2, Pencil, Copy, ClipboardList, Loader2, Save, X } from 'lucide-react'
+import {
+  Settings as SettingsIcon,
+  Plus,
+  Trash2,
+  Pencil,
+  Copy,
+  ClipboardList,
+  Loader2,
+  Save,
+  X,
+} from 'lucide-react'
 import { toast } from 'sonner'
 
 const EMPTY_FORM = {
@@ -146,7 +156,7 @@ export default function Settings() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
-            <Settings className="w-6 h-6 text-[#81C64D]" />
+            <SettingsIcon className="w-6 h-6 text-[#81C64D]" />
             Configurações
           </h1>
           <p className="text-xs text-slate-400 mt-1">
