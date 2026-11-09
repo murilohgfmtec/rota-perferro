@@ -15,6 +15,7 @@ import {
   ExternalLink,
 } from 'lucide-react'
 import { useState } from 'react'
+import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
@@ -52,16 +53,18 @@ export default function Layout() {
         <div className="space-y-6">
           {/* Logo & Company branding */}
           <div className="flex items-center gap-3 px-2 py-1">
-            <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-[#81C64D] text-[#121926] font-bold shadow-md shadow-[#81C64D]/25">
-              <Wrench className="w-5 h-5" />
+            <img
+              src={logoPerferro}
+              alt="Perferro Climatizadores"
+              className="h-11 w-auto max-w-[80%] object-contain"
+            />
+          </div>
+          <div className="px-2">
+            <div className="font-extrabold text-sm tracking-tight text-white font-display">
+              Perferro Climatizadores
             </div>
-            <div>
-              <div className="font-extrabold text-sm tracking-tight text-white font-display">
-                PERFERRO
-              </div>
-              <div className="text-[10px] uppercase tracking-wider text-[#81C64D] font-semibold">
-                Climatização
-              </div>
+            <div className="text-[10px] uppercase tracking-wider text-[#81C64D] font-semibold">
+              Gestão de Campo
             </div>
           </div>
 
@@ -148,10 +151,11 @@ export default function Layout() {
         {/* Top Header Mobile */}
         <header className="md:hidden flex items-center justify-between px-4 py-3 bg-[#121926] border-b border-slate-800 z-20">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-[#81C64D] text-[#121926] flex items-center justify-center font-bold">
-              <Wrench className="w-4 h-4" />
-            </div>
-            <span className="font-bold text-sm text-white">PERFERRO</span>
+            <img
+              src={logoPerferro}
+              alt="Perferro Climatizadores"
+              className="h-8 w-auto max-w-[150px] object-contain"
+            />
           </div>
 
           <Button

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-09T17:19:42.245Z",
+  "generatedAt": "2026-11-09T17:57:20.891Z",
   "collections": [
     {
       "name": "users",
@@ -429,20 +429,6 @@
           "system": false
         },
         {
-          "name": "service_type",
-          "type": "select",
-          "required": true,
-          "system": false,
-          "selectValues": ["preventive", "corrective", "installation", "inspection"]
-        },
-        {
-          "name": "status",
-          "type": "select",
-          "required": true,
-          "system": false,
-          "selectValues": ["open", "in_progress", "finished", "canceled", "delayed"]
-        },
-        {
           "name": "client_id",
           "type": "relation",
           "required": true,
@@ -507,6 +493,20 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "service_type",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["preventive", "corrective", "installation", "inspection", "preventiva"]
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": true,
+          "system": false,
+          "selectValues": ["open", "in_progress", "finished", "canceled", "delayed", "paused"]
         }
       ],
       "indexes": [

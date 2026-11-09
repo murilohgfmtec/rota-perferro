@@ -35,6 +35,12 @@ export const STATUS_CONFIG: Record<
     bg: 'bg-rose-500/15',
     border: 'border-rose-500/30',
   },
+  paused: {
+    label: 'Pausado',
+    color: 'text-violet-400',
+    bg: 'bg-violet-500/15',
+    border: 'border-violet-500/30',
+  },
 }
 
 /** Minutos da meia-noite para rótulo "HH:MM" */

@@ -83,8 +83,14 @@ export interface StockItem {
   }
 }
 
-export type ServiceOrderStatus = 'open' | 'in_progress' | 'finished' | 'canceled' | 'delayed'
-export type ServiceType = 'preventive' | 'corrective' | 'installation' | 'inspection'
+export type ServiceOrderStatus =
+  | 'open'
+  | 'in_progress'
+  | 'finished'
+  | 'canceled'
+  | 'delayed'
+  | 'paused'
+export type ServiceType = 'preventive' | 'corrective' | 'installation' | 'inspection' | 'preventiva'
 export type ServicePriority = 'low' | 'medium' | 'high' | 'urgent'
 
 export interface ServiceOrder {

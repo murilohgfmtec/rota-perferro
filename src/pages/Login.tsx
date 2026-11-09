@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { ShieldCheck, Wrench, ArrowRight, Loader2, KeyRound } from 'lucide-react'
 import { toast } from 'sonner'
+import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
 
 export default function Login() {
   const { login, switchAccountQuick } = useAuth()
@@ -47,11 +48,13 @@ export default function Login() {
       <div className="w-full max-w-md space-y-6">
         {/* Brand Header */}
         <div className="text-center space-y-2">
-          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-[#81C64D] text-[#1b263b] shadow-xl shadow-[#81C64D]/20 mb-2">
-            <Wrench className="w-8 h-8" />
-          </div>
-          <h1 className="text-2xl font-bold tracking-tight text-white font-display">
-            CLIMATIZADORES PERFERRO
+          <img
+            src={logoPerferro}
+            alt="Perferro Climatizadores"
+            className="h-24 mx-auto object-contain drop-shadow-xl"
+          />
+          <h1 className="text-xl font-bold tracking-tight text-white font-display">
+            Perferro Climatizadores
           </h1>
           <p className="text-sm text-slate-300">Sistema de Gestão de Campo & Ordens de Serviço</p>
         </div>
@@ -172,7 +175,7 @@ export default function Login() {
         </Card>
 
         <p className="text-center text-xs text-slate-400">
-          Perferro Climatização • Sistema Operacional de Campo
+          Perferro Climatizadores • Sistema Operacional de Campo
         </p>
       </div>
     </div>
