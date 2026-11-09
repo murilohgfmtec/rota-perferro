@@ -1,5 +1,6 @@
 import type { ServiceOrder, ServiceReport, Equipment, Client } from '@/types/database'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
+import { serviceReportsService } from '@/services/serviceReports'
 // Logo usada também no Layout/Login — importada pelo bundler, vira URL estática garantida
 import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
 
@@ -61,6 +62,39 @@ export function generateReportPrintWindow(data: ServiceReportData) {
 
   const cliente = client || order.expand?.client_id
   const equipamento = equipment || order.expand?.equipment_id
+
+  // Extrai lista de fotos salvas no PocketBase
+  const photosList: string[] = report?.photos
+    ? Array.isArray(report.photos)
+      ? report.photos
+      : [report.photos]
+    : []
+
+  const photosHtml =
+    report && photosList.length > 0
+      ? `
+    <div class="box" style="page-break-inside: avoid;">
+      <div class="section-title">Registro Fotográfico da Execução</div>
+      <div style="display: grid; grid-template-columns: repeat(${Math.min(photosList.length, 3)}, 1fr); gap: 12px; margin-top: 8px;">
+        ${photosList
+          .map((photoName, idx) => {
+            const photoUrl = serviceReportsService.getFileUrl(report, photoName)
+            return `
+          <div style="border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #ffffff;">
+            <div style="height: 160px; display: flex; align-items: center; justify-content: center; background: #0f172a;">
+              <img src="${photoUrl}" alt="Registro ${idx + 1}" style="max-height: 100%; max-width: 100%; object-fit: contain; display: block;" />
+            </div>
+            <div style="padding: 6px 8px; font-size: 11px; color: #475569; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
+              Foto ${idx + 1} - Antes / Depois
+            </div>
+          </div>
+        `
+          })
+          .join('')}
+      </div>
+    </div>
+  `
+      : ''
 
   const printContent = `
     <!DOCTYPE html>
@@ -250,7 +284,9 @@ export function generateReportPrintWindow(data: ServiceReportData) {
         </table>
       </div>
 
-      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 24px;">
+      ${photosHtml}
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 24px; page-break-inside: avoid;">
         <div style="border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; text-align: center;">
           <div style="height: 60px; display: flex; align-items: flex-end; justify-content: center;">
             <div style="font-weight: 600; font-size: 13px; color: #314366;">${esc(order.expand?.technician_id?.name || 'Técnico Responsável')}</div>

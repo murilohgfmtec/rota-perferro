@@ -31,6 +31,8 @@ import {
   MapPin,
   ExternalLink,
   Save,
+  Camera,
+  ZoomIn,
 } from 'lucide-react'
 import { generateReportPrintWindow } from '@/lib/pdfReport'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
@@ -54,6 +56,7 @@ export default function ServiceDetail() {
   const [scheduledTime, setScheduledTime] = useState<string>('')
   const [notes, setNotes] = useState<string>('')
   const [saving, setSaving] = useState(false)
+  const [previewPhotoModal, setPreviewPhotoModal] = useState<string | null>(null)
 
   useEffect(() => {
     async function load() {
@@ -523,6 +526,67 @@ export default function ServiceDetail() {
                 </div>
               )}
             </div>
+          </div>
+
+          {/* Fotos do Relatório */}
+          {report.photos &&
+            (Array.isArray(report.photos) ? report.photos.length > 0 : Boolean(report.photos)) && (
+              <div className="pt-3 border-t border-slate-800 space-y-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-300">
+                  <Camera className="w-4 h-4 text-[#81C64D]" />
+                  <span>
+                    Registro Fotográfico do Serviço (
+                    {Array.isArray(report.photos) ? report.photos.length : 1} foto(s)):
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                  {(Array.isArray(report.photos) ? report.photos : [report.photos]).map(
+                    (photoName, idx) => {
+                      const photoUrl = serviceReportsService.getFileUrl(report, photoName)
+                      return (
+                        <div
+                          key={idx}
+                          onClick={() => setPreviewPhotoModal(photoUrl)}
+                          className="group relative aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-800 hover:border-[#81C64D] cursor-pointer transition-colors"
+                        >
+                          <img
+                            src={photoUrl}
+                            alt={`Foto do relatório ${idx + 1}`}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                          />
+                          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                            <ZoomIn className="w-4 h-4 text-white" />
+                          </div>
+                        </div>
+                      )
+                    },
+                  )}
+                </div>
+              </div>
+            )}
+        </div>
+      )}
+
+      {/* Modal de ampliação de foto da ficha */}
+      {previewPhotoModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+          onClick={() => setPreviewPhotoModal(null)}
+        >
+          <div className="relative max-w-4xl max-h-[90vh] flex flex-col items-center">
+            <button
+              type="button"
+              onClick={() => setPreviewPhotoModal(null)}
+              className="absolute -top-10 right-0 text-white hover:text-slate-300 text-xs px-2 py-1 rounded bg-slate-800"
+            >
+              Fechar (ESC)
+            </button>
+            <img
+              src={previewPhotoModal}
+              alt="Ampliação da foto"
+              className="max-h-[85vh] max-w-full rounded-lg object-contain shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            />
           </div>
         </div>
       )}

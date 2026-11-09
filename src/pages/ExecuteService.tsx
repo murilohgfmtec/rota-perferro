@@ -19,6 +19,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { SignaturePad } from '@/components/SignaturePad'
 import { questionnaireService } from '@/services/questionnaire'
+import { validateImageFile, compressImage, type ProcessedImage } from '@/lib/imageCompressor'
 import {
   ArrowLeft,
   CheckCircle2,
@@ -33,6 +34,8 @@ import {
   Loader2,
   PauseCircle,
   PlayCircle,
+  Image as ImageIcon,
+  ZoomIn,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -98,6 +101,13 @@ export default function ExecuteService() {
   const [customerDocument, setCustomerDocument] = useState('')
   const [customerSignature, setCustomerSignature] = useState('')
 
+  // Fotos do relatório: fotos já salvas no PocketBase e novas fotos preparadas para envio
+  const [existingPhotos, setExistingPhotos] = useState<string[]>([])
+  const [deletedPhotos, setDeletedPhotos] = useState<string[]>([])
+  const [newPhotos, setNewPhotos] = useState<ProcessedImage[]>([])
+  const [processingPhoto, setProcessingPhoto] = useState(false)
+  const [previewModalUrl, setPreviewModalUrl] = useState<string | null>(null)
+
   // Selected piece to add from technician stock
   const [selectedStockId, setSelectedStockId] = useState('')
   const [stockQuantityToAdd, setStockQuantityToAdd] = useState(1)
@@ -144,6 +154,13 @@ export default function ExecuteService() {
           setCustomerName(rep.customer_name || '')
           setCustomerDocument(rep.customer_document || '')
           setCustomerSignature(rep.customer_signature || '')
+          if (Array.isArray(rep.photos) && rep.photos.length > 0) {
+            setExistingPhotos(rep.photos)
+          } else if (typeof rep.photos === 'string' && rep.photos) {
+            setExistingPhotos([rep.photos])
+          } else {
+            setExistingPhotos([])
+          }
         } else {
           // Initialize start time
           const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ')
@@ -208,6 +225,90 @@ export default function ExecuteService() {
     setUsedItems((prev) => prev.filter((_, idx) => idx !== index))
   }
 
+  // Manipulação de fotos do relatório (captura, compressão e exclusão)
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files || files.length === 0) return
+
+    const totalCurrentPhotos = existingPhotos.length - deletedPhotos.length + newPhotos.length
+
+    if (totalCurrentPhotos >= 10) {
+      toast.error('Limite máximo de 10 fotos por ordem de serviço atingido.')
+      e.target.value = ''
+      return
+    }
+
+    setProcessingPhoto(true)
+    let addedCount = 0
+
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i]
+        const currentCount =
+          existingPhotos.length - deletedPhotos.length + newPhotos.length + addedCount
+
+        if (currentCount >= 10) {
+          toast.warning('Limite de 10 fotos atingido. Algumas imagens adicionais foram ignoradas.')
+          break
+        }
+
+        // Validação inicial de extensão e tamanho
+        const validation = validateImageFile(file)
+        if (!validation.valid) {
+          toast.error(validation.error || `Arquivo "${file.name}" inválido.`)
+          continue
+        }
+
+        try {
+          // Otimiza e comprime para JPEG web-ready (~200-400KB)
+          const processed = await compressImage(file)
+          setNewPhotos((prev) => [...prev, processed])
+          addedCount++
+        } catch (compressErr) {
+          const msg =
+            compressErr instanceof Error
+              ? compressErr.message
+              : `Não foi possível processar a imagem "${file.name}".`
+          toast.error(msg)
+        }
+      }
+
+      if (addedCount > 0) {
+        toast.success(
+          addedCount === 1
+            ? 'Foto anexada e otimizada com sucesso!'
+            : `${addedCount} fotos anexadas e otimizadas com sucesso!`,
+        )
+      }
+    } finally {
+      setProcessingPhoto(false)
+      e.target.value = ''
+    }
+  }
+
+  const handleRemoveExistingPhoto = (filename: string) => {
+    setDeletedPhotos((prev) => [...prev, filename])
+    toast.info('Foto marcada para remoção. Salve o relatório para confirmar.')
+  }
+
+  const handleUndoRemoveExistingPhoto = (filename: string) => {
+    setDeletedPhotos((prev) => prev.filter((f) => f !== filename))
+  }
+
+  const handleRemoveNewPhoto = (index: number) => {
+    setNewPhotos((prev) => {
+      const target = prev[index]
+      if (target?.previewUrl) {
+        try {
+          URL.revokeObjectURL(target.previewUrl)
+        } catch {
+          /* ignore */
+        }
+      }
+      return prev.filter((_, idx) => idx !== index)
+    })
+  }
+
   // Submit and finalize report
   const handleFinalizeReport = async (markFinished: boolean = true) => {
     if (!order || !id) return
@@ -238,12 +339,32 @@ export default function ExecuteService() {
       }
 
       let savedReport: ServiceReport
+      const saveOptions = {
+        newPhotos: newPhotos.map((p) => p.file),
+        deletedPhotos: deletedPhotos,
+      }
+
       if (existingReport) {
-        savedReport = await serviceReportsService.update(existingReport.id, reportPayload)
+        savedReport = await serviceReportsService.update(
+          existingReport.id,
+          reportPayload,
+          saveOptions,
+        )
       } else {
-        savedReport = await serviceReportsService.create(reportPayload)
+        savedReport = await serviceReportsService.create(reportPayload, saveOptions)
         setExistingReport(savedReport)
       }
+
+      // Atualiza estado local de fotos
+      if (Array.isArray(savedReport.photos)) {
+        setExistingPhotos(savedReport.photos)
+      } else if (typeof savedReport.photos === 'string' && savedReport.photos) {
+        setExistingPhotos([savedReport.photos])
+      } else {
+        setExistingPhotos([])
+      }
+      setDeletedPhotos([])
+      setNewPhotos([])
 
       // Deduct items from technician stock automatically
       if (order.technician_id) {
@@ -696,25 +817,186 @@ export default function ExecuteService() {
           className="bg-slate-900 border-slate-700 text-xs text-slate-200 resize-none"
         />
 
-        {/* Upload de fotos informativo / simulação */}
-        <div className="pt-2">
-          <Label className="text-xs text-slate-300 block mb-2">
-            Registro Fotográfico do Antes e Depois
-          </Label>
-          <div className="flex items-center gap-3">
-            <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-300 cursor-pointer">
-              <Camera className="w-4 h-4 text-[#81C64D]" />
-              <span>Tirar foto ou anexar da galeria</span>
+        {/* Upload e Galeria de Fotos do Relatório */}
+        <div className="pt-2 space-y-3">
+          <div className="flex items-center justify-between">
+            <Label className="text-xs text-slate-300 block">
+              Registro Fotográfico do Antes e Depois
+            </Label>
+            <span className="text-[11px] text-slate-400">
+              {existingPhotos.length - deletedPhotos.length + newPhotos.length} de 10 fotos anexadas
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <label
+              className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-dashed text-xs cursor-pointer transition-colors ${
+                processingPhoto ||
+                existingPhotos.length - deletedPhotos.length + newPhotos.length >= 10
+                  ? 'border-slate-800 bg-slate-900/50 text-slate-500 cursor-not-allowed'
+                  : 'border-[#81C64D]/40 bg-[#81C64D]/10 hover:bg-[#81C64D]/20 text-[#81C64D]'
+              }`}
+            >
+              {processingPhoto ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin text-[#81C64D]" />
+                  <span>Otimizando imagem...</span>
+                </>
+              ) : (
+                <>
+                  <Camera className="w-4 h-4" />
+                  <span className="font-semibold">Tirar foto ou anexar da galeria</span>
+                </>
+              )}
               <input
                 type="file"
-                accept="image/*"
+                accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
                 capture="environment"
+                multiple
+                disabled={
+                  processingPhoto ||
+                  existingPhotos.length - deletedPhotos.length + newPhotos.length >= 10
+                }
                 className="hidden"
-                onChange={() => toast.success('Foto capturada e vinculada ao relatório!')}
+                onChange={handlePhotoSelect}
               />
             </label>
-            <span className="text-[11px] text-slate-400">Até 10 fotos por ordem de serviço</span>
+
+            <span className="text-[11px] text-slate-400">
+              Formatos aceitos: JPG, PNG, WEBP (comprimidos automaticamente para o relatório)
+            </span>
           </div>
+
+          {/* Grid de Fotos Anexadas */}
+          {(existingPhotos.length > 0 || newPhotos.length > 0) && (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-2">
+              {/* Fotos já salvas no PocketBase */}
+              {existingPhotos.map((photoName) => {
+                const isMarkedDeleted = deletedPhotos.includes(photoName)
+                const photoUrl = existingReport
+                  ? serviceReportsService.getFileUrl(existingReport, photoName)
+                  : ''
+
+                return (
+                  <div
+                    key={photoName}
+                    className={`relative group rounded-xl overflow-hidden border transition-all ${
+                      isMarkedDeleted
+                        ? 'border-rose-900/60 opacity-40 bg-rose-950/20'
+                        : 'border-slate-800 bg-slate-900 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="aspect-video w-full overflow-hidden bg-slate-950 flex items-center justify-center">
+                      {photoUrl ? (
+                        <img
+                          src={photoUrl}
+                          alt="Foto do serviço"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ImageIcon className="w-6 h-6 text-slate-600" />
+                      )}
+                    </div>
+
+                    <div className="p-2 flex items-center justify-between gap-1 text-[11px] bg-slate-900/90">
+                      <span className="text-slate-300 truncate max-w-[110px]">{photoName}</span>
+                      <div className="flex items-center gap-1">
+                        {photoUrl && !isMarkedDeleted && (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewModalUrl(photoUrl)}
+                            title="Ampliar foto"
+                            className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800"
+                          >
+                            <ZoomIn className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        {isMarkedDeleted ? (
+                          <button
+                            type="button"
+                            onClick={() => handleUndoRemoveExistingPhoto(photoName)}
+                            className="text-[10px] text-amber-400 hover:underline"
+                          >
+                            Desfazer
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveExistingPhoto(photoName)}
+                            title="Excluir foto"
+                            className="p-1 text-rose-400 hover:text-rose-300 rounded hover:bg-rose-950/40"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="absolute top-1.5 left-1.5">
+                      <span
+                        className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${
+                          isMarkedDeleted
+                            ? 'bg-rose-900 text-rose-200'
+                            : 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/40'
+                        }`}
+                      >
+                        {isMarkedDeleted ? 'Será removida' : 'Salva na nuvem'}
+                      </span>
+                    </div>
+                  </div>
+                )
+              })}
+
+              {/* Novas fotos prontas para upload */}
+              {newPhotos.map((item, idx) => (
+                <div
+                  key={`new-${idx}`}
+                  className="relative group rounded-xl overflow-hidden border border-[#81C64D]/40 bg-slate-900"
+                >
+                  <div className="aspect-video w-full overflow-hidden bg-slate-950 flex items-center justify-center">
+                    <img
+                      src={item.previewUrl}
+                      alt="Nova foto"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+
+                  <div className="p-2 flex items-center justify-between gap-1 text-[11px] bg-slate-900/90">
+                    <span
+                      className="text-slate-300 truncate max-w-[110px]"
+                      title={item.originalName}
+                    >
+                      {item.originalName}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewModalUrl(item.previewUrl)}
+                        title="Ampliar foto"
+                        className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800"
+                      >
+                        <ZoomIn className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveNewPhoto(idx)}
+                        title="Remover foto"
+                        className="p-1 text-rose-400 hover:text-rose-300 rounded hover:bg-rose-950/40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="absolute top-1.5 left-1.5">
+                    <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold bg-[#81C64D] text-[#121926]">
+                      Nova ({(item.sizeBytes / 1024).toFixed(0)} KB)
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -764,6 +1046,30 @@ export default function ExecuteService() {
           />
         </div>
       </div>
+
+      {/* Modal de ampliação de imagem */}
+      {previewModalUrl && (
+        <div
+          className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4"
+          onClick={() => setPreviewModalUrl(null)}
+        >
+          <div className="relative max-w-4xl max-h-[90vh] flex flex-col items-center">
+            <button
+              type="button"
+              onClick={() => setPreviewModalUrl(null)}
+              className="absolute -top-10 right-0 text-white hover:text-slate-300 text-xs px-2 py-1 rounded bg-slate-800"
+            >
+              Fechar (ESC)
+            </button>
+            <img
+              src={previewModalUrl}
+              alt="Ampliação da foto"
+              className="max-h-[85vh] max-w-full rounded-lg object-contain shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>
+        </div>
+      )}
 
       {/* Action Footer */}
       <div className="flex items-center justify-between pt-4 pb-8">
