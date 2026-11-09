@@ -44,11 +44,12 @@ export const serviceOrdersService = {
     })
   },
 
-  async updateDate(id: string, newDate: string): Promise<ServiceOrder> {
+  async updateDate(id: string, newDate: string, newTime?: string | null): Promise<ServiceOrder> {
     return await pb.collection('service_orders').update<ServiceOrder>(
       id,
       {
         scheduled_date: newDate,
+        ...(newTime !== undefined ? { scheduled_time: newTime ?? '' } : {}),
       },
       {
         expand: 'client_id,equipment_id,technician_id',

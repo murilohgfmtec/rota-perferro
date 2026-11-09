@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { serviceOrdersService } from '@/services/serviceOrders'
 import { clientsService } from '@/services/clients'
 import { equipmentsService } from '@/services/equipments'
@@ -14,6 +14,8 @@ import { toast } from 'sonner'
 
 export default function NewServiceOrder() {
   const navigate = useNavigate()
+  const location = useLocation()
+  const prefill = (location.state ?? {}) as { prefillDate?: string; prefillTime?: string }
   const [clients, setClients] = useState<Client[]>([])
   const [equipments, setEquipments] = useState<Equipment[]>([])
   const [technicians, setTechnicians] = useState<User[]>([])
@@ -27,8 +29,10 @@ export default function NewServiceOrder() {
   const [technicianId, setTechnicianId] = useState('')
   const [serviceType, setServiceType] = useState<ServiceType>('preventive')
   const [priority, setPriority] = useState<ServicePriority>('medium')
-  const [scheduledDate, setScheduledDate] = useState(new Date().toISOString().slice(0, 10))
-  const [scheduledTime, setScheduledTime] = useState('09:00')
+  const [scheduledDate, setScheduledDate] = useState(
+    prefill.prefillDate || new Date().toISOString().slice(0, 10),
+  )
+  const [scheduledTime, setScheduledTime] = useState(prefill.prefillTime || '09:00')
   const [description, setDescription] = useState('')
 
   useEffect(() => {

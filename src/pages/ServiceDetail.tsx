@@ -34,11 +34,13 @@ import {
 } from 'lucide-react'
 import { generateReportPrintWindow } from '@/lib/pdfReport'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
+import { useAuth } from '@/contexts/AuthContext'
 import { toast } from 'sonner'
 
 export default function ServiceDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const { isAdmin } = useAuth()
 
   const [order, setOrder] = useState<ServiceOrder | null>(null)
   const [report, setReport] = useState<ServiceReport | null>(null)
@@ -89,8 +91,10 @@ export default function ServiceDetail() {
       const updated = await serviceOrdersService.update(id, {
         status,
         technician_id: technicianId || undefined,
-        scheduled_date: scheduledDate,
-        scheduled_time: scheduledTime,
+        // Somente administradores podem alterar o agendamento (data/hora)
+        ...(isAdmin
+          ? { scheduled_date: scheduledDate, scheduled_time: scheduledTime }
+          : { scheduled_date: order.scheduled_date, scheduled_time: order.scheduled_time }),
         notes,
       })
       setOrder(updated)
@@ -245,23 +249,43 @@ export default function ServiceDetail() {
           </div>
 
           <div className="space-y-1.5">
-            <Label className="text-xs text-slate-400">Data Agendada</Label>
-            <Input
-              type="date"
-              value={scheduledDate}
-              onChange={(e) => setScheduledDate(e.target.value)}
-              className="bg-slate-900 border-slate-700 text-xs text-slate-200 h-9"
-            />
+            <Label className="text-xs text-slate-400">
+              Data Agendada{' '}
+              {!isAdmin && <span className="text-[10px] text-slate-500">(somente admin)</span>}
+            </Label>
+            {isAdmin ? (
+              <Input
+                type="date"
+                value={scheduledDate}
+                onChange={(e) => setScheduledDate(e.target.value)}
+                className="bg-slate-900 border-slate-700 text-xs text-slate-200 h-9"
+              />
+            ) : (
+              <div className="flex items-center h-9 px-3 rounded-lg bg-slate-900/60 border border-slate-800 text-xs text-slate-300 opacity-80">
+                <Calendar className="w-3.5 h-3.5 mr-1.5 text-slate-500" />
+                {scheduledDate ? scheduledDate.split('-').reverse().join('/') : '—'}
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5">
-            <Label className="text-xs text-slate-400">Horário Previsto</Label>
-            <Input
-              type="time"
-              value={scheduledTime}
-              onChange={(e) => setScheduledTime(e.target.value)}
-              className="bg-slate-900 border-slate-700 text-xs text-slate-200 h-9"
-            />
+            <Label className="text-xs text-slate-400">
+              Horário Previsto{' '}
+              {!isAdmin && <span className="text-[10px] text-slate-500">(somente admin)</span>}
+            </Label>
+            {isAdmin ? (
+              <Input
+                type="time"
+                value={scheduledTime}
+                onChange={(e) => setScheduledTime(e.target.value)}
+                className="bg-slate-900 border-slate-700 text-xs text-slate-200 h-9"
+              />
+            ) : (
+              <div className="flex items-center h-9 px-3 rounded-lg bg-slate-900/60 border border-slate-800 text-xs text-slate-300 opacity-80">
+                <Clock className="w-3.5 h-3.5 mr-1.5 text-slate-500" />
+                {scheduledTime || '—'}
+              </div>
+            )}
           </div>
         </div>
 
