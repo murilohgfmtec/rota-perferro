@@ -62,11 +62,8 @@ export default function Layout() {
             />
           </div>
           <div className="px-2">
-            <div className="font-extrabold text-sm tracking-tight text-white font-display">
-              Perferro Climatizadores
-            </div>
-            <div className="text-[10px] uppercase tracking-wider text-[#81C64D] font-semibold">
-              Gestão de Campo
+            <div className="font-extrabold text-base tracking-tight text-white font-display">
+              Rota
             </div>
           </div>
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { serviceOrdersService } from '@/services/serviceOrders'
 import { usersService } from '@/services/users'
+import { useAuth } from '@/contexts/AuthContext'
 import type { ServiceOrder, ServiceOrderStatus, User } from '@/types/database'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -31,6 +32,7 @@ const STATUS_MAP: Record<ServiceOrderStatus, { label: string; bg: string; text: 
 
 export default function ServicesList() {
   const navigate = useNavigate()
+  const { user, isAdmin } = useAuth()
   const [orders, setOrders] = useState<ServiceOrder[]>([])
   const [technicians, setTechnicians] = useState<User[]>([])
   const [search, setSearch] = useState('')
@@ -57,8 +59,10 @@ export default function ServicesList() {
   }, [])
 
   const filtered = orders.filter((o) => {
+    // Isolamento por técnico: se não for admin, técnico só enxerga ordens atribuídas a ele
+    if (!isAdmin && user?.id && o.technician_id !== user.id) return false
     if (statusFilter !== 'all' && o.status !== statusFilter) return false
-    if (techFilter !== 'all' && o.technician_id !== techFilter) return false
+    if (isAdmin && techFilter !== 'all' && o.technician_id !== techFilter) return false
     if (search.trim()) {
       const q = search.toLowerCase()
       const matchNumber = o.order_number?.toLowerCase().includes(q)
@@ -114,18 +118,20 @@ export default function ServicesList() {
             <option value="paused">Pausado</option>
           </select>
 
-          <select
-            value={techFilter}
-            onChange={(e) => setTechFilter(e.target.value)}
-            className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
-          >
-            <option value="all">Todos os Técnicos</option>
-            {technicians.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
+          {isAdmin && (
+            <select
+              value={techFilter}
+              onChange={(e) => setTechFilter(e.target.value)}
+              className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+            >
+              <option value="all">Todos os Técnicos</option>
+              {technicians.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
       </div>
 

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-09T19:12:53.932Z",
+  "generatedAt": "2026-11-09T19:57:27.883Z",
   "collections": [
     {
       "name": "users",
@@ -409,8 +409,8 @@
       "name": "service_orders",
       "type": "base",
       "apiRules": {
-        "list": "",
-        "view": "",
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || technician_id = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || technician_id = @request.auth.id)",
         "create": "@request.auth.id != ''",
         "update": "@request.auth.id != ''",
         "delete": "@request.auth.id != ''"

@@ -4,6 +4,7 @@ import { serviceOrdersService } from '@/services/serviceOrders'
 import { clientsService } from '@/services/clients'
 import { equipmentsService } from '@/services/equipments'
 import { usersService } from '@/services/users'
+import { useAuth } from '@/contexts/AuthContext'
 import type { Client, Equipment, User, ServiceType, ServicePriority } from '@/types/database'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -15,6 +16,7 @@ import { toast } from 'sonner'
 export default function NewServiceOrder() {
   const navigate = useNavigate()
   const location = useLocation()
+  const { user, isAdmin } = useAuth()
   const prefill = (location.state ?? {}) as { prefillDate?: string; prefillTime?: string }
   const [clients, setClients] = useState<Client[]>([])
   const [equipments, setEquipments] = useState<Equipment[]>([])
@@ -26,7 +28,7 @@ export default function NewServiceOrder() {
   const [title, setTitle] = useState('')
   const [clientId, setClientId] = useState('')
   const [equipmentId, setEquipmentId] = useState('')
-  const [technicianId, setTechnicianId] = useState('')
+  const [technicianId, setTechnicianId] = useState(isAdmin ? '' : user?.id || '')
   const [serviceType, setServiceType] = useState<ServiceType>('preventive')
   const [priority, setPriority] = useState<ServicePriority>('medium')
   const [scheduledDate, setScheduledDate] = useState(
@@ -167,19 +169,30 @@ export default function NewServiceOrder() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label className="text-xs text-slate-300">Técnico Responsável</Label>
-              <select
-                value={technicianId}
-                onChange={(e) => setTechnicianId(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
-              >
-                <option value="">Não atribuído</option>
-                {technicians.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name} {t.vehicle ? `(${t.vehicle})` : ''}
-                  </option>
-                ))}
-              </select>
+              <Label className="text-xs text-slate-300">
+                Técnico Responsável{' '}
+                {!isAdmin && (
+                  <span className="text-[10px] text-slate-500">(atribuído automaticamente)</span>
+                )}
+              </Label>
+              {isAdmin ? (
+                <select
+                  value={technicianId}
+                  onChange={(e) => setTechnicianId(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+                >
+                  <option value="">Não atribuído</option>
+                  {technicians.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} {t.vehicle ? `(${t.vehicle})` : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="flex items-center h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-300 opacity-90">
+                  <span className="truncate">{user?.name || 'Técnico logado'}</span>
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">

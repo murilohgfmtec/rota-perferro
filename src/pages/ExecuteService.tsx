@@ -273,8 +273,27 @@ export default function ExecuteService() {
 
       navigate(`/servicos/${order.id}`)
     } catch (err) {
-      console.error(err)
-      toast.error('Erro ao salvar relatório de execução.')
+      console.error('Erro detalhado ao salvar relatório:', err)
+      let detailedMsg = 'Erro ao salvar relatório de execução.'
+      if (err && typeof err === 'object') {
+        const errorObj = err as {
+          response?: { data?: Record<string, { message?: string }> }
+          data?: { data?: Record<string, { message?: string }> }
+          message?: string
+        }
+        const dataObj = errorObj.response?.data || errorObj.data?.data
+        if (dataObj && typeof dataObj === 'object') {
+          const parts = Object.entries(dataObj).map(
+            ([field, val]) => `${field}: ${val?.message || JSON.stringify(val)}`,
+          )
+          if (parts.length > 0) {
+            detailedMsg = `Erro ao salvar: ${parts.join(' | ')}`
+          }
+        } else if (errorObj.message) {
+          detailedMsg = `Erro ao salvar: ${errorObj.message}`
+        }
+      }
+      toast.error(detailedMsg)
     } finally {
       setSubmitting(false)
     }

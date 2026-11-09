@@ -22,7 +22,10 @@ export const SignaturePad: React.FC<SignaturePadProps> = ({ onSave, initialValue
     ctx.fillStyle = '#ffffff'
     ctx.fillRect(0, 0, canvas.width, canvas.height)
 
-    if (initialValue && initialValue.startsWith('data:image')) {
+    if (
+      initialValue &&
+      (initialValue.startsWith('data:image') || initialValue.startsWith('data:image/svg'))
+    ) {
       const img = new Image()
       img.onload = () => {
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
@@ -91,7 +94,12 @@ export const SignaturePad: React.FC<SignaturePadProps> = ({ onSave, initialValue
     setIsDrawing(false)
     const canvas = canvasRef.current
     if (canvas) {
-      onSave(canvas.toDataURL('image/png'))
+      // Usar image/jpeg com qualidade 0.8 para gerar assinatura leve e compacta (5-15 KB em vez de centenas de KB)
+      try {
+        onSave(canvas.toDataURL('image/jpeg', 0.8))
+      } catch {
+        onSave(canvas.toDataURL())
+      }
     }
   }
 

@@ -23,7 +23,7 @@ import { toast } from 'sonner'
 
 export default function Dashboard() {
   const navigate = useNavigate()
-  const { isAdmin } = useAuth()
+  const { user, isAdmin } = useAuth()
   const [orders, setOrders] = useState<ServiceOrder[]>([])
   const [technicians, setTechnicians] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
@@ -189,16 +189,22 @@ export default function Dashboard() {
     }
   })()
 
-  // Filtered orders
-  const filteredOrders = orders.filter((o) => {
-    if (filterStatus !== 'all' && o.status !== filterStatus) return false
-    if (filterTech !== 'all' && o.technician_id !== filterTech) return false
+  // Ordens visíveis conforme papel (técnico só enxerga as suas; admin enxerga todas)
+  const visibleOrders = orders.filter((o) => {
+    if (!isAdmin && user?.id && o.technician_id !== user.id) return false
     return true
   })
 
-  // Datas com atividade para o mini-calendário (todas as OS, independente de filtro)
+  // Filtered orders para a grade semanal / diária
+  const filteredOrders = visibleOrders.filter((o) => {
+    if (filterStatus !== 'all' && o.status !== filterStatus) return false
+    if (isAdmin && filterTech !== 'all' && o.technician_id !== filterTech) return false
+    return true
+  })
+
+  // Datas com atividade para o mini-calendário (respeitando visibilidade do técnico)
   const activityDates = new Set(
-    orders.map((o) => o.scheduled_date).filter((d): d is string => Boolean(d)),
+    visibleOrders.map((o) => o.scheduled_date).filter((d): d is string => Boolean(d)),
   )
 
   const hasActiveFilters = filterStatus !== 'all' || filterTech !== 'all'
@@ -267,23 +273,25 @@ export default function Dashboard() {
                       <option value="canceled">Cancelado</option>
                     </select>
                   </div>
-                  <div className="space-y-1.5">
-                    <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
-                      Técnico
-                    </span>
-                    <select
-                      value={filterTech}
-                      onChange={(e) => setFilterTech(e.target.value)}
-                      className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D] h-9"
-                    >
-                      <option value="all">Todos os Técnicos</option>
-                      {technicians.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  {isAdmin && (
+                    <div className="space-y-1.5">
+                      <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">
+                        Técnico
+                      </span>
+                      <select
+                        value={filterTech}
+                        onChange={(e) => setFilterTech(e.target.value)}
+                        className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-2.5 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D] h-9"
+                      >
+                        <option value="all">Todos os Técnicos</option>
+                        {technicians.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   {hasActiveFilters && (
                     <Button
                       variant="ghost"
@@ -319,7 +327,10 @@ export default function Dashboard() {
             activityDates={activityDates}
             onSelectDay={selectDay}
           />
-          <PendingActivities orders={orders} onSelectOrder={(id) => navigate(`/servicos/${id}`)} />
+          <PendingActivities
+            orders={visibleOrders}
+            onSelectOrder={(id) => navigate(`/servicos/${id}`)}
+          />
         </div>
 
         {/* Calendário principal */}

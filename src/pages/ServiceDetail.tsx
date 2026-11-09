@@ -278,19 +278,32 @@ export default function ServiceDetail() {
           </div>
 
           <div className="space-y-1.5">
-            <Label className="text-xs text-slate-400">Técnico Responsável</Label>
-            <select
-              value={technicianId}
-              onChange={(e) => setTechnicianId(e.target.value)}
-              className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
-            >
-              <option value="">Não atribuído</option>
-              {technicians.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name} {t.vehicle ? `(${t.vehicle})` : ''}
-                </option>
-              ))}
-            </select>
+            <Label className="text-xs text-slate-400">
+              Técnico Responsável{' '}
+              {!isAdmin && <span className="text-[10px] text-slate-500">(somente admin)</span>}
+            </Label>
+            {isAdmin ? (
+              <select
+                value={technicianId}
+                onChange={(e) => setTechnicianId(e.target.value)}
+                className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+              >
+                <option value="">Não atribuído</option>
+                {technicians.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.name} {t.vehicle ? `(${t.vehicle})` : ''}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div className="flex items-center h-9 px-3 rounded-lg bg-slate-900/60 border border-slate-800 text-xs text-slate-300 opacity-80">
+                <span className="truncate">
+                  {technicians.find((t) => t.id === technicianId)?.name ||
+                    order.expand?.technician_id?.name ||
+                    'Não atribuído'}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5">
