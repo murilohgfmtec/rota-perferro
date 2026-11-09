@@ -1,0 +1,646 @@
+import React, { useEffect, useState } from 'react'
+import { useParams, useNavigate } from 'react-router-dom'
+import { serviceOrdersService } from '@/services/serviceOrders'
+import { serviceReportsService } from '@/services/serviceReports'
+import { stockService } from '@/services/stock'
+import { catalogService } from '@/services/catalog'
+import { useAuth } from '@/contexts/AuthContext'
+import type {
+  ServiceOrder,
+  ServiceReport,
+  StockItem,
+  CatalogItem,
+  ChecklistItem,
+  UsedItem,
+} from '@/types/database'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { SignaturePad } from '@/components/SignaturePad'
+import { generateReportPrintWindow } from '@/lib/pdfReport'
+import {
+  ArrowLeft,
+  CheckCircle2,
+  XCircle,
+  Plus,
+  Trash2,
+  Camera,
+  Printer,
+  Save,
+  PackageCheck,
+  AlertCircle,
+  Loader2,
+} from 'lucide-react'
+import { toast } from 'sonner'
+
+// Standard checklist for HVAC (climatização) PMOC / Corretiva
+const DEFAULT_CHECKLIST: ChecklistItem[] = [
+  {
+    question: 'Limpeza e higienização química da serpentina / aletas',
+    isOk: true,
+    answer: 'Conforme',
+  },
+  {
+    question: 'Lavagem da bandeja de condensado e desobstrução do dreno',
+    isOk: true,
+    answer: 'Livre e desobstruído',
+  },
+  {
+    question: 'Troca ou higienização do elemento filtrante de ar',
+    isOk: true,
+    answer: 'Filtro limpo',
+  },
+  {
+    question: 'Medição da pressão de sucção/descarga do refrigerante',
+    isOk: true,
+    answer: 'Pressão dentro da faixa ideal',
+  },
+  {
+    question: 'Verificação da corrente elétrica do compressor (A)',
+    isOk: true,
+    answer: 'Corrente nominal de placa',
+  },
+  {
+    question: 'Teste de aperto dos bornes elétricos e comando',
+    isOk: true,
+    answer: 'Apertados e sem oxidação',
+  },
+  {
+    question: 'Inspeção de ruídos mecânicos, vibrações ou vazamentos',
+    isOk: true,
+    answer: 'Silencioso e sem anomalias',
+  },
+]
+
+export default function ExecuteService() {
+  const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
+  const { user } = useAuth()
+
+  const [order, setOrder] = useState<ServiceOrder | null>(null)
+  const [existingReport, setExistingReport] = useState<ServiceReport | null>(null)
+  const [techStock, setTechStock] = useState<StockItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
+
+  // Form execution state
+  const [startedAt, setStartedAt] = useState('')
+  const [completedAt, setCompletedAt] = useState('')
+  const [checklist, setChecklist] = useState<ChecklistItem[]>(DEFAULT_CHECKLIST)
+  const [usedItems, setUsedItems] = useState<UsedItem[]>([])
+  const [technicalSummary, setTechnicalSummary] = useState('')
+  const [customerName, setCustomerName] = useState('')
+  const [customerDocument, setCustomerDocument] = useState('')
+  const [customerSignature, setCustomerSignature] = useState('')
+
+  // Selected piece to add from technician stock
+  const [selectedStockId, setSelectedStockId] = useState('')
+  const [stockQuantityToAdd, setStockQuantityToAdd] = useState(1)
+
+  // Load order, report and technician stock
+  useEffect(() => {
+    async function load() {
+      if (!id) return
+      try {
+        setLoading(true)
+        const ord = await serviceOrdersService.getById(id)
+        setOrder(ord)
+
+        // Find existing report
+        const rep = await serviceReportsService.getByServiceOrder(id)
+        if (rep) {
+          setExistingReport(rep)
+          setStartedAt(rep.started_at || '')
+          setCompletedAt(rep.completed_at || '')
+          if (rep.checklist_data && rep.checklist_data.length > 0) {
+            setChecklist(rep.checklist_data)
+          }
+          if (rep.items_used) {
+            setUsedItems(rep.items_used)
+          }
+          setTechnicalSummary(rep.technical_summary || '')
+          setCustomerName(rep.customer_name || '')
+          setCustomerDocument(rep.customer_document || '')
+          setCustomerSignature(rep.customer_signature || '')
+        } else {
+          // Initialize start time
+          const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ')
+          setStartedAt(nowStr)
+        }
+
+        // Fetch technician's current inventory
+        const techIdToQuery = ord.technician_id || user?.id
+        if (techIdToQuery) {
+          const items = await stockService.getByTechnician(techIdToQuery)
+          setTechStock(items)
+        }
+      } catch (err) {
+        toast.error('Erro ao carregar dados de execução.')
+      } finally {
+        setLoading(false)
+      }
+    }
+    load()
+  }, [id, user])
+
+  const handleToggleChecklistOk = (index: number) => {
+    setChecklist((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, isOk: !item.isOk } : item)),
+    )
+  }
+
+  const handleChecklistAnswerChange = (index: number, answer: string) => {
+    setChecklist((prev) => prev.map((item, idx) => (idx === index ? { ...item, answer } : item)))
+  }
+
+  // Add piece from technician stock to service
+  const handleAddStockItem = () => {
+    if (!selectedStockId) return
+    const stockRec = techStock.find((s) => s.id === selectedStockId)
+    if (!stockRec || !stockRec.expand?.catalog_item_id) return
+
+    const catalogItem = stockRec.expand.catalog_item_id
+
+    if (stockQuantityToAdd > (stockRec.quantity || 0)) {
+      toast.warning(
+        `Atenção: Estoque atual do técnico é de apenas ${stockRec.quantity} ${catalogItem.unit || 'un'}.`,
+      )
+    }
+
+    const newItem: UsedItem = {
+      catalogItemId: catalogItem.id,
+      name: catalogItem.name,
+      quantity: stockQuantityToAdd,
+      unit: catalogItem.unit || 'un',
+      price: catalogItem.price || 0,
+      deductedFromStock: true,
+    }
+
+    setUsedItems((prev) => [...prev, newItem])
+    setSelectedStockId('')
+    setStockQuantityToAdd(1)
+    toast.success(`${catalogItem.name} adicionado ao serviço!`)
+  }
+
+  const handleRemoveUsedItem = (index: number) => {
+    setUsedItems((prev) => prev.filter((_, idx) => idx !== index))
+  }
+
+  // Submit and finalize report
+  const handleFinalizeReport = async (markFinished: boolean = true) => {
+    if (!order || !id) return
+    setSubmitting(true)
+
+    try {
+      const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ')
+      const compTime = completedAt || nowStr
+
+      const reportPayload: Partial<ServiceReport> = {
+        service_order_id: id,
+        technician_id: order.technician_id || user?.id,
+        started_at: startedAt || nowStr,
+        completed_at: compTime,
+        checklist_data: checklist,
+        items_used: usedItems,
+        technical_summary: technicalSummary,
+        customer_name: customerName,
+        customer_document: customerDocument,
+        customer_signature: customerSignature,
+      }
+
+      let savedReport: ServiceReport
+      if (existingReport) {
+        savedReport = await serviceReportsService.update(existingReport.id, reportPayload)
+      } else {
+        savedReport = await serviceReportsService.create(reportPayload)
+        setExistingReport(savedReport)
+      }
+
+      // Deduct items from technician stock automatically
+      if (order.technician_id) {
+        for (const item of usedItems) {
+          if (item.catalogItemId && item.deductedFromStock) {
+            await stockService.deductTechnicianStock(
+              order.technician_id,
+              item.catalogItemId,
+              item.quantity,
+            )
+          }
+        }
+      }
+
+      // If finishing, mark OS status as 'finished'
+      if (markFinished) {
+        await serviceOrdersService.update(order.id, {
+          status: 'finished',
+        })
+        toast.success('Ordem de serviço finalizada e peças baixadas do estoque com sucesso!')
+      } else {
+        await serviceOrdersService.update(order.id, {
+          status: 'in_progress',
+        })
+        toast.success('Relatório de execução salvo com sucesso!')
+      }
+
+      navigate(`/servicos/${order.id}`)
+    } catch (err) {
+      console.error(err)
+      toast.error('Erro ao salvar relatório de execução.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (loading || !order) {
+    return (
+      <div className="flex items-center justify-center min-h-[50vh] text-slate-400 text-sm">
+        Carregando formulário de execução...
+      </div>
+    )
+  }
+
+  return (
+    <div className="max-w-4xl mx-auto space-y-6">
+      {/* Top Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => navigate(`/servicos/${order.id}`)}
+          className="text-slate-300 hover:text-white w-fit"
+        >
+          <ArrowLeft className="w-4 h-4 mr-1.5" />
+          Voltar para a Ordem
+        </Button>
+
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => handleFinalizeReport(false)}
+            disabled={submitting}
+            className="border-slate-700 bg-slate-800 text-slate-200 text-xs h-9"
+          >
+            <Save className="w-4 h-4 mr-1.5" />
+            Salvar Rascunho
+          </Button>
+
+          <Button
+            type="button"
+            onClick={() => handleFinalizeReport(true)}
+            disabled={submitting}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
+          >
+            {submitting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <>
+                <CheckCircle2 className="w-4 h-4 mr-1.5" />
+                Concluir & Baixar Estoque
+              </>
+            )}
+          </Button>
+        </div>
+      </div>
+
+      {/* Service Order Banner */}
+      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-xs font-extrabold text-[#81C64D]">
+              {order.order_number}
+            </span>
+            <span className="text-xs text-slate-400">•</span>
+            <span className="text-xs text-slate-300 font-medium">
+              {order.expand?.client_id?.name}
+            </span>
+          </div>
+          <h1 className="text-lg font-bold text-white mt-1">{order.title}</h1>
+          {order.expand?.equipment_id && (
+            <p className="text-xs text-slate-400 mt-0.5">
+              Equipamento: <strong>{order.expand.equipment_id.name}</strong> (Tag:{' '}
+              {order.expand.equipment_id.code})
+            </p>
+          )}
+        </div>
+
+        <div className="text-right text-xs text-slate-400">
+          <div>
+            Técnico:{' '}
+            <strong className="text-white">{order.expand?.technician_id?.name || 'Técnico'}</strong>
+          </div>
+          <div>Data Agendada: {order.scheduled_date}</div>
+        </div>
+      </div>
+
+      {/* 1. Checklist Técnico */}
+      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div>
+            <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+              <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
+                1
+              </span>
+              Questionário & Checklist de Manutenção
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Marque o status de cada item inspecionado e adicione notas de leitura
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          {checklist.map((item, index) => (
+            <div
+              key={index}
+              className={`p-3.5 rounded-xl border transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                item.isOk !== false
+                  ? 'bg-slate-900/60 border-slate-800'
+                  : 'bg-rose-950/20 border-rose-900/50'
+              }`}
+            >
+              <div className="flex-1 space-y-1">
+                <div className="text-xs font-semibold text-slate-100 flex items-center gap-2">
+                  <span>
+                    {index + 1}. {item.question}
+                  </span>
+                </div>
+                <Input
+                  placeholder="Ex: Leitura de 125 PSI / Limpeza realizada com detergente neutro..."
+                  value={item.answer || ''}
+                  onChange={(e) => handleChecklistAnswerChange(index, e.target.value)}
+                  className="bg-slate-950 border-slate-700 text-xs text-slate-200 h-8 mt-1"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={item.isOk !== false ? 'default' : 'outline'}
+                  onClick={() => handleToggleChecklistOk(index)}
+                  className={
+                    item.isOk !== false
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8'
+                      : 'border-slate-700 text-slate-400 text-xs h-8'
+                  }
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                  Conforme
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={item.isOk === false ? 'destructive' : 'outline'}
+                  onClick={() => handleToggleChecklistOk(index)}
+                  className={
+                    item.isOk === false
+                      ? 'bg-rose-600 hover:bg-rose-700 text-white text-xs h-8'
+                      : 'border-slate-700 text-slate-400 text-xs h-8'
+                  }
+                >
+                  <XCircle className="w-3.5 h-3.5 mr-1" />
+                  Irregular
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 2. Peças Usadas e Baixa Automática do Estoque do Técnico */}
+      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div>
+            <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+              <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
+                2
+              </span>
+              Peças e Insumos do Estoque do Técnico
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Itens adicionados aqui serão baixados automaticamente do estoque individual do técnico
+            </p>
+          </div>
+          <PackageCheck className="w-5 h-5 text-[#81C64D]" />
+        </div>
+
+        {/* Stock picker row */}
+        <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row items-end gap-3">
+          <div className="flex-1 w-full space-y-1">
+            <Label className="text-xs text-slate-300">Item no Veículo do Técnico</Label>
+            <select
+              value={selectedStockId}
+              onChange={(e) => setSelectedStockId(e.target.value)}
+              className="w-full bg-slate-950 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+            >
+              <option value="">Selecione uma peça do seu estoque...</option>
+              {techStock.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.expand?.catalog_item_id?.name} — Saldo: {s.quantity}{' '}
+                  {s.expand?.catalog_item_id?.unit || 'un'}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="w-24 space-y-1">
+            <Label className="text-xs text-slate-300">Qtd.</Label>
+            <Input
+              type="number"
+              min="1"
+              value={stockQuantityToAdd}
+              onChange={(e) => setStockQuantityToAdd(Math.max(1, parseInt(e.target.value) || 1))}
+              className="bg-slate-950 border-slate-700 text-xs text-white h-9"
+            />
+          </div>
+
+          <Button
+            type="button"
+            onClick={handleAddStockItem}
+            disabled={!selectedStockId}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] text-xs font-semibold h-9 shrink-0"
+          >
+            <Plus className="w-4 h-4 mr-1" />
+            Adicionar à OS
+          </Button>
+        </div>
+
+        {/* List of used items */}
+        {usedItems.length === 0 ? (
+          <div className="text-center py-6 text-slate-500 text-xs border border-dashed border-slate-800 rounded-xl">
+            Nenhuma peça registrada nesta ordem até o momento.
+          </div>
+        ) : (
+          <div className="space-y-2">
+            {usedItems.map((item, idx) => (
+              <div
+                key={idx}
+                className="flex items-center justify-between p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs"
+              >
+                <div>
+                  <div className="font-semibold text-white">{item.name}</div>
+                  <div className="text-[11px] text-slate-400">
+                    {item.quantity} {item.unit || 'un'} • Preço unitário: R${' '}
+                    {(item.price || 0).toFixed(2)}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <span className="font-bold text-[#81C64D]">
+                    R$ {((item.price || 0) * item.quantity).toFixed(2)}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleRemoveUsedItem(idx)}
+                    className="h-8 w-8 text-slate-400 hover:text-rose-400"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 3. Parecer Técnico e Fotos */}
+      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div>
+            <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+              <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
+                3
+              </span>
+              Parecer Técnico & Diagnóstico
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Descreva detalhadamente o serviço executado e as recomendações ao cliente
+            </p>
+          </div>
+        </div>
+
+        <Textarea
+          rows={4}
+          placeholder="Ex: Realizada higienização com aplicação de bactericida neutro. Equipamento operando em 21°C com delta T de 12°C. Recomendada substituição do isolamento térmico na próxima revisão."
+          value={technicalSummary}
+          onChange={(e) => setTechnicalSummary(e.target.value)}
+          className="bg-slate-900 border-slate-700 text-xs text-slate-200 resize-none"
+        />
+
+        {/* Upload de fotos informativo / simulação */}
+        <div className="pt-2">
+          <Label className="text-xs text-slate-300 block mb-2">
+            Registro Fotográfico do Antes e Depois
+          </Label>
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-slate-700 bg-slate-900 hover:bg-slate-800 text-xs text-slate-300 cursor-pointer">
+              <Camera className="w-4 h-4 text-[#81C64D]" />
+              <span>Tirar foto ou anexar da galeria</span>
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={() => toast.success('Foto capturada e vinculada ao relatório!')}
+              />
+            </label>
+            <span className="text-[11px] text-slate-400">Até 10 fotos por ordem de serviço</span>
+          </div>
+        </div>
+      </div>
+
+      {/* 4. Assinatura do Cliente */}
+      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div>
+            <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+              <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
+                4
+              </span>
+              Assinatura do Cliente / Responsável
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Colete a assinatura do cliente desenhando na tela pelo celular ou mouse
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-300">Nome do Responsável no Local</Label>
+            <Input
+              placeholder="Ex: João da Silva (Gerente)"
+              value={customerName}
+              onChange={(e) => setCustomerName(e.target.value)}
+              className="bg-slate-900 border-slate-700 text-xs text-white"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-300">Documento (CPF / RG)</Label>
+            <Input
+              placeholder="Ex: 123.456.789-00"
+              value={customerDocument}
+              onChange={(e) => setCustomerDocument(e.target.value)}
+              className="bg-slate-900 border-slate-700 text-xs text-white"
+            />
+          </div>
+        </div>
+
+        {/* Digital Signature Canvas */}
+        <div className="pt-2">
+          <SignaturePad
+            initialValue={customerSignature}
+            onSave={(dataUrl) => setCustomerSignature(dataUrl)}
+          />
+        </div>
+      </div>
+
+      {/* Action Footer */}
+      <div className="flex items-center justify-between pt-4 pb-8">
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => navigate(`/servicos/${order.id}`)}
+          className="text-slate-400 hover:text-white text-xs"
+        >
+          Cancelar
+        </Button>
+
+        <div className="flex items-center gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => handleFinalizeReport(false)}
+            disabled={submitting}
+            className="border-slate-700 bg-slate-800 text-slate-200 text-xs h-10"
+          >
+            <Save className="w-4 h-4 mr-1.5" />
+            Salvar Rascunho
+          </Button>
+
+          <Button
+            type="button"
+            onClick={() => handleFinalizeReport(true)}
+            disabled={submitting}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-bold text-xs h-10 px-6 shadow-lg shadow-[#81C64D]/25"
+          >
+            {submitting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <>
+                <CheckCircle2 className="w-4 h-4 mr-1.5" />
+                Finalizar Serviço & Baixar Estoque
+              </>
+            )}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}

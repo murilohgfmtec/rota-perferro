@@ -1,0 +1,263 @@
+import type { ServiceOrder, ServiceReport, Equipment, Client } from '@/types/database'
+import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
+
+export interface ServiceReportData {
+  order: ServiceOrder
+  report?: ServiceReport | null
+  equipment?: Equipment | null
+  client?: Client | null
+}
+
+export function generateReportPrintWindow(data: ServiceReportData) {
+  const { order, report, equipment, client } = data
+  const qrUrl = equipment
+    ? generateQRCodeSvg(getPublicEquipmentUrl(equipment.code || equipment.id), 120)
+    : ''
+
+  const checklistHtml = report?.checklist_data?.length
+    ? report.checklist_data
+        .map(
+          (item, idx) => `
+      <tr style="border-bottom: 1px solid #e2e8f0;">
+        <td style="padding: 8px 12px; font-weight: 500; color: #334155;">${idx + 1}. ${item.question}</td>
+        <td style="padding: 8px 12px; text-align: center;">
+          <span style="display: inline-block; padding: 2px 8px; border-radius: 9999px; font-size: 11px; font-weight: 600; background: ${item.isOk !== false ? '#dcfce7' : '#fee2e2'}; color: ${item.isOk !== false ? '#15803d' : '#b91c1c'};">
+            ${item.isOk !== false ? 'CONFORME' : 'NÃO CONFORME'}
+          </span>
+        </td>
+        <td style="padding: 8px 12px; color: #64748b; font-size: 12px;">${item.answer || item.notes || '-'}</td>
+      </tr>
+    `,
+        )
+        .join('')
+    : '<tr><td colspan="3" style="padding: 12px; text-align: center; color: #94a3b8;">Nenhum item de checklist registrado</td></tr>'
+
+  const itemsHtml = report?.items_used?.length
+    ? report.items_used
+        .map(
+          (item) => `
+      <tr style="border-bottom: 1px solid #e2e8f0;">
+        <td style="padding: 8px 12px; color: #334155; font-weight: 500;">${item.name}</td>
+        <td style="padding: 8px 12px; text-align: center; color: #64748b;">${item.quantity} ${item.unit || 'un'}</td>
+        <td style="padding: 8px 12px; text-align: right; color: #334155;">R$ ${(item.price ? item.price * item.quantity : 0).toFixed(2)}</td>
+      </tr>
+    `,
+        )
+        .join('')
+    : '<tr><td colspan="3" style="padding: 12px; text-align: center; color: #94a3b8;">Nenhuma peça utilizada</td></tr>'
+
+  const printContent = `
+    <!DOCTYPE html>
+    <html lang="pt-BR">
+    <head>
+      <meta charset="UTF-8">
+      <title>Relatório de Serviço - ${order.order_number}</title>
+      <style>
+        @media print {
+          body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+          .no-print { display: none !important; }
+        }
+        body {
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+          color: #1e293b;
+          background: #ffffff;
+          margin: 0;
+          padding: 24px;
+        }
+        .header-bar {
+          background: #314366;
+          color: white;
+          padding: 20px 24px;
+          border-radius: 8px;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          margin-bottom: 24px;
+        }
+        .accent-pill {
+          background: #81C64D;
+          color: #111827;
+          font-weight: 700;
+          padding: 4px 12px;
+          border-radius: 9999px;
+          font-size: 12px;
+          text-transform: uppercase;
+        }
+        .box {
+          border: 1px solid #e2e8f0;
+          border-radius: 8px;
+          padding: 16px;
+          margin-bottom: 16px;
+          background: #f8fafc;
+        }
+        .section-title {
+          font-size: 14px;
+          font-weight: 700;
+          color: #314366;
+          text-transform: uppercase;
+          letter-spacing: 0.05em;
+          margin-bottom: 12px;
+          border-bottom: 2px solid #81C64D;
+          padding-bottom: 4px;
+          display: inline-block;
+        }
+        table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 13px;
+        }
+        th {
+          background: #f1f5f9;
+          text-align: left;
+          padding: 8px 12px;
+          color: #475569;
+          font-weight: 600;
+          border-bottom: 2px solid #cbd5e1;
+        }
+      </style>
+    </head>
+    <body>
+      <div class="no-print" style="margin-bottom: 20px; text-align: right;">
+        <button onclick="window.print()" style="background: #81C64D; color: #0f172a; border: none; padding: 10px 20px; font-weight: bold; border-radius: 6px; cursor: pointer; font-size: 14px;">
+          🖨️ Imprimir / Salvar como PDF
+        </button>
+      </div>
+
+      <div class="header-bar">
+        <div>
+          <h1 style="margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.02em;">CLIMATIZADORES PERFERRO</h1>
+          <p style="margin: 4px 0 0; font-size: 12px; opacity: 0.9;">Relatório Técnico de Execução e Manutenção em Climatização</p>
+        </div>
+        <div style="text-align: right;">
+          <div class="accent-pill">${order.order_number}</div>
+          <div style="font-size: 11px; margin-top: 6px; opacity: 0.85;">Data: ${order.scheduled_date}</div>
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 16px;">
+        <div class="box" style="margin-bottom: 0;">
+          <div class="section-title">Dados do Cliente</div>
+          <div style="font-size: 14px; font-weight: 700; color: #0f172a;">${client?.name || order.expand?.client_id?.name || 'Cliente'}</div>
+          ${client?.company_name ? `<div style="font-size: 12px; color: #64748b;">${client.company_name}</div>` : ''}
+          ${client?.document ? `<div style="font-size: 12px; color: #64748b;">CNPJ/CPF: ${client.document}</div>` : ''}
+          <div style="font-size: 12px; color: #64748b; margin-top: 4px;">
+            Endereço: ${client?.address || '-'} ${client?.neighborhood ? `- ${client.neighborhood}` : ''} ${client?.city ? `(${client.city}/${client.state || 'SP'})` : ''}
+          </div>
+          <div style="font-size: 12px; color: #64748b;">Telefone: ${client?.phone || '-'} | E-mail: ${client?.email || '-'}</div>
+        </div>
+
+        <div class="box" style="margin-bottom: 0; display: flex; align-items: center; justify-content: space-between;">
+          <div>
+            <div class="section-title">Equipamento</div>
+            <div style="font-size: 13px; font-weight: 700;">${equipment?.name || order.expand?.equipment_id?.name || 'Não especificado'}</div>
+            <div style="font-size: 11px; color: #64748b;">Tag: <strong>${equipment?.code || '-'}</strong></div>
+            <div style="font-size: 11px; color: #64748b;">Tipo: ${equipment?.type || '-'} (${equipment?.capacity_btu || '-'})</div>
+            <div style="font-size: 11px; color: #64748b;">Local: ${equipment?.location_area || '-'}</div>
+          </div>
+          ${
+            qrUrl
+              ? `
+            <div style="text-align: center; margin-left: 10px;">
+              <img src="${qrUrl}" alt="QR Histórico" style="width: 80px; height: 80px; border-radius: 4px; border: 1px solid #cbd5e1; padding: 2px; background: white;" />
+              <div style="font-size: 9px; color: #64748b; margin-top: 2px;">QR Histórico</div>
+            </div>
+          `
+              : ''
+          }
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="section-title">Serviço Realizado</div>
+        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; font-size: 12px; margin-bottom: 10px;">
+          <div><strong>Título:</strong> ${order.title}</div>
+          <div><strong>Tipo:</strong> ${order.service_type}</div>
+          <div><strong>Técnico:</strong> ${order.expand?.technician_id?.name || 'Não atribuído'}</div>
+          <div><strong>Status:</strong> ${order.status.toUpperCase()}</div>
+        </div>
+        ${order.description ? `<div style="font-size: 12px; color: #475569;"><strong>Descrição:</strong> ${order.description}</div>` : ''}
+        ${
+          report?.technical_summary
+            ? `
+          <div style="margin-top: 8px; padding-top: 8px; border-top: 1px dashed #cbd5e1; font-size: 12px; color: #1e293b;">
+            <strong>Parecer Técnico:</strong><br/>
+            ${report.technical_summary}
+          </div>
+        `
+            : ''
+        }
+      </div>
+
+      <div class="box">
+        <div class="section-title">Checklist de Conformidade Técnica</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Item Verificado</th>
+              <th style="width: 130px; text-align: center;">Status</th>
+              <th>Observação / Leitura</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${checklistHtml}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="box">
+        <div class="section-title">Peças e Insumos Utilizados do Estoque</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Descrição do Item</th>
+              <th style="width: 120px; text-align: center;">Quantidade</th>
+              <th style="width: 120px; text-align: right;">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${itemsHtml}
+          </tbody>
+        </table>
+      </div>
+
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 24px;">
+        <div style="border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; text-align: center;">
+          <div style="height: 60px; display: flex; align-items: flex-end; justify-content: center;">
+            <div style="font-weight: 600; font-size: 13px; color: #314366;">${order.expand?.technician_id?.name || 'Técnico Responsável'}</div>
+          </div>
+          <div style="border-top: 1px solid #94a3b8; margin-top: 8px; padding-top: 4px; font-size: 11px; color: #64748b;">
+            Assinatura do Técnico Responsável
+          </div>
+        </div>
+
+        <div style="border: 1px solid #cbd5e1; border-radius: 8px; padding: 14px; text-align: center;">
+          <div style="height: 60px; display: flex; align-items: center; justify-content: center;">
+            ${
+              report?.customer_signature
+                ? `
+              <img src="${report.customer_signature}" alt="Assinatura Cliente" style="max-height: 55px; max-width: 100%; object-fit: contain;" />
+            `
+                : '<span style="font-size: 12px; color: #94a3b8;">Assinatura Coletada Digitalmente</span>'
+            }
+          </div>
+          <div style="border-top: 1px solid #94a3b8; margin-top: 8px; padding-top: 4px; font-size: 11px; color: #64748b;">
+            ${report?.customer_name || 'Assinatura do Cliente / Responsável no Local'}
+            ${report?.customer_document ? `<br/><span style="font-size: 10px;">Doc: ${report.customer_document}</span>` : ''}
+          </div>
+        </div>
+      </div>
+
+      <div style="margin-top: 28px; text-align: center; font-size: 10px; color: #94a3b8; border-top: 1px solid #f1f5f9; padding-top: 8px;">
+        Relatório gerado eletronicamente pelo Sistema de Gestão de Equipe Perferro Climatização.
+        Escaneie o QR Code do equipamento para consultar o histórico completo de manutenções.
+      </div>
+    </body>
+    </html>
+  `
+
+  const printWindow = window.open('', '_blank')
+  if (printWindow) {
+    printWindow.document.write(printContent)
+    printWindow.document.close()
+  }
+}

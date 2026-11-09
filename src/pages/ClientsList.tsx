@@ -1,0 +1,360 @@
+import React, { useEffect, useState } from 'react'
+import { clientsService } from '@/services/clients'
+import { equipmentsService } from '@/services/equipments'
+import type { Client, Equipment } from '@/types/database'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Plus,
+  Search,
+  Building2,
+  Phone,
+  Mail,
+  MapPin,
+  QrCode,
+  Wrench,
+  ChevronRight,
+  ExternalLink,
+  Edit,
+  Trash2,
+} from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
+import { toast } from 'sonner'
+
+export default function ClientsList() {
+  const navigate = useNavigate()
+  const [clients, setClients] = useState<Client[]>([])
+  const [equipments, setEquipments] = useState<Equipment[]>([])
+  const [search, setSearch] = useState('')
+  const [loading, setLoading] = useState(true)
+
+  // Modal / form for new client
+  const [showNewModal, setShowNewModal] = useState(false)
+  const [clientName, setClientName] = useState('')
+  const [companyName, setCompanyName] = useState('')
+  const [document, setDocument] = useState('')
+  const [phone, setPhone] = useState('')
+  const [email, setEmail] = useState('')
+  const [address, setAddress] = useState('')
+  const [city, setCity] = useState('São Paulo')
+  const [state, setState] = useState('SP')
+  const [saving, setSaving] = useState(false)
+
+  const loadData = async () => {
+    try {
+      setLoading(true)
+      const [c, eq] = await Promise.all([clientsService.getAll(), equipmentsService.getAll()])
+      setClients(c)
+      setEquipments(eq)
+    } catch (err) {
+      toast.error('Erro ao carregar clientes.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    loadData()
+  }, [])
+
+  const handleCreateClient = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!clientName.trim()) return
+    setSaving(true)
+    try {
+      await clientsService.create({
+        name: clientName,
+        company_name: companyName,
+        document,
+        phone,
+        email,
+        address,
+        city,
+        state,
+      })
+      toast.success('Cliente cadastrado com sucesso!')
+      setShowNewModal(false)
+      setClientName('')
+      setCompanyName('')
+      setDocument('')
+      setPhone('')
+      setEmail('')
+      setAddress('')
+      loadData()
+    } catch (err) {
+      toast.error('Erro ao cadastrar cliente.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const filtered = clients.filter((c) => {
+    if (!search.trim()) return true
+    const q = search.toLowerCase()
+    return (
+      c.name.toLowerCase().includes(q) ||
+      c.company_name?.toLowerCase().includes(q) ||
+      c.document?.toLowerCase().includes(q) ||
+      c.city?.toLowerCase().includes(q)
+    )
+  })
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-white">Clientes & Equipamentos</h1>
+          <p className="text-xs text-slate-400 mt-1">
+            Gestão de endereços, contatos e parque instalado de climatização com QR Code
+          </p>
+        </div>
+
+        <Button
+          onClick={() => setShowNewModal(true)}
+          className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
+        >
+          <Plus className="w-4 h-4 mr-1.5" />
+          Novo Cliente
+        </Button>
+      </div>
+
+      {/* Search */}
+      <div className="bg-[#121926] border border-slate-800 rounded-xl p-3 sm:p-4">
+        <div className="relative w-full">
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Input
+            placeholder="Buscar por nome, razão social, CNPJ ou cidade..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-9 bg-slate-900 border-slate-700 text-xs text-slate-200 placeholder:text-slate-500 h-9"
+          />
+        </div>
+      </div>
+
+      {/* New Client Modal */}
+      {showNewModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+          <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-4">
+            <h2 className="text-base font-bold text-white">Cadastrar Novo Cliente</h2>
+
+            <form onSubmit={handleCreateClient} className="space-y-3">
+              <div className="space-y-1">
+                <Label className="text-xs text-slate-300">
+                  Nome Fantasia / Identificação <span className="text-[#81C64D]">*</span>
+                </Label>
+                <Input
+                  required
+                  placeholder="Ex: Hospital Santa Clara - Unidade Jardins"
+                  value={clientName}
+                  onChange={(e) => setClientName(e.target.value)}
+                  className="bg-slate-900 border-slate-700 text-xs text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">Razão Social</Label>
+                  <Input
+                    placeholder="Ex: Rede Hospitalar Santa Clara Ltda"
+                    value={companyName}
+                    onChange={(e) => setCompanyName(e.target.value)}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">CNPJ / CPF</Label>
+                  <Input
+                    placeholder="Ex: 00.000.000/0001-00"
+                    value={document}
+                    onChange={(e) => setDocument(e.target.value)}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">Telefone / WhatsApp</Label>
+                  <Input
+                    placeholder="(11) 99999-9999"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">E-mail</Label>
+                  <Input
+                    type="email"
+                    placeholder="contato@cliente.com.br"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs text-slate-300">Endereço Completo</Label>
+                <Input
+                  placeholder="Av. Paulista, 1000 - Bela Vista"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  className="bg-slate-900 border-slate-700 text-xs text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">Cidade</Label>
+                  <Input
+                    value={city}
+                    onChange={(e) => setCity(e.target.value)}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">Estado (UF)</Label>
+                  <Input
+                    value={state}
+                    onChange={(e) => setState(e.target.value)}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setShowNewModal(false)}
+                  className="text-slate-400 hover:text-white text-xs"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={saving}
+                  className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 px-5"
+                >
+                  {saving ? 'Cadastrando...' : 'Salvar Cliente'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Clients Cards Grid */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {loading ? (
+          <div className="col-span-2 bg-[#121926] border border-slate-800 rounded-xl p-8 text-center text-slate-400 text-sm">
+            Carregando lista de clientes...
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="col-span-2 bg-[#121926] border border-slate-800 rounded-xl p-12 text-center text-slate-500 text-sm">
+            Nenhum cliente encontrado.
+          </div>
+        ) : (
+          filtered.map((client) => {
+            const clientEqs = equipments.filter((eq) => eq.client_id === client.id)
+
+            return (
+              <div
+                key={client.id}
+                className="bg-[#121926] hover:bg-[#151e2e] border border-slate-800 hover:border-slate-700 rounded-2xl p-5 transition-all space-y-4 flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-bold text-white leading-tight">
+                        {client.name}
+                      </h3>
+                      {client.company_name && (
+                        <p className="text-xs text-slate-400">{client.company_name}</p>
+                      )}
+                    </div>
+                    <span className="text-[11px] font-semibold text-[#81C64D] bg-[#81C64D]/15 px-2.5 py-1 rounded-full shrink-0">
+                      {clientEqs.length} {clientEqs.length === 1 ? 'equipamento' : 'equipamentos'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5 text-xs text-slate-400 mt-3 pt-3 border-t border-slate-800/80">
+                    {client.document && <div>CNPJ/CPF: {client.document}</div>}
+                    <div className="flex items-center gap-1.5 truncate">
+                      <MapPin className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span className="truncate">
+                        {client.address || 'Sem endereço'}, {client.city}/{client.state}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-4 text-slate-300">
+                      {client.phone && (
+                        <span className="flex items-center gap-1">
+                          <Phone className="w-3.5 h-3.5 text-slate-500" />
+                          {client.phone}
+                        </span>
+                      )}
+                      {client.email && (
+                        <span className="flex items-center gap-1 truncate">
+                          <Mail className="w-3.5 h-3.5 text-slate-500" />
+                          {client.email}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Equipped units list summary */}
+                  {clientEqs.length > 0 && (
+                    <div className="mt-3 pt-3 border-t border-slate-800/80 space-y-2">
+                      <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider block">
+                        Equipamentos Instalados:
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {clientEqs.slice(0, 4).map((eq) => (
+                          <div
+                            key={eq.id}
+                            onClick={() => navigate(`/equipamento/${eq.id}`)}
+                            className="bg-slate-900/80 hover:bg-slate-800 border border-slate-800 rounded-lg p-2 text-xs flex items-center justify-between cursor-pointer group"
+                          >
+                            <div className="truncate mr-2">
+                              <span className="font-mono text-[#81C64D] font-bold text-[10px] block">
+                                {eq.code}
+                              </span>
+                              <span className="text-white font-medium truncate block">
+                                {eq.name}
+                              </span>
+                            </div>
+                            <QrCode className="w-4 h-4 text-slate-500 group-hover:text-white shrink-0" />
+                          </div>
+                        ))}
+                      </div>
+                      {clientEqs.length > 4 && (
+                        <div className="text-[10px] text-slate-500 text-right">
+                          + {clientEqs.length - 4} outros equipamentos
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-slate-800 flex items-center justify-between">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => navigate(`/clientes/${client.id}`)}
+                    className="text-xs text-slate-300 hover:text-white p-0 h-8"
+                  >
+                    Ver Ficha Completa & Equipamentos →
+                  </Button>
+                </div>
+              </div>
+            )
+          })
+        )}
+      </div>
+    </div>
+  )
+}

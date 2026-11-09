@@ -1,0 +1,449 @@
+import React, { useEffect, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { serviceOrdersService } from '@/services/serviceOrders'
+import { serviceReportsService } from '@/services/serviceReports'
+import { clientsService } from '@/services/clients'
+import { equipmentsService } from '@/services/equipments'
+import { usersService } from '@/services/users'
+import type {
+  ServiceOrder,
+  ServiceReport,
+  Client,
+  Equipment,
+  User,
+  ServiceOrderStatus,
+} from '@/types/database'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import {
+  ArrowLeft,
+  Calendar,
+  Clock,
+  Printer,
+  QrCode,
+  PlayCircle,
+  CheckCircle2,
+  AlertTriangle,
+  User as UserIcon,
+  MapPin,
+  ExternalLink,
+  Save,
+} from 'lucide-react'
+import { generateReportPrintWindow } from '@/lib/pdfReport'
+import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
+import { toast } from 'sonner'
+
+export default function ServiceDetail() {
+  const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
+
+  const [order, setOrder] = useState<ServiceOrder | null>(null)
+  const [report, setReport] = useState<ServiceReport | null>(null)
+  const [technicians, setTechnicians] = useState<User[]>([])
+  const [loading, setLoading] = useState(true)
+
+  // Editable fields
+  const [status, setStatus] = useState<ServiceOrderStatus>('open')
+  const [technicianId, setTechnicianId] = useState<string>('')
+  const [scheduledDate, setScheduledDate] = useState<string>('')
+  const [scheduledTime, setScheduledTime] = useState<string>('')
+  const [notes, setNotes] = useState<string>('')
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    async function load() {
+      if (!id) return
+      try {
+        setLoading(true)
+        const [ord, allTechs] = await Promise.all([
+          serviceOrdersService.getById(id),
+          usersService.getTechnicians(),
+        ])
+        setOrder(ord)
+        setStatus(ord.status)
+        setTechnicianId(ord.technician_id || '')
+        setScheduledDate(ord.scheduled_date || '')
+        setScheduledTime(ord.scheduled_time || '')
+        setNotes(ord.notes || '')
+        setTechnicians(allTechs)
+
+        // Fetch execution report if exists
+        const rep = await serviceReportsService.getByServiceOrder(id)
+        setReport(rep)
+      } catch (err) {
+        toast.error('Erro ao carregar os dados da ordem de serviço.')
+      } finally {
+        setLoading(false)
+      }
+    }
+    load()
+  }, [id])
+
+  const handleSave = async () => {
+    if (!id || !order) return
+    setSaving(true)
+    try {
+      const updated = await serviceOrdersService.update(id, {
+        status,
+        technician_id: technicianId || undefined,
+        scheduled_date: scheduledDate,
+        scheduled_time: scheduledTime,
+        notes,
+      })
+      setOrder(updated)
+      toast.success('Ordem de serviço atualizada com sucesso!')
+    } catch (err) {
+      toast.error('Erro ao atualizar a ordem de serviço.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handlePrintPdf = () => {
+    if (!order) return
+    generateReportPrintWindow({
+      order,
+      report,
+      equipment: order.expand?.equipment_id,
+      client: order.expand?.client_id,
+    })
+  }
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-[50vh] text-slate-400 text-sm">
+        Carregando detalhes da OS...
+      </div>
+    )
+  }
+
+  if (!order) {
+    return (
+      <div className="bg-[#121926] border border-slate-800 rounded-xl p-12 text-center text-slate-400">
+        Ordem de serviço não encontrada.
+      </div>
+    )
+  }
+
+  const qrUrl = order.expand?.equipment_id
+    ? generateQRCodeSvg(
+        getPublicEquipmentUrl(order.expand.equipment_id.code || order.expand.equipment_id.id),
+        130,
+      )
+    : ''
+
+  return (
+    <div className="space-y-6 max-w-5xl mx-auto">
+      {/* Top action bar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => navigate('/servicos')}
+          className="text-slate-300 hover:text-white w-fit"
+        >
+          <ArrowLeft className="w-4 h-4 mr-1.5" />
+          Voltar para Serviços
+        </Button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Button to run execution questionnaire */}
+          <Button
+            onClick={() => navigate(`/servicos/${order.id}/executar`)}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
+          >
+            <PlayCircle className="w-4 h-4 mr-1.5" />
+            {report ? 'Editar Relatório de Execução' : 'Executar Serviço (Checklist & Fotos)'}
+          </Button>
+
+          {/* PDF Report Print */}
+          <Button
+            variant="outline"
+            onClick={handlePrintPdf}
+            className="border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs h-9"
+          >
+            <Printer className="w-4 h-4 mr-1.5" />
+            Imprimir / Gerar PDF
+          </Button>
+        </div>
+      </div>
+
+      {/* Main OS Header Card */}
+      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-base font-extrabold text-[#81C64D]">
+                {order.order_number}
+              </span>
+              <Badge className="bg-[#314366] text-white border-0 text-xs uppercase">
+                {order.service_type}
+              </Badge>
+              <Badge
+                className={
+                  status === 'finished'
+                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                    : status === 'in_progress'
+                      ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                      : status === 'delayed'
+                        ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
+                        : 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
+                }
+              >
+                {status.toUpperCase()}
+              </Badge>
+            </div>
+            <h1 className="text-xl font-bold text-white">{order.title}</h1>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              onClick={handleSave}
+              disabled={saving}
+              className="bg-[#314366] hover:bg-[#25344f] text-white text-xs h-9 border border-slate-700"
+            >
+              <Save className="w-3.5 h-3.5 mr-1.5" />
+              {saving ? 'Salvando...' : 'Salvar Alterações'}
+            </Button>
+          </div>
+        </div>
+
+        {/* Quick editable status & assignment grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-2">
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-400">Estado da OS</Label>
+            <select
+              value={status}
+              onChange={(e) => setStatus(e.target.value as ServiceOrderStatus)}
+              className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+            >
+              <option value="open">Aberto</option>
+              <option value="in_progress">Executando</option>
+              <option value="finished">Finalizado</option>
+              <option value="delayed">Atrasado</option>
+              <option value="canceled">Cancelado</option>
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-400">Técnico Responsável</Label>
+            <select
+              value={technicianId}
+              onChange={(e) => setTechnicianId(e.target.value)}
+              className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+            >
+              <option value="">Não atribuído</option>
+              {technicians.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} {t.vehicle ? `(${t.vehicle})` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-400">Data Agendada</Label>
+            <Input
+              type="date"
+              value={scheduledDate}
+              onChange={(e) => setScheduledDate(e.target.value)}
+              className="bg-slate-900 border-slate-700 text-xs text-slate-200 h-9"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-400">Horário Previsto</Label>
+            <Input
+              type="time"
+              value={scheduledTime}
+              onChange={(e) => setScheduledTime(e.target.value)}
+              className="bg-slate-900 border-slate-700 text-xs text-slate-200 h-9"
+            />
+          </div>
+        </div>
+
+        {order.description && (
+          <div className="mt-4 p-3 bg-slate-900/60 rounded-xl border border-slate-800 text-xs text-slate-300">
+            <strong className="text-slate-200 block mb-1">
+              Instruções / Descrição do Chamado:
+            </strong>
+            {order.description}
+          </div>
+        )}
+      </div>
+
+      {/* Grid: Cliente + Equipamento e QR Code */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        {/* Cliente Card */}
+        <div className="bg-[#121926] border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Dados do Cliente
+            </span>
+            {order.expand?.client_id && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => navigate(`/clientes/${order.expand?.client_id?.id}`)}
+                className="text-xs text-[#81C64D] hover:underline h-7 p-0"
+              >
+                Ficha Completa
+              </Button>
+            )}
+          </div>
+
+          <div className="space-y-1.5 text-xs">
+            <div className="text-sm font-bold text-white">
+              {order.expand?.client_id?.name || 'Cliente não vinculado'}
+            </div>
+            {order.expand?.client_id?.company_name && (
+              <div className="text-slate-400">{order.expand.client_id.company_name}</div>
+            )}
+            <div className="text-slate-400">
+              📍 {order.expand?.client_id?.address || 'Endereço não cadastrado'},{' '}
+              {order.expand?.client_id?.neighborhood} ({order.expand?.client_id?.city}/
+              {order.expand?.client_id?.state})
+            </div>
+            <div className="text-slate-400">
+              📞 {order.expand?.client_id?.phone || '-'} • ✉️{' '}
+              {order.expand?.client_id?.email || '-'}
+            </div>
+          </div>
+        </div>
+
+        {/* Equipamento & QR Code Card */}
+        <div className="bg-[#121926] border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
+              Equipamento & QR Code
+            </span>
+            {order.expand?.equipment_id && (
+              <a
+                href={getPublicEquipmentUrl(
+                  order.expand.equipment_id.code || order.expand.equipment_id.id,
+                )}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-[#81C64D] hover:underline flex items-center gap-1"
+              >
+                Página Pública <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </div>
+
+          {order.expand?.equipment_id ? (
+            <div className="flex items-center justify-between gap-4">
+              <div className="space-y-1 text-xs">
+                <div className="text-sm font-bold text-white">{order.expand.equipment_id.name}</div>
+                <div className="text-slate-400">
+                  Tag: <strong className="text-slate-200">{order.expand.equipment_id.code}</strong>
+                </div>
+                <div className="text-slate-400">
+                  Tipo/Marca: {order.expand.equipment_id.type || '-'} (
+                  {order.expand.equipment_id.brand || '-'})
+                </div>
+                <div className="text-slate-400">
+                  Capacidade: {order.expand.equipment_id.capacity_btu || '-'}
+                </div>
+                <div className="text-slate-400">
+                  Local: {order.expand.equipment_id.location_area || '-'}
+                </div>
+              </div>
+
+              {qrUrl && (
+                <div className="bg-white p-2 rounded-xl text-center shrink-0 border border-slate-700">
+                  <img src={qrUrl} alt="QR Code" className="w-20 h-20" />
+                  <div className="text-[9px] text-slate-800 font-bold mt-1">Escaneie</div>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500 py-4 text-center">
+              Nenhum equipamento específico vinculado a esta ordem.
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Relatório de Execução Resumo (se houver) */}
+      {report && (
+        <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              Relatório de Execução Preenchido
+            </h3>
+            <span className="text-xs text-slate-400">
+              Concluído em: {report.completed_at || '-'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div className="space-y-2">
+              <strong className="text-slate-300 block">Checklist Realizado:</strong>
+              <div className="space-y-1.5">
+                {report.checklist_data?.map((c, i) => (
+                  <div
+                    key={i}
+                    className="flex items-center justify-between p-2 rounded bg-slate-900 border border-slate-800"
+                  >
+                    <span className="text-slate-200">{c.question}</span>
+                    <Badge
+                      className={`text-[10px] ${
+                        c.isOk !== false
+                          ? 'bg-emerald-500/20 text-emerald-400'
+                          : 'bg-rose-500/20 text-rose-400'
+                      }`}
+                    >
+                      {c.isOk !== false ? 'OK' : 'NÃO CONFORME'}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <strong className="text-slate-300 block">Peças Utilizadas do Estoque:</strong>
+              {report.items_used && report.items_used.length > 0 ? (
+                <div className="space-y-1.5">
+                  {report.items_used.map((item, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between p-2 rounded bg-slate-900 border border-slate-800"
+                    >
+                      <span className="text-slate-200">{item.name}</span>
+                      <span className="text-slate-400 font-mono">
+                        {item.quantity} {item.unit || 'un'}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="text-slate-500 text-xs">Nenhuma peça utilizada.</div>
+              )}
+
+              {report.customer_signature && (
+                <div className="pt-2">
+                  <strong className="text-slate-300 block mb-1">Assinatura do Cliente:</strong>
+                  <div className="bg-white rounded-lg p-2 max-w-xs">
+                    <img
+                      src={report.customer_signature}
+                      alt="Assinatura"
+                      className="max-h-16 mx-auto"
+                    />
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-1">
+                    {report.customer_name} ({report.customer_document})
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

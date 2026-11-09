@@ -1,0 +1,234 @@
+import React, { useEffect, useState } from 'react'
+import { serviceOrdersService } from '@/services/serviceOrders'
+import { usersService } from '@/services/users'
+import type { ServiceOrder, ServiceOrderStatus, User } from '@/types/database'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Badge } from '@/components/ui/badge'
+import {
+  Plus,
+  Search,
+  Filter,
+  Calendar,
+  Clock,
+  ArrowRight,
+  UserCheck,
+  CheckCircle2,
+  FileText,
+  AlertCircle,
+} from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { toast } from 'sonner'
+
+const STATUS_MAP: Record<ServiceOrderStatus, { label: string; bg: string; text: string }> = {
+  open: { label: 'Aberto', bg: 'bg-sky-500/15', text: 'text-sky-400' },
+  in_progress: { label: 'Executando', bg: 'bg-amber-500/15', text: 'text-amber-400' },
+  finished: { label: 'Finalizado', bg: 'bg-emerald-500/15', text: 'text-emerald-400' },
+  delayed: { label: 'Atrasado', bg: 'bg-rose-500/15', text: 'text-rose-400' },
+  canceled: { label: 'Cancelado', bg: 'bg-slate-500/15', text: 'text-slate-400' },
+}
+
+export default function ServicesList() {
+  const navigate = useNavigate()
+  const [orders, setOrders] = useState<ServiceOrder[]>([])
+  const [technicians, setTechnicians] = useState<User[]>([])
+  const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [techFilter, setTechFilter] = useState('all')
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    async function load() {
+      try {
+        const [o, t] = await Promise.all([
+          serviceOrdersService.getAll(),
+          usersService.getTechnicians(),
+        ])
+        setOrders(o)
+        setTechnicians(t)
+      } catch (err) {
+        toast.error('Erro ao carregar serviços.')
+      } finally {
+        setLoading(false)
+      }
+    }
+    load()
+  }, [])
+
+  const filtered = orders.filter((o) => {
+    if (statusFilter !== 'all' && o.status !== statusFilter) return false
+    if (techFilter !== 'all' && o.technician_id !== techFilter) return false
+    if (search.trim()) {
+      const q = search.toLowerCase()
+      const matchNumber = o.order_number?.toLowerCase().includes(q)
+      const matchTitle = o.title?.toLowerCase().includes(q)
+      const matchClient = o.expand?.client_id?.name?.toLowerCase().includes(q)
+      const matchEquip = o.expand?.equipment_id?.name?.toLowerCase().includes(q)
+      if (!matchNumber && !matchTitle && !matchClient && !matchEquip) return false
+    }
+    return true
+  })
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-white">Ordens de Serviço</h1>
+          <p className="text-xs text-slate-400 mt-1">
+            Gestão de agendamentos, execução em campo, relatórios e controle de estados
+          </p>
+        </div>
+
+        <Button
+          onClick={() => navigate('/servicos/novo')}
+          className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
+        >
+          <Plus className="w-4 h-4 mr-1.5" />
+          Nova Ordem de Serviço
+        </Button>
+      </div>
+
+      {/* Filter and Search Bar */}
+      <div className="bg-[#121926] border border-slate-800 rounded-xl p-3 sm:p-4 flex flex-col md:flex-row items-center gap-3">
+        <div className="relative flex-1 w-full">
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Input
+            placeholder="Buscar por número (ex: OS-2025), título, cliente ou equipamento..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-9 bg-slate-900 border-slate-700 text-xs text-slate-200 placeholder:text-slate-500 h-9"
+          />
+        </div>
+
+        <div className="flex items-center gap-2 w-full md:w-auto">
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+          >
+            <option value="all">Todos os Estados</option>
+            <option value="open">Aberto</option>
+            <option value="in_progress">Executando</option>
+            <option value="finished">Finalizado</option>
+            <option value="delayed">Atrasado</option>
+            <option value="canceled">Cancelado</option>
+          </select>
+
+          <select
+            value={techFilter}
+            onChange={(e) => setTechFilter(e.target.value)}
+            className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+          >
+            <option value="all">Todos os Técnicos</option>
+            {technicians.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Orders List Table / Cards */}
+      <div className="space-y-3">
+        {loading ? (
+          <div className="bg-[#121926] border border-slate-800 rounded-xl p-8 text-center text-slate-400 text-sm">
+            Carregando ordens de serviço...
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="bg-[#121926] border border-slate-800 rounded-xl p-12 text-center space-y-3">
+            <AlertCircle className="w-8 h-8 text-slate-500 mx-auto" />
+            <div className="text-slate-300 font-medium text-sm">
+              Nenhuma ordem de serviço encontrada
+            </div>
+            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+              Ajuste seus filtros de busca ou crie uma nova ordem de serviço para sua equipe de
+              campo.
+            </p>
+          </div>
+        ) : (
+          filtered.map((order) => {
+            const st = STATUS_MAP[order.status] || STATUS_MAP.open
+            return (
+              <div
+                key={order.id}
+                onClick={() => navigate(`/servicos/${order.id}`)}
+                className="bg-[#121926] hover:bg-[#162030] border border-slate-800 hover:border-slate-700 rounded-xl p-4 transition-all cursor-pointer flex flex-col md:flex-row md:items-center justify-between gap-4 group shadow-sm"
+              >
+                {/* Left info */}
+                <div className="space-y-2 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-xs text-[#81C64D]">
+                      {order.order_number}
+                    </span>
+                    <span
+                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${st.bg} ${st.text}`}
+                    >
+                      {st.label}
+                    </span>
+                    <span className="text-[10px] uppercase font-semibold text-slate-400 bg-slate-800 px-2 py-0.5 rounded">
+                      {order.service_type === 'preventive'
+                        ? 'Preventiva'
+                        : order.service_type === 'corrective'
+                          ? 'Corretiva'
+                          : order.service_type === 'installation'
+                            ? 'Instalação'
+                            : 'Vistoria'}
+                    </span>
+                  </div>
+
+                  <h3 className="text-sm font-semibold text-white group-hover:text-[#81C64D] transition-colors">
+                    {order.title}
+                  </h3>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400">
+                    <span className="flex items-center gap-1.5">
+                      <span className="text-slate-500">🏢</span>
+                      <strong className="text-slate-200">
+                        {order.expand?.client_id?.name || 'Cliente'}
+                      </strong>
+                    </span>
+                    {order.expand?.equipment_id && (
+                      <span className="flex items-center gap-1.5">
+                        <span className="text-slate-500">❄️</span>
+                        <span>
+                          {order.expand.equipment_id.name} ({order.expand.equipment_id.code})
+                        </span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Right metadata and action button */}
+                <div className="flex items-center justify-between md:justify-end gap-4 pt-2 md:pt-0 border-t md:border-t-0 border-slate-800">
+                  <div className="text-left md:text-right space-y-1 text-xs">
+                    <div className="flex items-center md:justify-end gap-1.5 text-slate-300 font-medium">
+                      <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                      <span>{order.scheduled_date.split('-').reverse().join('/')}</span>
+                      {order.scheduled_time && (
+                        <span className="text-slate-400">às {order.scheduled_time}</span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 flex items-center md:justify-end gap-1">
+                      <UserCheck className="w-3 h-3 text-slate-500" />
+                      <span>{order.expand?.technician_id?.name || 'Não atribuído'}</span>
+                    </div>
+                  </div>
+
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 text-slate-400 group-hover:text-white group-hover:bg-[#81C64D]/20 rounded-lg shrink-0"
+                  >
+                    <ArrowRight className="w-4 h-4" />
+                  </Button>
+                </div>
+              </div>
+            )
+          })
+        )}
+      </div>
+    </div>
+  )
+}

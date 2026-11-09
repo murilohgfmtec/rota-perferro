@@ -1,0 +1,210 @@
+import { Outlet, NavLink, useNavigate, useLocation } from 'react-router-dom'
+import { useAuth } from '@/contexts/AuthContext'
+import {
+  CalendarDays,
+  ClipboardList,
+  Users,
+  Box,
+  Layers,
+  UserCog,
+  LogOut,
+  Wrench,
+  Shield,
+  Menu,
+  X,
+  ExternalLink,
+} from 'lucide-react'
+import { useState } from 'react'
+import { Button } from '@/components/ui/button'
+import { Badge } from '@/components/ui/badge'
+import { toast } from 'sonner'
+
+export default function Layout() {
+  const { user, isAdmin, isTechnician, logout, switchAccountQuick } = useAuth()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+
+  // If we are on public QR code page or login page, do not render layout chrome
+  if (location.pathname.startsWith('/public/') || location.pathname === '/login') {
+    return <Outlet />
+  }
+
+  const handleLogout = () => {
+    logout()
+    navigate('/login')
+    toast.info('Sessão encerrada.')
+  }
+
+  const navItems = [
+    { to: '/', label: 'Painel & Calendário', icon: CalendarDays },
+    { to: '/servicos', label: 'Ordens de Serviço', icon: ClipboardList },
+    { to: '/clientes', label: 'Clientes & Equipamentos', icon: Users },
+    { to: '/catalogo', label: 'Catálogo de Preços', icon: Box },
+    { to: '/estoques', label: 'Controle de Estoque', icon: Layers },
+    ...(isAdmin ? [{ to: '/tecnicos', label: 'Equipe de Técnicos', icon: UserCog }] : []),
+  ]
+
+  return (
+    <div className="flex h-screen w-full bg-[#0d131f] text-slate-100 overflow-hidden font-sans">
+      {/* Sidebar Desktop - Spotify modern aesthetic */}
+      <aside className="hidden md:flex flex-col w-64 border-r border-slate-800/80 bg-[#121926] p-4 justify-between select-none">
+        <div className="space-y-6">
+          {/* Logo & Company branding */}
+          <div className="flex items-center gap-3 px-2 py-1">
+            <div className="flex items-center justify-center w-10 h-10 rounded-xl bg-[#81C64D] text-[#121926] font-bold shadow-md shadow-[#81C64D]/25">
+              <Wrench className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="font-extrabold text-sm tracking-tight text-white font-display">
+                PERFERRO
+              </div>
+              <div className="text-[10px] uppercase tracking-wider text-[#81C64D] font-semibold">
+                Climatização
+              </div>
+            </div>
+          </div>
+
+          {/* Current profile indicator */}
+          <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
+            <div className="flex items-center gap-2.5 mb-2">
+              <div className="w-8 h-8 rounded-full bg-[#314366] border border-slate-700 flex items-center justify-center text-xs font-bold text-white">
+                {user?.name ? user.name.slice(0, 2).toUpperCase() : 'US'}
+              </div>
+              <div className="overflow-hidden">
+                <div className="text-xs font-semibold truncate text-white">
+                  {user?.name || 'Usuário'}
+                </div>
+                <div className="text-[11px] text-slate-400 truncate">
+                  {isAdmin ? 'Administrador' : 'Técnico de Campo'}
+                </div>
+              </div>
+            </div>
+            {user?.vehicle && (
+              <div className="text-[10px] text-slate-400 bg-slate-800/60 rounded px-2 py-1 truncate">
+                🚗 {user.vehicle}
+              </div>
+            )}
+            {/* Quick toggle between roles for testing */}
+            <div className="mt-2 pt-2 border-t border-slate-800 flex items-center justify-between">
+              <span className="text-[10px] text-slate-400">Alternar:</span>
+              <button
+                type="button"
+                onClick={() =>
+                  switchAccountQuick(
+                    isAdmin
+                      ? 'carlos.tecnico@climatizadoresperferro.com.br'
+                      : 'contato@climatizadoresperferro.com.br',
+                  )
+                }
+                className="text-[10px] text-[#81C64D] hover:underline font-medium"
+              >
+                {isAdmin ? 'Ver como Técnico' : 'Ver como Admin'}
+              </button>
+            </div>
+          </div>
+
+          {/* Nav Links */}
+          <nav className="space-y-1">
+            {navItems.map((item) => {
+              const Icon = item.icon
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.to === '/'}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all ${
+                      isActive
+                        ? 'bg-[#81C64D] text-[#121926] font-semibold shadow-md shadow-[#81C64D]/15'
+                        : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                    }`
+                  }
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                </NavLink>
+              )
+            })}
+          </nav>
+        </div>
+
+        {/* Bottom actions */}
+        <div className="space-y-2 pt-4 border-t border-slate-800/80">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleLogout}
+            className="w-full justify-start text-xs text-slate-400 hover:text-red-400 hover:bg-red-500/10 h-9"
+          >
+            <LogOut className="w-4 h-4 mr-2" />
+            Sair do Sistema
+          </Button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[#0d131f]">
+        {/* Top Header Mobile */}
+        <header className="md:hidden flex items-center justify-between px-4 py-3 bg-[#121926] border-b border-slate-800 z-20">
+          <div className="flex items-center gap-2">
+            <div className="w-8 h-8 rounded-lg bg-[#81C64D] text-[#121926] flex items-center justify-center font-bold">
+              <Wrench className="w-4 h-4" />
+            </div>
+            <span className="font-bold text-sm text-white">PERFERRO</span>
+          </div>
+
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+            className="text-slate-300 hover:text-white"
+          >
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+          </Button>
+        </header>
+
+        {/* Mobile dropdown menu */}
+        {mobileMenuOpen && (
+          <div className="md:hidden bg-[#121926] border-b border-slate-800 p-4 space-y-2 z-20 animate-fade-in">
+            {navItems.map((item) => {
+              const Icon = item.icon
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.to === '/'}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium ${
+                      isActive ? 'bg-[#81C64D] text-[#121926]' : 'text-slate-300 hover:bg-slate-800'
+                    }`
+                  }
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{item.label}</span>
+                </NavLink>
+              )
+            })}
+            <div className="pt-2 border-t border-slate-800 flex justify-between items-center">
+              <span className="text-xs text-slate-400">{user?.name}</span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={handleLogout}
+                className="text-red-400 text-xs"
+              >
+                Sair
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {/* Page Content scrollable */}
+        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+          <Outlet />
+        </main>
+      </div>
+    </div>
+  )
+}

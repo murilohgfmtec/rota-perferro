@@ -1,0 +1,149 @@
+export type UserRole = 'admin' | 'technician'
+
+export interface User {
+  id: string
+  email: string
+  name: string
+  role: UserRole
+  vehicle?: string
+  phone?: string
+  avatar?: string
+  created: string
+  updated: string
+}
+
+export interface Client {
+  id: string
+  name: string
+  company_name?: string
+  document?: string
+  phone?: string
+  email?: string
+  address?: string
+  neighborhood?: string
+  city?: string
+  state?: string
+  postal_code?: string
+  notes?: string
+  created?: string
+  updated?: string
+}
+
+export type CatalogItemType = 'product' | 'part' | 'service'
+
+export interface CatalogItem {
+  id: string
+  name: string
+  type: CatalogItemType
+  unit?: string
+  price?: number
+  cost_price?: number
+  code?: string
+  description?: string
+  created?: string
+  updated?: string
+}
+
+export interface Equipment {
+  id: string
+  code: string
+  name: string
+  type?: string
+  brand?: string
+  model?: string
+  serial_number?: string
+  capacity_btu?: string
+  location_area?: string
+  client_id: string
+  installation_date?: string
+  notes?: string
+  created?: string
+  updated?: string
+  expand?: {
+    client_id?: Client
+  }
+}
+
+export type StockType = 'team' | 'technician'
+
+export interface StockItem {
+  id: string
+  catalog_item_id: string
+  stock_type: StockType
+  team_name?: string
+  technician_id?: string
+  quantity: number
+  min_quantity?: number
+  location_notes?: string
+  created?: string
+  updated?: string
+  expand?: {
+    catalog_item_id?: CatalogItem
+    technician_id?: User
+  }
+}
+
+export type ServiceOrderStatus = 'open' | 'in_progress' | 'finished' | 'canceled' | 'delayed'
+export type ServiceType = 'preventive' | 'corrective' | 'installation' | 'inspection'
+export type ServicePriority = 'low' | 'medium' | 'high' | 'urgent'
+
+export interface ServiceOrder {
+  id: string
+  order_number: string
+  title: string
+  service_type: ServiceType
+  status: ServiceOrderStatus
+  client_id: string
+  equipment_id?: string
+  technician_id?: string
+  scheduled_date: string // YYYY-MM-DD
+  scheduled_time?: string
+  priority?: ServicePriority
+  description?: string
+  notes?: string
+  created?: string
+  updated?: string
+  expand?: {
+    client_id?: Client
+    equipment_id?: Equipment
+    technician_id?: User
+  }
+}
+
+export interface ChecklistItem {
+  question: string
+  answer?: string
+  notes?: string
+  isOk?: boolean
+}
+
+export interface UsedItem {
+  catalogItemId?: string
+  name: string
+  quantity: number
+  unit?: string
+  price?: number
+  deductedFromStock?: boolean
+}
+
+export interface ServiceReport {
+  id: string
+  service_order_id: string
+  technician_id?: string
+  started_at?: string
+  completed_at?: string
+  checklist_data?: ChecklistItem[]
+  items_used?: UsedItem[]
+  technical_summary?: string
+  customer_name?: string
+  customer_document?: string
+  customer_signature?: string
+  photos?: string[]
+  rating?: number
+  created?: string
+  updated?: string
+  expand?: {
+    service_order_id?: ServiceOrder
+    technician_id?: User
+  }
+}
