@@ -22,6 +22,7 @@ import { SignaturePad } from '@/components/SignaturePad'
 import { questionnaireService } from '@/services/questionnaire'
 import { equipmentsService } from '@/services/equipments'
 import { validateImageFile, compressImage, type ProcessedImage } from '@/lib/imageCompressor'
+import { EquipmentExecutionCard } from '@/components/EquipmentExecutionCard'
 import {
   ArrowLeft,
   CheckCircle2,
@@ -29,7 +30,6 @@ import {
   Plus,
   Trash2,
   Camera,
-  Printer,
   Save,
   PackageCheck,
   AlertCircle,
@@ -112,9 +112,13 @@ export default function ExecuteService() {
   const [processingPhoto, setProcessingPhoto] = useState(false)
   const [previewModalUrl, setPreviewModalUrl] = useState<string | null>(null)
 
-  // Selected piece to add from technician stock
+  // Selected piece to add from technician stock (usado quando não há equipamentos vinculados)
   const [selectedStockId, setSelectedStockId] = useState('')
   const [stockQuantityToAdd, setStockQuantityToAdd] = useState(1)
+
+  // Notas e fotos por equipamento em equipment_sections
+  const [equipmentNotes, setEquipmentNotes] = useState<Record<string, string>>({})
+  const [equipmentPhotoMapping, setEquipmentPhotoMapping] = useState<Record<string, string[]>>({})
 
   // Load order, report and technician stock
   useEffect(() => {
@@ -179,13 +183,38 @@ export default function ExecuteService() {
           setCustomerName(rep.customer_name || '')
           setCustomerDocument(rep.customer_document || '')
           setCustomerSignature(rep.customer_signature || '')
+
+          // Carrega fotos já salvas
+          let loadedPhotos: string[] = []
           if (Array.isArray(rep.photos) && rep.photos.length > 0) {
-            setExistingPhotos(rep.photos)
+            loadedPhotos = rep.photos
           } else if (typeof rep.photos === 'string' && rep.photos) {
-            setExistingPhotos([rep.photos])
-          } else {
-            setExistingPhotos([])
+            loadedPhotos = [rep.photos]
           }
+          setExistingPhotos(loadedPhotos)
+
+          // Reconstrói seções por equipamento e mapeamento de fotos/notas
+          const initialNotes: Record<string, string> = {}
+          const initialPhotoMap: Record<string, string[]> = {}
+
+          if (Array.isArray(rep.equipment_sections) && rep.equipment_sections.length > 0) {
+            rep.equipment_sections.forEach((sec: any) => {
+              if (sec?.equipment_id) {
+                if (sec.technical_summary) {
+                  initialNotes[sec.equipment_id] = sec.technical_summary
+                }
+                if (Array.isArray(sec.photos)) {
+                  initialPhotoMap[sec.equipment_id] = sec.photos
+                }
+              }
+            })
+          } else if (resolvedEquips.length === 1 && loadedPhotos.length > 0) {
+            // Se tinha apenas 1 equipamento legado, atribui fotos a ele
+            initialPhotoMap[resolvedEquips[0].id] = loadedPhotos
+          }
+
+          setEquipmentNotes(initialNotes)
+          setEquipmentPhotoMapping(initialPhotoMap)
         } else {
           // Initialize start time
           const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ')
@@ -250,8 +279,15 @@ export default function ExecuteService() {
     setUsedItems((prev) => prev.filter((_, idx) => idx !== index))
   }
 
-  // Manipulação de fotos do relatório (captura, compressão e exclusão)
-  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAddEquipmentItem = (item: UsedItem) => {
+    setUsedItems((prev) => [...prev, item])
+  }
+
+  // Manipulação de fotos do relatório (captura, compressão e exclusão) vinculando ao equipamento
+  const handlePhotoSelect = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    equipmentId?: string,
+  ) => {
     const files = e.target.files
     if (!files || files.length === 0) return
 
@@ -287,6 +323,9 @@ export default function ExecuteService() {
         try {
           // Otimiza e comprime para JPEG web-ready (~200-400KB)
           const processed = await compressImage(file)
+          // Atribui ao equipamento indicado
+          processed.equipmentId =
+            equipmentId || (orderEquipments.length === 1 ? orderEquipments[0].id : undefined)
           setNewPhotos((prev) => [...prev, processed])
           addedCount++
         } catch (compressErr) {
@@ -299,10 +338,12 @@ export default function ExecuteService() {
       }
 
       if (addedCount > 0) {
+        const targetEquip = orderEquipments.find((eq) => eq.id === equipmentId)
+        const equipLabel = targetEquip ? ` ao aparelho ${targetEquip.code || targetEquip.name}` : ''
         toast.success(
           addedCount === 1
-            ? 'Foto anexada e otimizada com sucesso!'
-            : `${addedCount} fotos anexadas e otimizadas com sucesso!`,
+            ? `Foto anexada${equipLabel} e otimizada!`
+            : `${addedCount} fotos anexadas${equipLabel} e otimizadas!`,
         )
       }
     } finally {
@@ -350,6 +391,38 @@ export default function ExecuteService() {
       const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ')
       const compTime = completedAt || nowStr
 
+      // 1. Constrói seções de equipamentos (equipment_sections)
+      // Fotos existentes filtradas pelas que não foram excluídas
+      const activeExisting = existingPhotos.filter((p) => !deletedPhotos.includes(p))
+
+      // Prepara seções prévias
+      let equipmentSections: any[] = []
+      if (orderEquipments.length > 0) {
+        equipmentSections = orderEquipments.map((eq) => {
+          // Itens usados vinculados a este equipamento
+          const eqItems = usedItems.filter(
+            (it) => it.equipment_id === eq.id || (!it.equipment_id && orderEquipments.length === 1),
+          )
+          // Fotos já existentes associadas a este equipamento
+          const eqExistingPhotos = (equipmentPhotoMapping[eq.id] || []).filter((p) =>
+            activeExisting.includes(p),
+          )
+          // Para retrocompatibilidade de OS de 1 equipamento sem mapping
+          if (eqExistingPhotos.length === 0 && orderEquipments.length === 1) {
+            eqExistingPhotos.push(...activeExisting)
+          }
+
+          return {
+            equipment_id: eq.id,
+            equipment_code: eq.code,
+            equipment_name: eq.name,
+            technical_summary: equipmentNotes[eq.id] || '',
+            items_used: eqItems,
+            photos: Array.from(new Set(eqExistingPhotos)),
+          }
+        })
+      }
+
       const reportPayload: Partial<ServiceReport> = {
         service_order_id: id,
         technician_id: order.technician_id || user?.id,
@@ -357,6 +430,7 @@ export default function ExecuteService() {
         completed_at: compTime,
         checklist_data: checklist,
         items_used: usedItems,
+        equipment_sections: equipmentSections,
         technical_summary: technicalSummary,
         customer_name: customerName,
         customer_document: customerDocument,
@@ -378,6 +452,62 @@ export default function ExecuteService() {
       } else {
         savedReport = await serviceReportsService.create(reportPayload, saveOptions)
         setExistingReport(savedReport)
+      }
+
+      // 2. Se houver novas fotos enviadas, o PocketBase gerou nomes de arquivo aleatórios para elas.
+      // Vinculamos cada novo arquivo de savedReport.photos à seção do equipamento correspondente.
+      if (
+        newPhotos.length > 0 &&
+        Array.isArray(savedReport.photos) &&
+        savedReport.photos.length > 0
+      ) {
+        // As fotos recém adicionadas no PocketBase são aquelas que estão em savedReport.photos e não estavam em activeExisting
+        const newlyUploadedPbPhotos = savedReport.photos.filter((p) => !activeExisting.includes(p))
+
+        if (newlyUploadedPbPhotos.length > 0 && orderEquipments.length > 0) {
+          const updatedPhotoMap: Record<string, string[]> = { ...equipmentPhotoMapping }
+
+          // Associa cada novo arquivo na ordem do newPhotos
+          newlyUploadedPbPhotos.forEach((pbFilename, idx) => {
+            const correspondingNewPhoto = newPhotos[idx]
+            const targetEquipId =
+              correspondingNewPhoto?.equipmentId ||
+              (orderEquipments.length === 1 ? orderEquipments[0].id : orderEquipments[0]?.id)
+            if (targetEquipId) {
+              if (!updatedPhotoMap[targetEquipId]) {
+                updatedPhotoMap[targetEquipId] = []
+              }
+              if (!updatedPhotoMap[targetEquipId].includes(pbFilename)) {
+                updatedPhotoMap[targetEquipId].push(pbFilename)
+              }
+            }
+          })
+
+          // Atualiza as seções com esses arquivos vinculados
+          const updatedSections = orderEquipments.map((eq) => {
+            const eqItems = usedItems.filter(
+              (it) =>
+                it.equipment_id === eq.id || (!it.equipment_id && orderEquipments.length === 1),
+            )
+            const photosForEq = (updatedPhotoMap[eq.id] || []).filter((p) =>
+              (savedReport.photos as string[]).includes(p),
+            )
+            return {
+              equipment_id: eq.id,
+              equipment_code: eq.code,
+              equipment_name: eq.name,
+              technical_summary: equipmentNotes[eq.id] || '',
+              items_used: eqItems,
+              photos: photosForEq,
+            }
+          })
+
+          // Persiste o mapeamento atualizado no relatório
+          savedReport = await serviceReportsService.update(savedReport.id, {
+            equipment_sections: updatedSections,
+          })
+          setEquipmentPhotoMapping(updatedPhotoMap)
+        }
       }
 
       // Atualiza estado local de fotos
@@ -753,105 +883,186 @@ export default function ExecuteService() {
         </div>
       </div>
 
-      {/* 2. Peças Usadas e Baixa Automática do Estoque do Técnico */}
-      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div>
-            <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-              <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
-                2
+      {/* 2. Execução por Aparelho / Climatizador (Peças e Fotos atribuídas diretamente a cada equipamento) */}
+      {orderEquipments.length > 0 ? (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
+            <div>
+              <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
+                  2
+                </span>
+                Execução por Climatizador ({orderEquipments.length} aparelho
+                {orderEquipments.length > 1 ? 's' : ''})
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Vincule peças do estoque e registre fotos diretamente no cartão de cada equipamento
+                da OS
+              </p>
+            </div>
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <span className="px-2.5 py-1 rounded-lg bg-[#121926] border border-slate-800 text-[#81C64D] font-medium">
+                {usedItems.length} peça(s) no total
               </span>
-              Peças e Insumos do Estoque do Técnico
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Itens adicionados aqui serão baixados automaticamente do estoque individual do técnico
-            </p>
+              <span className="px-2.5 py-1 rounded-lg bg-[#121926] border border-slate-800 text-[#81C64D] font-medium">
+                {existingPhotos.length - deletedPhotos.length + newPhotos.length}/10 fotos
+              </span>
+            </div>
           </div>
-          <PackageCheck className="w-5 h-5 text-[#81C64D]" />
+
+          {/* Cartões individuais por climatizador */}
+          <div className="space-y-4">
+            {orderEquipments.map((eq, eqIdx) => {
+              // Fotos salvas pertencentes a este equipamento
+              const eqSavedPhotos = (equipmentPhotoMapping[eq.id] || []).filter((p) =>
+                existingPhotos.includes(p),
+              )
+              // Se tiver só 1 equipamento e ainda não houver mapping salvo, exibe as fotos gerais salvas
+              const resolvedSavedPhotos =
+                eqSavedPhotos.length > 0 || orderEquipments.length > 1
+                  ? eqSavedPhotos
+                  : existingPhotos
+
+              // Novas fotos atribuídas a este equipamento
+              const eqNewPhotos = newPhotos.filter((p) =>
+                p.equipmentId ? p.equipmentId === eq.id : orderEquipments.length === 1,
+              )
+
+              return (
+                <EquipmentExecutionCard
+                  key={eq.id}
+                  equipment={eq}
+                  index={eqIdx}
+                  totalEquipments={orderEquipments.length}
+                  techStock={techStock}
+                  itemsUsed={usedItems}
+                  onAddItem={handleAddEquipmentItem}
+                  onRemoveItem={handleRemoveUsedItem}
+                  technicalNotes={equipmentNotes[eq.id] || ''}
+                  onChangeNotes={(notes) =>
+                    setEquipmentNotes((prev) => ({ ...prev, [eq.id]: notes }))
+                  }
+                  existingPhotos={resolvedSavedPhotos}
+                  deletedPhotos={deletedPhotos}
+                  newPhotos={eqNewPhotos}
+                  onSelectPhotos={handlePhotoSelect}
+                  onRemoveExistingPhoto={handleRemoveExistingPhoto}
+                  onUndoRemoveExistingPhoto={handleUndoRemoveExistingPhoto}
+                  onRemoveNewPhoto={handleRemoveNewPhoto}
+                  allNewPhotos={newPhotos}
+                  existingReport={existingReport}
+                  onPreviewPhoto={(url) => setPreviewModalUrl(url)}
+                  processingPhoto={processingPhoto}
+                  totalGlobalPhotos={
+                    existingPhotos.length - deletedPhotos.length + newPhotos.length
+                  }
+                  maxPhotos={10}
+                  disabled={order.status === 'finished' && !isAdmin}
+                />
+              )
+            })}
+          </div>
         </div>
-
-        {/* Stock picker row */}
-        <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row items-end gap-3">
-          <div className="flex-1 w-full space-y-1">
-            <Label className="text-xs text-slate-300">Item no Veículo do Técnico</Label>
-            <select
-              value={selectedStockId}
-              onChange={(e) => setSelectedStockId(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
-            >
-              <option value="">Selecione uma peça do seu estoque...</option>
-              {techStock.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.expand?.catalog_item_id?.name} — Saldo: {s.quantity}{' '}
-                  {s.expand?.catalog_item_id?.unit || 'un'}
-                </option>
-              ))}
-            </select>
+      ) : (
+        /* Fallback para OS legada sem equipamento cadastrado */
+        <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div>
+              <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
+                  2
+                </span>
+                Peças e Insumos do Estoque do Técnico
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Itens adicionados aqui serão baixados automaticamente do estoque individual do
+                técnico
+              </p>
+            </div>
+            <PackageCheck className="w-5 h-5 text-[#81C64D]" />
           </div>
 
-          <div className="w-24 space-y-1">
-            <Label className="text-xs text-slate-300">Qtd.</Label>
-            <Input
-              type="number"
-              min="1"
-              value={stockQuantityToAdd}
-              onChange={(e) => setStockQuantityToAdd(Math.max(1, parseInt(e.target.value) || 1))}
-              className="bg-slate-950 border-slate-700 text-xs text-white h-9"
-            />
-          </div>
-
-          <Button
-            type="button"
-            onClick={handleAddStockItem}
-            disabled={!selectedStockId}
-            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] text-xs font-semibold h-9 shrink-0"
-          >
-            <Plus className="w-4 h-4 mr-1" />
-            Adicionar à OS
-          </Button>
-        </div>
-
-        {/* List of used items */}
-        {usedItems.length === 0 ? (
-          <div className="text-center py-6 text-slate-500 text-xs border border-dashed border-slate-800 rounded-xl">
-            Nenhuma peça registrada nesta ordem até o momento.
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {usedItems.map((item, idx) => (
-              <div
-                key={idx}
-                className="flex items-center justify-between p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs"
+          <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row items-end gap-3">
+            <div className="flex-1 w-full space-y-1">
+              <Label className="text-xs text-slate-300">Item no Veículo do Técnico</Label>
+              <select
+                value={selectedStockId}
+                onChange={(e) => setSelectedStockId(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
               >
-                <div>
-                  <div className="font-semibold text-white">{item.name}</div>
-                  <div className="text-[11px] text-slate-400">
-                    {item.quantity} {item.unit || 'un'} • Preço unitário: R${' '}
-                    {(item.price || 0).toFixed(2)}
+                <option value="">Selecione uma peça do seu estoque...</option>
+                {techStock.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.expand?.catalog_item_id?.name} — Saldo: {s.quantity}{' '}
+                    {s.expand?.catalog_item_id?.unit || 'un'}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="w-24 space-y-1">
+              <Label className="text-xs text-slate-300">Qtd.</Label>
+              <Input
+                type="number"
+                min="1"
+                value={stockQuantityToAdd}
+                onChange={(e) => setStockQuantityToAdd(Math.max(1, parseInt(e.target.value) || 1))}
+                className="bg-slate-950 border-slate-700 text-xs text-white h-9"
+              />
+            </div>
+
+            <Button
+              type="button"
+              onClick={handleAddStockItem}
+              disabled={!selectedStockId}
+              className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] text-xs font-semibold h-9 shrink-0"
+            >
+              <Plus className="w-4 h-4 mr-1" />
+              Adicionar à OS
+            </Button>
+          </div>
+
+          {usedItems.length === 0 ? (
+            <div className="text-center py-6 text-slate-500 text-xs border border-dashed border-slate-800 rounded-xl">
+              Nenhuma peça registrada nesta ordem até o momento.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {usedItems.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-center justify-between p-3 rounded-xl bg-slate-900 border border-slate-800 text-xs"
+                >
+                  <div>
+                    <div className="font-semibold text-white">{item.name}</div>
+                    <div className="text-[11px] text-slate-400">
+                      {item.quantity} {item.unit || 'un'} • Preço unitário: R${' '}
+                      {(item.price || 0).toFixed(2)}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <span className="font-bold text-[#81C64D]">
+                      R$ {((item.price || 0) * item.quantity).toFixed(2)}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => handleRemoveUsedItem(idx)}
+                      className="h-8 w-8 text-slate-400 hover:text-rose-400"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </Button>
                   </div>
                 </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
-                <div className="flex items-center gap-3">
-                  <span className="font-bold text-[#81C64D]">
-                    R$ {((item.price || 0) * item.quantity).toFixed(2)}
-                  </span>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => handleRemoveUsedItem(idx)}
-                    className="h-8 w-8 text-slate-400 hover:text-rose-400"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* 3. Parecer Técnico e Fotos */}
+      {/* 3. Parecer Técnico Geral e Recomendações */}
       <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
         <div className="flex items-center justify-between border-b border-slate-800 pb-3">
           <div>
@@ -859,203 +1070,183 @@ export default function ExecuteService() {
               <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
                 3
               </span>
-              Parecer Técnico & Diagnóstico
+              Parecer Técnico & Diagnóstico Geral
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Descreva detalhadamente o serviço executado e as recomendações ao cliente
+              Descreva detalhadamente o serviço executado de forma geral e as recomendações ao
+              cliente
             </p>
           </div>
         </div>
 
         <Textarea
-          rows={4}
-          placeholder="Ex: Realizada higienização da colméia e do tanque de água com produto bactericida neutro. Climatizador operando com vazão de 6.000 m³/h. Recomendada troca do painel evaporativo na próxima revisão."
+          rows={3}
+          placeholder="Ex: Realizada manutenção preventiva nos aparelhos. Vazão ajustada e colmeias higienizadas com bactericida neutro. Recomendada próxima revisão em 3 meses."
           value={technicalSummary}
           onChange={(e) => setTechnicalSummary(e.target.value)}
           className="bg-slate-900 border-slate-700 text-xs text-slate-200 resize-none"
         />
 
-        {/* Upload e Galeria de Fotos do Relatório */}
-        <div className="pt-2 space-y-3">
-          <div className="flex items-center justify-between">
-            <Label className="text-xs text-slate-300 block">
-              Registro Fotográfico do Antes e Depois
-            </Label>
-            <span className="text-[11px] text-slate-400">
-              {existingPhotos.length - deletedPhotos.length + newPhotos.length} de 10 fotos anexadas
-            </span>
-          </div>
+        {/* Galeria de Fotos Geral (visível caso seja OS sem equipamento ou fotos gerais adicionais) */}
+        {orderEquipments.length === 0 && (
+          <div className="pt-2 space-y-3">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs text-slate-300 block">
+                Registro Fotográfico do Antes e Depois
+              </Label>
+              <span className="text-[11px] text-slate-400">
+                {existingPhotos.length - deletedPhotos.length + newPhotos.length} de 10 fotos
+                anexadas
+              </span>
+            </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <label
-              className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-dashed text-xs cursor-pointer transition-colors ${
-                processingPhoto ||
-                existingPhotos.length - deletedPhotos.length + newPhotos.length >= 10
-                  ? 'border-slate-800 bg-slate-900/50 text-slate-500 cursor-not-allowed'
-                  : 'border-[#81C64D]/40 bg-[#81C64D]/10 hover:bg-[#81C64D]/20 text-[#81C64D]'
-              }`}
-            >
-              {processingPhoto ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin text-[#81C64D]" />
-                  <span>Otimizando imagem...</span>
-                </>
-              ) : (
-                <>
-                  <Camera className="w-4 h-4" />
-                  <span className="font-semibold">Tirar foto ou anexar da galeria</span>
-                </>
-              )}
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
-                capture="environment"
-                multiple
-                disabled={
+            <div className="flex flex-wrap items-center gap-3">
+              <label
+                className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-dashed text-xs cursor-pointer transition-colors ${
                   processingPhoto ||
                   existingPhotos.length - deletedPhotos.length + newPhotos.length >= 10
-                }
-                className="hidden"
-                onChange={handlePhotoSelect}
-              />
-            </label>
+                    ? 'border-slate-800 bg-slate-900/50 text-slate-500 cursor-not-allowed'
+                    : 'border-[#81C64D]/40 bg-[#81C64D]/10 hover:bg-[#81C64D]/20 text-[#81C64D]'
+                }`}
+              >
+                {processingPhoto ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-[#81C64D]" />
+                    <span>Otimizando imagem...</span>
+                  </>
+                ) : (
+                  <>
+                    <Camera className="w-4 h-4" />
+                    <span className="font-semibold">Tirar foto ou anexar da galeria</span>
+                  </>
+                )}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+                  capture="environment"
+                  multiple
+                  disabled={
+                    processingPhoto ||
+                    existingPhotos.length - deletedPhotos.length + newPhotos.length >= 10
+                  }
+                  className="hidden"
+                  onChange={handlePhotoSelect}
+                />
+              </label>
+            </div>
 
-            <span className="text-[11px] text-slate-400">
-              Formatos aceitos: JPG, PNG, WEBP (comprimidos automaticamente para o relatório)
-            </span>
-          </div>
+            {/* Grid de Fotos Anexadas */}
+            {(existingPhotos.length > 0 || newPhotos.length > 0) && (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-2">
+                {existingPhotos.map((photoName) => {
+                  const isMarkedDeleted = deletedPhotos.includes(photoName)
+                  const photoUrl = existingReport
+                    ? serviceReportsService.getFileUrl(existingReport, photoName)
+                    : ''
 
-          {/* Grid de Fotos Anexadas */}
-          {(existingPhotos.length > 0 || newPhotos.length > 0) && (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-2">
-              {/* Fotos já salvas no PocketBase */}
-              {existingPhotos.map((photoName) => {
-                const isMarkedDeleted = deletedPhotos.includes(photoName)
-                const photoUrl = existingReport
-                  ? serviceReportsService.getFileUrl(existingReport, photoName)
-                  : ''
+                  return (
+                    <div
+                      key={photoName}
+                      className={`relative group rounded-xl overflow-hidden border transition-all ${
+                        isMarkedDeleted
+                          ? 'border-rose-900/60 opacity-40 bg-rose-950/20'
+                          : 'border-slate-800 bg-slate-900 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="aspect-video w-full overflow-hidden bg-slate-950 flex items-center justify-center">
+                        {photoUrl ? (
+                          <img
+                            src={photoUrl}
+                            alt="Foto do serviço"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <ImageIcon className="w-6 h-6 text-slate-600" />
+                        )}
+                      </div>
 
-                return (
+                      <div className="p-2 flex items-center justify-between gap-1 text-[11px] bg-slate-900/90">
+                        <span className="text-slate-300 truncate max-w-[110px]">{photoName}</span>
+                        <div className="flex items-center gap-1">
+                          {photoUrl && !isMarkedDeleted && (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewModalUrl(photoUrl)}
+                              title="Ampliar foto"
+                              className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800"
+                            >
+                              <ZoomIn className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {isMarkedDeleted ? (
+                            <button
+                              type="button"
+                              onClick={() => handleUndoRemoveExistingPhoto(photoName)}
+                              className="text-[10px] text-amber-400 hover:underline"
+                            >
+                              Desfazer
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveExistingPhoto(photoName)}
+                              title="Excluir foto"
+                              className="p-1 text-rose-400 hover:text-rose-300 rounded hover:bg-rose-950/40"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })}
+
+                {newPhotos.map((item, idx) => (
                   <div
-                    key={photoName}
-                    className={`relative group rounded-xl overflow-hidden border transition-all ${
-                      isMarkedDeleted
-                        ? 'border-rose-900/60 opacity-40 bg-rose-950/20'
-                        : 'border-slate-800 bg-slate-900 hover:border-slate-700'
-                    }`}
+                    key={`new-${idx}`}
+                    className="relative group rounded-xl overflow-hidden border border-[#81C64D]/40 bg-slate-900"
                   >
                     <div className="aspect-video w-full overflow-hidden bg-slate-950 flex items-center justify-center">
-                      {photoUrl ? (
-                        <img
-                          src={photoUrl}
-                          alt="Foto do serviço"
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <ImageIcon className="w-6 h-6 text-slate-600" />
-                      )}
+                      <img
+                        src={item.previewUrl}
+                        alt="Nova foto"
+                        className="w-full h-full object-cover"
+                      />
                     </div>
 
                     <div className="p-2 flex items-center justify-between gap-1 text-[11px] bg-slate-900/90">
-                      <span className="text-slate-300 truncate max-w-[110px]">{photoName}</span>
+                      <span
+                        className="text-slate-300 truncate max-w-[110px]"
+                        title={item.originalName}
+                      >
+                        {item.originalName}
+                      </span>
                       <div className="flex items-center gap-1">
-                        {photoUrl && !isMarkedDeleted && (
-                          <button
-                            type="button"
-                            onClick={() => setPreviewModalUrl(photoUrl)}
-                            title="Ampliar foto"
-                            className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800"
-                          >
-                            <ZoomIn className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                        {isMarkedDeleted ? (
-                          <button
-                            type="button"
-                            onClick={() => handleUndoRemoveExistingPhoto(photoName)}
-                            className="text-[10px] text-amber-400 hover:underline"
-                          >
-                            Desfazer
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveExistingPhoto(photoName)}
-                            title="Excluir foto"
-                            className="p-1 text-rose-400 hover:text-rose-300 rounded hover:bg-rose-950/40"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => setPreviewModalUrl(item.previewUrl)}
+                          title="Ampliar foto"
+                          className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800"
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveNewPhoto(idx)}
+                          title="Remover foto"
+                          className="p-1 text-rose-400 hover:text-rose-300 rounded hover:bg-rose-950/40"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
                       </div>
                     </div>
-
-                    <div className="absolute top-1.5 left-1.5">
-                      <span
-                        className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${
-                          isMarkedDeleted
-                            ? 'bg-rose-900 text-rose-200'
-                            : 'bg-emerald-950/80 text-emerald-300 border border-emerald-800/40'
-                        }`}
-                      >
-                        {isMarkedDeleted ? 'Será removida' : 'Salva na nuvem'}
-                      </span>
-                    </div>
                   </div>
-                )
-              })}
-
-              {/* Novas fotos prontas para upload */}
-              {newPhotos.map((item, idx) => (
-                <div
-                  key={`new-${idx}`}
-                  className="relative group rounded-xl overflow-hidden border border-[#81C64D]/40 bg-slate-900"
-                >
-                  <div className="aspect-video w-full overflow-hidden bg-slate-950 flex items-center justify-center">
-                    <img
-                      src={item.previewUrl}
-                      alt="Nova foto"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-
-                  <div className="p-2 flex items-center justify-between gap-1 text-[11px] bg-slate-900/90">
-                    <span
-                      className="text-slate-300 truncate max-w-[110px]"
-                      title={item.originalName}
-                    >
-                      {item.originalName}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewModalUrl(item.previewUrl)}
-                        title="Ampliar foto"
-                        className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800"
-                      >
-                        <ZoomIn className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveNewPhoto(idx)}
-                        title="Remover foto"
-                        className="p-1 text-rose-400 hover:text-rose-300 rounded hover:bg-rose-950/40"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="absolute top-1.5 left-1.5">
-                    <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold bg-[#81C64D] text-[#121926]">
-                      Nova ({(item.sizeBytes / 1024).toFixed(0)} KB)
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 4. Assinatura do Cliente */}

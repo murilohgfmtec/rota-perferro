@@ -548,17 +548,29 @@ export default function ServiceDetail() {
               <strong className="text-slate-300 block">Peças Utilizadas do Estoque:</strong>
               {report.items_used && report.items_used.length > 0 ? (
                 <div className="space-y-1.5">
-                  {report.items_used.map((item, idx) => (
-                    <div
-                      key={idx}
-                      className="flex items-center justify-between p-2 rounded bg-slate-900 border border-slate-800"
-                    >
-                      <span className="text-slate-200">{item.name}</span>
-                      <span className="text-slate-400 font-mono">
-                        {item.quantity} {item.unit || 'un'}
-                      </span>
-                    </div>
-                  ))}
+                  {report.items_used.map((item, idx) => {
+                    const equipTag = item.equipment_code
+                      ? `${item.equipment_code} — ${item.equipment_name || ''}`
+                      : item.equipment_name || ''
+                    return (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between p-2 rounded bg-slate-900 border border-slate-800 text-xs"
+                      >
+                        <div>
+                          <div className="text-slate-200 font-medium">{item.name}</div>
+                          {equipTag && (
+                            <div className="text-[10px] text-[#81C64D] font-semibold mt-0.5">
+                              No aparelho: {equipTag}
+                            </div>
+                          )}
+                        </div>
+                        <span className="text-slate-400 font-mono">
+                          {item.quantity} {item.unit || 'un'}
+                        </span>
+                      </div>
+                    )
+                  })}
                 </div>
               ) : (
                 <div className="text-slate-500 text-xs">Nenhuma peça utilizada.</div>
@@ -582,7 +594,7 @@ export default function ServiceDetail() {
             </div>
           </div>
 
-          {/* Fotos do Relatório */}
+          {/* Fotos do Relatório com indicação do equipamento vinculado */}
           {report.photos &&
             (Array.isArray(report.photos) ? report.photos.length > 0 : Boolean(report.photos)) && (
               <div className="pt-3 border-t border-slate-800 space-y-2">
@@ -593,23 +605,57 @@ export default function ServiceDetail() {
                     {Array.isArray(report.photos) ? report.photos.length : 1} foto(s)):
                   </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
                   {(Array.isArray(report.photos) ? report.photos : [report.photos]).map(
                     (photoName, idx) => {
                       const photoUrl = serviceReportsService.getFileUrl(report, photoName)
+
+                      // Acha se esta foto pertence a alguma seção de equipamento
+                      let eqLabel = ''
+                      if (Array.isArray(report.equipment_sections)) {
+                        for (const sec of report.equipment_sections) {
+                          if (Array.isArray(sec.photos) && sec.photos.includes(photoName)) {
+                            eqLabel = sec.equipment_code
+                              ? `${sec.equipment_code} (${sec.equipment_name || 'Climatizador'})`
+                              : sec.equipment_name || ''
+                            break
+                          }
+                        }
+                      }
+                      if (!eqLabel && orderEquipments.length === 1) {
+                        eqLabel =
+                          `${orderEquipments[0].code || ''} ${orderEquipments[0].name}`.trim()
+                      }
+
                       return (
                         <div
                           key={idx}
-                          onClick={() => setPreviewPhotoModal(photoUrl)}
-                          className="group relative aspect-video rounded-xl overflow-hidden bg-slate-950 border border-slate-800 hover:border-[#81C64D] cursor-pointer transition-colors"
+                          className="group relative rounded-xl overflow-hidden bg-slate-950 border border-slate-800 hover:border-[#81C64D] transition-colors flex flex-col"
                         >
-                          <img
-                            src={photoUrl}
-                            alt={`Foto do relatório ${idx + 1}`}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                          />
-                          <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
-                            <ZoomIn className="w-4 h-4 text-white" />
+                          <div
+                            onClick={() => setPreviewPhotoModal(photoUrl)}
+                            className="aspect-video w-full overflow-hidden bg-slate-950 cursor-pointer relative"
+                          >
+                            <img
+                              src={photoUrl}
+                              alt={`Foto do relatório ${idx + 1}`}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                            />
+                            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                              <ZoomIn className="w-4 h-4 text-white" />
+                            </div>
+                          </div>
+                          <div className="p-2 bg-slate-900 border-t border-slate-800 text-[11px]">
+                            {eqLabel ? (
+                              <div
+                                className="text-[#81C64D] font-semibold truncate"
+                                title={eqLabel}
+                              >
+                                {eqLabel}
+                              </div>
+                            ) : (
+                              <div className="text-slate-400">Registro Geral</div>
+                            )}
                           </div>
                         </div>
                       )

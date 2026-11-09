@@ -9,6 +9,7 @@ export interface ProcessedImage {
   previewUrl: string
   originalName: string
   sizeBytes: number
+  equipmentId?: string
 }
 
 export interface ImageValidationResult {

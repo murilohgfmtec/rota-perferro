@@ -161,6 +161,18 @@ export interface UsedItem {
   unit?: string
   price?: number
   deductedFromStock?: boolean
+  equipment_id?: string
+  equipment_name?: string
+  equipment_code?: string
+}
+
+export interface EquipmentReportSection {
+  equipment_id: string
+  equipment_code?: string
+  equipment_name?: string
+  technical_summary?: string
+  items_used?: UsedItem[]
+  photos?: string[] // nomes dos arquivos salvos ou vinculados a este equipamento
 }
 
 export interface ServiceReport {
@@ -177,7 +189,7 @@ export interface ServiceReport {
   customer_signature?: string
   photos?: string[]
   rating?: number
-  equipment_sections?: any
+  equipment_sections?: EquipmentReportSection[] | any
   created?: string
   updated?: string
   expand?: {

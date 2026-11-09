@@ -59,22 +59,65 @@ export function generateReportPrintWindow(data: ServiceReportData) {
         .join('')
     : '<tr><td colspan="3" style="padding: 12px; text-align: center; color: #94a3b8;">Nenhum item de checklist registrado</td></tr>'
 
+  const cliente = client || order.expand?.client_id
+  const equipamento = equipment || order.expand?.equipment_id
+
+  // Mapeia equipamentos para lookup fácil
+  const equipMap = new Map<string, Equipment>()
+  allEquipments.forEach((eq) => {
+    equipMap.set(eq.id, eq)
+  })
+
+  // Mapeia foto -> equipamento a partir de equipment_sections
+  const photoToEquipLabel = new Map<string, string>()
+  if (Array.isArray(report?.equipment_sections)) {
+    report.equipment_sections.forEach((sec: any) => {
+      const eqName = sec.equipment_code
+        ? `${sec.equipment_code} (${sec.equipment_name || 'Climatizador'})`
+        : sec.equipment_name || 'Equipamento'
+      if (Array.isArray(sec.photos)) {
+        sec.photos.forEach((photoName: string) => {
+          photoToEquipLabel.set(photoName, eqName)
+        })
+      }
+    })
+  }
+
   const itemsHtml = report?.items_used?.length
     ? report.items_used
-        .map(
-          (item) => `
+        .map((item) => {
+          // Identifica equipamento da peça
+          let equipTag = ''
+          if (item.equipment_code || item.equipment_name) {
+            equipTag = item.equipment_code
+              ? `${item.equipment_code} — ${item.equipment_name || ''}`
+              : item.equipment_name || ''
+          } else if (item.equipment_id && equipMap.has(item.equipment_id)) {
+            const eq = equipMap.get(item.equipment_id)!
+            equipTag = `${eq.code || ''} — ${eq.name}`
+          } else if (allEquipments.length === 1) {
+            equipTag = `${allEquipments[0].code || ''} — ${allEquipments[0].name}`
+          }
+
+          return `
       <tr style="border-bottom: 1px solid #e2e8f0;">
-        <td style="padding: 8px 12px; color: #334155; font-weight: 500;">${esc(item.name)}</td>
+        <td style="padding: 8px 12px; color: #334155; font-weight: 500;">
+          <div>${esc(item.name)}</div>
+          ${
+            equipTag
+              ? `<div style="font-size: 10px; color: #166534; font-weight: 600; margin-top: 2px;">
+                   Aplicado no: <strong>${esc(equipTag)}</strong>
+                 </div>`
+              : ''
+          }
+        </td>
         <td style="padding: 8px 12px; text-align: center; color: #64748b;">${item.quantity} ${esc(item.unit || 'un')}</td>
         <td style="padding: 8px 12px; text-align: right; color: #334155;">R$ ${(item.price ? item.price * item.quantity : 0).toFixed(2)}</td>
       </tr>
-    `,
-        )
+    `
+        })
         .join('')
     : '<tr><td colspan="3" style="padding: 12px; text-align: center; color: #94a3b8;">Nenhuma peça utilizada</td></tr>'
-
-  const cliente = client || order.expand?.client_id
-  const equipamento = equipment || order.expand?.equipment_id
 
   // Extrai lista de fotos salvas no PocketBase
   const photosList: string[] = report?.photos
@@ -92,13 +135,25 @@ export function generateReportPrintWindow(data: ServiceReportData) {
         ${photosList
           .map((photoName, idx) => {
             const photoUrl = serviceReportsService.getFileUrl(report, photoName)
+            const attachedEquip =
+              photoToEquipLabel.get(photoName) ||
+              (allEquipments.length === 1
+                ? `${allEquipments[0].code || ''} ${allEquipments[0].name}`.trim()
+                : '')
             return `
           <div style="border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #ffffff;">
             <div style="height: 160px; display: flex; align-items: center; justify-content: center; background: #0f172a;">
               <img src="${photoUrl}" alt="Registro ${idx + 1}" style="max-height: 100%; max-width: 100%; object-fit: contain; display: block;" />
             </div>
             <div style="padding: 6px 8px; font-size: 11px; color: #475569; background: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">
-              Foto ${idx + 1} - Antes / Depois
+              <div style="font-weight: 600; color: #0f172a;">Foto ${idx + 1}</div>
+              ${
+                attachedEquip
+                  ? `<div style="font-size: 10px; color: #166534; font-weight: 700; margin-top: 2px;">
+                       Equipamento: ${esc(attachedEquip)}
+                     </div>`
+                  : `<div style="font-size: 10px; color: #64748b; margin-top: 2px;">Registro Geral</div>`
+              }
             </div>
           </div>
         `
