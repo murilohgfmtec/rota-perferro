@@ -26,6 +26,7 @@ const STATUS_MAP: Record<ServiceOrderStatus, { label: string; bg: string; text: 
   finished: { label: 'Finalizado', bg: 'bg-emerald-500/15', text: 'text-emerald-400' },
   delayed: { label: 'Atrasado', bg: 'bg-rose-500/15', text: 'text-rose-400' },
   canceled: { label: 'Cancelado', bg: 'bg-slate-500/15', text: 'text-slate-400' },
+  paused: { label: 'Pausado', bg: 'bg-violet-500/15', text: 'text-violet-400' },
 }
 
 export default function ServicesList() {
@@ -75,9 +76,6 @@ export default function ServicesList() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Ordens de Serviço</h1>
-          <p className="text-xs text-slate-400 mt-1">
-            Gestão de agendamentos, execução em campo, relatórios e controle de estados
-          </p>
         </div>
 
         <Button
@@ -113,6 +111,7 @@ export default function ServicesList() {
             <option value="finished">Finalizado</option>
             <option value="delayed">Atrasado</option>
             <option value="canceled">Cancelado</option>
+            <option value="paused">Pausado</option>
           </select>
 
           <select
