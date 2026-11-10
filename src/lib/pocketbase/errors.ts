@@ -33,43 +33,36 @@ export function translateAuthError(
   context: 'login' | 'create_user' | 'update_user' = 'login',
 ): string {
   if (!(error instanceof ClientResponseError)) {
-    return error instanceof Error ? error.message : 'Ocorreu um erro inesperado.'
+    return error instanceof Error ? error.message : 'Ocorreu um erro inesperado. Tente novamente.'
   }
 
-  const fieldErrors = extractFieldErrors(error)
   const status = error.status
+  const rawMsg = (error.message || '').toLowerCase()
+  const data = error.response?.data || {}
 
   if (context === 'login') {
-    if (status === 400 || status === 404) {
+    if (status === 400 || rawMsg.includes('failed to authenticate')) {
       return 'E-mail ou senha incorretos. Verifique suas credenciais.'
     }
+    if (status === 403) {
+      return 'Sua conta está desativada ou você não tem permissão para acessar.'
+    }
   }
 
-  if (fieldErrors.email) {
-    if (
-      fieldErrors.email.toLowerCase().includes('unique') ||
-      fieldErrors.email.toLowerCase().includes('exist')
-    ) {
+  // Verifica campos específicos
+  if (data.email) {
+    const emailMsg = typeof data.email === 'string' ? data.email : data.email.message || ''
+    if (emailMsg.toLowerCase().includes('unique') || emailMsg.toLowerCase().includes('already')) {
       return 'Este e-mail já está cadastrado no sistema.'
     }
-    return `E-mail: ${fieldErrors.email}`
+    if (emailMsg.toLowerCase().includes('valid')) {
+      return 'Informe um e-mail válido.'
+    }
   }
 
-  if (fieldErrors.password) {
-    return `Senha: ${fieldErrors.password}`
+  if (data.password) {
+    return 'A senha não atende aos requisitos mínimos de segurança.'
   }
 
-  if (fieldErrors.passwordConfirm) {
-    return 'A confirmação de senha não confere.'
-  }
-
-  const generalMsg = getErrorMessage(error)
-  if (generalMsg && generalMsg !== 'An unexpected error occurred.') {
-    return generalMsg
-  }
-
-  if (context === 'create_user')
-    return 'Erro ao cadastrar novo usuário. Verifique os dados informados.'
-  if (context === 'update_user') return 'Erro ao atualizar dados do usuário.'
-  return 'Falha na autenticação. Verifique suas credenciais.'
+  return getErrorMessage(error) || 'Ocorreu um erro de autenticação.'
 }

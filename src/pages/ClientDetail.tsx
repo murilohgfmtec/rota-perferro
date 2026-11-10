@@ -4,6 +4,7 @@ import { clientsService } from '@/services/clients'
 import { equipmentsService } from '@/services/equipments'
 import { serviceOrdersService } from '@/services/serviceOrders'
 import type { Client, Equipment, ServiceOrder } from '@/types/database'
+import { ALLOWED_EQUIPMENT_TYPES } from '@/types/database'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -57,7 +58,7 @@ export default function ClientDetail() {
   const [editingEqId, setEditingEqId] = useState<string | null>(null)
   const [eqCode, setEqCode] = useState('')
   const [eqName, setEqName] = useState('')
-  const [eqType, setEqType] = useState('Climatizador Industrial')
+  const [eqType, setEqType] = useState<string>(ALLOWED_EQUIPMENT_TYPES[0])
   const [eqBrand, setEqBrand] = useState('')
   const [eqModel, setEqModel] = useState('')
   const [eqSerial, setEqSerial] = useState('')
@@ -156,7 +157,7 @@ export default function ClientDetail() {
     setEditingEqId(eq.id)
     setEqCode(eq.code || '')
     setEqName(eq.name || '')
-    setEqType(eq.type || 'Climatizador Industrial')
+    setEqType(eq.type || ALLOWED_EQUIPMENT_TYPES[0])
     setEqBrand(eq.brand || '')
     setEqModel(eq.model || '')
     setEqSerial(eq.serial_number || '')
@@ -326,7 +327,7 @@ export default function ClientDetail() {
                   setEditingEqId(null)
                   setEqCode('')
                   setEqName('')
-                  setEqType('Climatizador Industrial')
+                  setEqType(ALLOWED_EQUIPMENT_TYPES[0])
                   setEqBrand('')
                   setEqModel('')
                   setEqSerial('')
@@ -395,12 +396,17 @@ export default function ClientDetail() {
                     onChange={(e) => setEqType(e.target.value)}
                     className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
                   >
-                    <option value="Climatizador Portátil">Climatizador Portátil</option>
-                    <option value="Climatizador Industrial">
-                      Climatizador Industrial (CP600–CP1500)
-                    </option>
-                    <option value="Climatizador de Parede">Climatizador de Parede</option>
-                    <option value="Climatizador de Duto">Climatizador de Duto</option>
+                    {/* Se estiver editando um equipamento com tipo legado, preserva para visualização */}
+                    {editingEqId && eqType && !ALLOWED_EQUIPMENT_TYPES.includes(eqType as any) && (
+                      <option value={eqType} disabled>
+                        {eqType} (Legado)
+                      </option>
+                    )}
+                    {ALLOWED_EQUIPMENT_TYPES.map((typeOption) => (
+                      <option key={typeOption} value={typeOption}>
+                        {typeOption}
+                      </option>
+                    ))}
                   </select>
                 </div>
               </div>
@@ -411,7 +417,7 @@ export default function ClientDetail() {
                 </Label>
                 <Input
                   required
-                  placeholder="Ex: Climatizador Industrial Galpão 01"
+                  placeholder="Ex: Climatizador de Parede Galpão 01"
                   value={eqName}
                   onChange={(e) => setEqName(e.target.value)}
                   className="bg-slate-900 border-slate-700 text-xs text-white"

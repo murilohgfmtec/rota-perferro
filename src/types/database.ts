@@ -63,6 +63,16 @@ export interface CatalogItem {
   updated?: string
 }
 
+/** Tipos de equipamentos permitidos para novos cadastros */
+export const ALLOWED_EQUIPMENT_TYPES = [
+  'Climatizador Portátil',
+  'Climatizador de Parede',
+  'Climatizador de Teto',
+  'Exaustor',
+] as const
+
+export type AllowedEquipmentType = (typeof ALLOWED_EQUIPMENT_TYPES)[number]
+
 export interface Equipment {
   id: string
   code: string
