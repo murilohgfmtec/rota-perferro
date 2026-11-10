@@ -2,6 +2,7 @@ import { ServiceOrder, Client, ServiceReport, Equipment } from '@/types/database
 import { getServiceStatusLabel, getServiceTypeLabel } from './labels'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from './qrcode'
 import { serviceReportsService } from '@/services/serviceReports'
+import logoPerferroAsset from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
 
 export interface ServiceReportData {
   order: ServiceOrder
@@ -36,8 +37,7 @@ export function generateReportPrintWindow(data: ServiceReportData) {
 
   const esc = (val: unknown) => (val !== undefined && val !== null ? escapeHtml(String(val)) : '')
 
-  const logoPerferro =
-    'https://img.usecurling.com/p/240/80?q=air%20conditioning%20industrial%20logo&color=green'
+  const logoPerferro = logoPerferroAsset
 
   const totalItemsCost = (report?.items_used || []).reduce(
     (acc, it) => acc + (it.price ? it.price * it.quantity : 0),

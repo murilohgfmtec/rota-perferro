@@ -32,38 +32,47 @@ export function translateAuthError(
   error: unknown,
   context: 'login' | 'create_user' | 'update_user' = 'login',
 ): string {
-  if (!(error instanceof ClientResponseError)) {
-    return error instanceof Error ? error.message : 'Ocorreu um erro inesperado.'
-  }
+  if (error instanceof ClientResponseError) {
+    const status = error.status
+    const fieldErrors = extractFieldErrors(error)
 
-  const fieldErrors = extractFieldErrors(error)
-  if (fieldErrors.email) {
-    if (
-      fieldErrors.email.toLowerCase().includes('unique') ||
-      fieldErrors.email.toLowerCase().includes('already')
-    ) {
-      return 'Este e-mail já está cadastrado no sistema.'
+    if (context === 'login') {
+      if (status === 400 || status === 404) {
+        return 'E-mail ou senha incorretos. Verifique suas credenciais.'
+      }
+      if (status === 403) {
+        return 'Conta desativada ou sem permissão de acesso ao sistema.'
+      }
     }
-    return `E-mail: ${fieldErrors.email}`
-  }
-  if (fieldErrors.password) {
-    return `Senha: ${fieldErrors.password}`
-  }
 
-  if (context === 'login') {
-    if (error.status === 400 || error.status === 404) {
-      return 'E-mail ou senha incorretos.'
+    if (fieldErrors.email) {
+      if (
+        fieldErrors.email.toLowerCase().includes('already') ||
+        fieldErrors.email.toLowerCase().includes('unique')
+      ) {
+        return 'Já existe um usuário cadastrado com este e-mail.'
+      }
+      return `E-mail: ${fieldErrors.email}`
     }
-    return 'Erro ao autenticar. Verifique seus dados e tente novamente.'
+
+    if (fieldErrors.password) {
+      return `Senha: ${fieldErrors.password}`
+    }
+
+    if (fieldErrors.passwordConfirm) {
+      return `Confirmação de senha: ${fieldErrors.passwordConfirm}`
+    }
+
+    if (error.message) {
+      return error.message
+    }
   }
 
-  if (context === 'create_user') {
-    return 'Erro ao cadastrar usuário. Verifique os dados preenchidos.'
+  if (error instanceof Error && error.message) {
+    return error.message
   }
 
-  if (context === 'update_user') {
-    return 'Erro ao atualizar dados do usuário.'
-  }
-
-  return getErrorMessage(error)
+  return context === 'login'
+    ? 'Erro ao autenticar. Tente novamente.'
+    : 'Erro ao processar usuário. Verifique os dados e tente novamente.'
 }
