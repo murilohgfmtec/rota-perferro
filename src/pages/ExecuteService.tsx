@@ -590,6 +590,12 @@ export default function ExecuteService() {
     )
   }
 
+  // Valor total da OS somando todos os itens utilizados com seus preços e quantidades atuais
+  const totalOrderValue = (usedItems || []).reduce(
+    (acc, it) => acc + (Number(it.price) || 0) * (Number(it.quantity) || 0),
+    0,
+  )
+
   // Serviço finalizado: apenas administrador pode alterar estado ou relatório
   const finishedLocked = order.status === 'finished' && !isAdmin
 
