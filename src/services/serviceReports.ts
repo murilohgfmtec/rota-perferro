@@ -12,6 +12,20 @@ export interface SaveReportOptions {
   deletedPreparationPhotos?: string[]
 }
 
+/**
+ * Indica se o payload carrega arquivos (fotos de execução e/ou fotos de preparação).
+ * IMPORTANTE: quando houver QUALQUER arquivo, o create/update precisa ir via
+ * FormData — JSON puro descarta arquivos silenciosamente no PocketBase.
+ */
+function hasAnyFiles(options?: SaveReportOptions): boolean {
+  return (
+    (!!options?.newPhotos && options.newPhotos.length > 0) ||
+    (!!options?.newPreparationPhotos && options.newPreparationPhotos.length > 0) ||
+    (!!options?.deletedPhotos && options.deletedPhotos.length > 0) ||
+    (!!options?.deletedPreparationPhotos && options.deletedPreparationPhotos.length > 0)
+  )
+}
+
 export const serviceReportsService = {
   async getAll(): Promise<ServiceReport[]> {
     return await pb.collection('service_reports').getFullList<ServiceReport>({
@@ -37,9 +51,7 @@ export const serviceReportsService = {
   },
 
   async create(data: Partial<ServiceReport>, options?: SaveReportOptions): Promise<ServiceReport> {
-    const hasFiles = options?.newPhotos && options.newPhotos.length > 0
-
-    if (!hasFiles) {
+    if (!hasAnyFiles(options)) {
       return await pb.collection('service_reports').create<ServiceReport>(data)
     }
 
@@ -47,7 +59,8 @@ export const serviceReportsService = {
 
     // Campos simples e JSON
     Object.entries(data).forEach(([key, val]) => {
-      if (val === undefined || val === null || key === 'photos') return
+      if (val === undefined || val === null || key === 'photos' || key === 'preparation_photos')
+        return
       if (typeof val === 'object') {
         formData.append(key, JSON.stringify(val))
       } else {
@@ -71,14 +84,7 @@ export const serviceReportsService = {
     data: Partial<ServiceReport>,
     options?: SaveReportOptions,
   ): Promise<ServiceReport> {
-    const hasNewFiles =
-      (options?.newPhotos && options.newPhotos.length > 0) ||
-      (options?.newPreparationPhotos && options.newPreparationPhotos.length > 0)
-    const hasDeletedFiles =
-      (options?.deletedPhotos && options.deletedPhotos.length > 0) ||
-      (options?.deletedPreparationPhotos && options.deletedPreparationPhotos.length > 0)
-
-    if (!hasNewFiles && !hasDeletedFiles) {
+    if (!hasAnyFiles(options)) {
       return await pb.collection('service_reports').update<ServiceReport>(id, data)
     }
 

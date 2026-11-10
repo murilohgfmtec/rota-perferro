@@ -20,49 +20,50 @@ export function extractFieldErrors(error: unknown): FieldErrors {
   return errors
 }
 
+/**
+ * Traduz erros de autenticação do PocketBase para mensagens amigáveis em
+ * português, conforme o contexto da operação (login, criar/editar usuário).
+ */
+export function translateAuthError(
+  error: unknown,
+  context: 'login' | 'create_user' | 'update_user',
+): string {
+  if (error instanceof ClientResponseError) {
+    const status = error.status
+    const raw = (error.response?.message as string | undefined) || ''
+
+    if (status === 400 && /failed to authenticate|invalid.*credentials|login/i.test(raw)) {
+      return 'E-mail ou senha incorretos.'
+    }
+    if (status === 400 && /email|username/i.test(raw) && context !== 'login') {
+      const fieldErrors = extractFieldErrors(error)
+      if (fieldErrors.email) return `E-mail: ${fieldErrors.email}`
+      if (fieldErrors.username) return `Usuário: ${fieldErrors.username}`
+      return 'Verifique os dados informados (e-mail já pode estar em uso).'
+    }
+    if (status === 403) {
+      return 'Você não tem permissão para executar esta operação.'
+    }
+    if (status === 404 && context === 'login') {
+      return 'E-mail ou senha incorretos.'
+    }
+
+    const fieldErrors = extractFieldErrors(error)
+    const firstField = Object.values(fieldErrors)[0]
+    if (firstField) return firstField
+    if (raw) return raw
+  }
+  if (error instanceof Error && error.message) return error.message
+
+  if (context === 'login') return 'Não foi possível entrar. Tente novamente.'
+  if (context === 'create_user') return 'Erro ao cadastrar o usuário.'
+  return 'Erro ao atualizar o usuário.'
+}
+
 export function getErrorMessage(error: unknown): string {
   if (!(error instanceof ClientResponseError)) {
     return error instanceof Error ? error.message : 'An unexpected error occurred.'
   }
   const msgs = Object.values(extractFieldErrors(error))
   return msgs.length > 0 ? msgs.join(' ') : error.message || 'An unexpected error occurred.'
-}
-
-type AuthErrorContext = 'login' | 'create_user' | 'update_user' | string
-
-/** Traduz erros comuns de autenticação / gestão de usuários para mensagens amigáveis em português */
-export function translateAuthError(error: unknown, context: AuthErrorContext = 'login'): string {
-  if (!(error instanceof ClientResponseError)) {
-    return error instanceof Error ? error.message : 'Ocorreu um erro inesperado.'
-  }
-
-  const status = error.status
-  const fieldErrors = extractFieldErrors(error)
-  const firstFieldMsg = Object.values(fieldErrors)[0]
-
-  // Erros de campo vindo do PocketBase (ex.: e-mail inválido, senha curta)
-  if (firstFieldMsg) {
-    const msg = firstFieldMsg.toLowerCase()
-    if (msg.includes('email') && msg.includes('invalid')) return 'E-mail inválido.'
-    if (msg.includes('password') && (msg.includes('short') || msg.includes('least'))) {
-      return 'A senha é muito curta (mínimo de 8 caracteres).'
-    }
-    if (msg.includes('required')) return 'Preencha todos os campos obrigatórios.'
-    return firstFieldMsg
-  }
-
-  if (status === 400) {
-    if (context === 'login') return 'E-mail ou senha incorretos.'
-    if (msg400Duplicate(error)) return 'Já existe um usuário com este e-mail.'
-    return 'Dados inválidos. Verifique os campos e tente novamente.'
-  }
-  if (status === 401) return 'Sessão expirada. Faça login novamente.'
-  if (status === 403) return 'Você não tem permissão para esta ação.'
-  if (status === 404) return 'Usuário não encontrado.'
-  return error.message || 'Ocorreu um erro inesperado.'
-}
-
-function msg400Duplicate(error: ClientResponseError): boolean {
-  const raw = JSON.stringify(error.response?.data || {}).toLowerCase()
-  return raw.includes('already') || raw.includes('exists') || raw.includes('duplicat')
 }
