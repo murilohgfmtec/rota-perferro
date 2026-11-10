@@ -19,7 +19,11 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { useAuth } from '@/contexts/AuthContext'
+
 export default function Stock() {
+  const { canCreate } = useAuth()
+  const canCreateStock = canCreate('stock')
   const [stockList, setStockList] = useState<StockItem[]>([])
   const [catalog, setCatalog] = useState<CatalogItem[]>([])
   const [technicians, setTechnicians] = useState<User[]>([])
@@ -66,6 +70,12 @@ export default function Stock() {
 
   const handleCreateStock = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!canCreateStock) {
+      toast.error(
+        'Apenas administradores ou usuários autorizados podem lançar entradas no estoque.',
+      )
+      return
+    }
     if (!catalogItemId) {
       toast.error('Selecione uma peça do catálogo.')
       return
@@ -114,13 +124,15 @@ export default function Stock() {
           <h1 className="text-2xl font-bold tracking-tight text-white">Controle de Estoque</h1>
         </div>
 
-        <Button
-          onClick={() => setShowModal(true)}
-          className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
-        >
-          <Plus className="w-4 h-4 mr-1.5" />
-          Lançar Entrada no Estoque
-        </Button>
+        {canCreateStock && (
+          <Button
+            onClick={() => setShowModal(true)}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
+          >
+            <Plus className="w-4 h-4 mr-1.5" />
+            Lançar Entrada no Estoque
+          </Button>
+        )}
       </div>
 
       {/* Tabs and search */}

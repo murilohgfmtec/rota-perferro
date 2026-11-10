@@ -17,7 +17,16 @@ import { toast } from 'sonner'
 export default function NewServiceOrder() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { user, isAdmin } = useAuth()
+  const { user, isAdmin, canCreate } = useAuth()
+  const canCreateOS = canCreate('service_orders')
+
+  useEffect(() => {
+    if (!canCreateOS) {
+      toast.error('Você não tem permissão para cadastrar ordens de serviço.')
+      navigate('/servicos', { replace: true })
+    }
+  }, [canCreateOS, navigate])
+
   const prefill = (location.state ?? {}) as { prefillDate?: string; prefillTime?: string }
   const [clients, setClients] = useState<Client[]>([])
   const [equipments, setEquipments] = useState<Equipment[]>([])
@@ -97,11 +106,14 @@ export default function NewServiceOrder() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!title.trim() || !clientId || !scheduledDate) {
-      toast.error('Preencha os campos obrigatórios.')
+    if (!canCreateOS) {
+      toast.error('Você não tem permissão para cadastrar ordens de serviço.')
       return
     }
-
+    if (!clientId) {
+      toast.error('Selecione um cliente.')
+      return
+    }
     setSubmitting(true)
     try {
       // Auto-generate OS order number

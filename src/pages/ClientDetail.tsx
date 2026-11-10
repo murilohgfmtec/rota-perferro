@@ -30,7 +30,9 @@ import { toast } from 'sonner'
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { isAdmin } = useAuth()
+  const { isAdmin, canCreate, canEdit } = useAuth()
+  const canCreateEquipment = canCreate('equipments')
+  const canEditClient = canEdit('clients')
 
   const [downloadingQrId, setDownloadingQrId] = useState<string | null>(null)
   const [client, setClient] = useState<Client | null>(null)
@@ -76,8 +78,10 @@ export default function ClientDetail() {
 
   const handleCreateEquipment = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!isAdmin) {
-      toast.error('Apenas administradores podem cadastrar novos equipamentos.')
+    if (!canCreateEquipment) {
+      toast.error(
+        'Apenas administradores ou usuários autorizados podem cadastrar novos equipamentos.',
+      )
       return
     }
     if (!id || !eqName.trim()) return
@@ -150,16 +154,15 @@ export default function ClientDetail() {
               <p className="text-xs text-slate-500 mt-1">CNPJ / CPF: {client.document}</p>
             )}
           </div>
-
-          {isAdmin && (
+          {canCreateEquipment && (
             <Button
               onClick={() => setShowEqModal(true)}
-              className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
+              className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-8 shadow-sm"
             >
-              <Plus className="w-4 h-4 mr-1.5" />
-              Adicionar Equipamento
+              <Plus className="w-3.5 h-3.5 mr-1" />
+              Novo Equipamento
             </Button>
-          )}
+          )}{' '}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-slate-800 text-xs text-slate-300">

@@ -1,0 +1,762 @@
+import React, { useEffect, useState } from 'react'
+import type { User, UserRole, UserPermissions } from '@/types/database'
+import { usersService } from '@/services/users'
+import { useAuth } from '@/contexts/AuthContext'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
+import {
+  Users,
+  Plus,
+  Shield,
+  ShieldCheck,
+  Wrench,
+  Sliders,
+  Check,
+  X,
+  Trash2,
+  Pencil,
+  Loader2,
+  Lock,
+  Unlock,
+} from 'lucide-react'
+import { toast } from 'sonner'
+
+export const AREAS_CONFIG: {
+  key: keyof UserPermissions
+  label: string
+  description: string
+  actions: { key: 'view' | 'create' | 'edit' | 'delete'; label: string }[]
+}[] = [
+  {
+    key: 'service_orders',
+    label: 'Ordens de Serviço',
+    description: 'Visualização, abertura de novas OS, edição e cancelamento',
+    actions: [
+      { key: 'view', label: 'Ver' },
+      { key: 'create', label: 'Criar' },
+      { key: 'edit', label: 'Editar' },
+      { key: 'delete', label: 'Excluir' },
+    ],
+  },
+  {
+    key: 'clients',
+    label: 'Clientes',
+    description: 'Cadastro de clientes, endereços e contatos',
+    actions: [
+      { key: 'view', label: 'Ver' },
+      { key: 'create', label: 'Cadastrar' },
+      { key: 'edit', label: 'Editar' },
+      { key: 'delete', label: 'Excluir' },
+    ],
+  },
+  {
+    key: 'equipments',
+    label: 'Equipamentos',
+    description: 'Climatizadores, QR Codes e histórico',
+    actions: [
+      { key: 'view', label: 'Ver' },
+      { key: 'create', label: 'Cadastrar' },
+      { key: 'edit', label: 'Editar' },
+      { key: 'delete', label: 'Excluir' },
+    ],
+  },
+  {
+    key: 'catalog',
+    label: 'Catálogo & Preços',
+    description: 'Peças, produtos e serviços cadastrados',
+    actions: [
+      { key: 'view', label: 'Ver' },
+      { key: 'create', label: 'Cadastrar' },
+      { key: 'edit', label: 'Editar' },
+      { key: 'delete', label: 'Excluir' },
+    ],
+  },
+  {
+    key: 'stock',
+    label: 'Estoque',
+    description: 'Lançamentos de entrada e movimentação de estoque',
+    actions: [
+      { key: 'view', label: 'Ver' },
+      { key: 'create', label: 'Lançar Entrada' },
+      { key: 'edit', label: 'Ajustar' },
+      { key: 'delete', label: 'Excluir' },
+    ],
+  },
+  {
+    key: 'technicians',
+    label: 'Técnicos de Campo',
+    description: 'Gestão de veículos e equipe técnica',
+    actions: [
+      { key: 'view', label: 'Ver' },
+      { key: 'create', label: 'Cadastrar' },
+      { key: 'edit', label: 'Editar' },
+      { key: 'delete', label: 'Excluir' },
+    ],
+  },
+  {
+    key: 'settings',
+    label: 'Configurações',
+    description: 'Questionários e controle de acesso',
+    actions: [
+      { key: 'view', label: 'Acessar' },
+      { key: 'edit', label: 'Gerenciar' },
+    ],
+  },
+]
+
+export function defaultPermissionsForProfile(
+  profile: 'admin' | 'technician' | 'os_only' | 'custom',
+): UserPermissions {
+  if (profile === 'admin') {
+    const full: UserPermissions = {}
+    for (const a of AREAS_CONFIG) {
+      full[a.key] = { view: true, create: true, edit: true, delete: true }
+    }
+    return full
+  }
+
+  if (profile === 'technician') {
+    return {
+      service_orders: { view: true, edit: true },
+      clients: { view: true },
+      equipments: { view: true },
+      catalog: { view: true },
+      stock: { view: true },
+    }
+  }
+
+  if (profile === 'os_only') {
+    return {
+      service_orders: { view: true, create: true, edit: true },
+      clients: { view: true },
+      equipments: { view: true },
+    }
+  }
+
+  return {
+    service_orders: { view: true },
+    clients: { view: true },
+  }
+}
+
+export default function UserManagementSection() {
+  const { user: currentUser } = useAuth()
+  const [users, setUsers] = useState<User[]>([])
+  const [loading, setLoading] = useState(true)
+  const [modalOpen, setModalOpen] = useState(false)
+  const [editingUserId, setEditingUserId] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  // Form
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [role, setRole] = useState<UserRole>('custom')
+  const [phone, setPhone] = useState('')
+  const [vehicle, setVehicle] = useState('')
+  const [active, setActive] = useState(true)
+  const [permissions, setPermissions] = useState<UserPermissions>(
+    defaultPermissionsForProfile('os_only'),
+  )
+
+  useEffect(() => {
+    loadUsers()
+  }, [])
+
+  const loadUsers = async () => {
+    try {
+      setLoading(true)
+      const list = await usersService.getAll()
+      setUsers(list)
+    } catch (err) {
+      console.error(err)
+      toast.error('Erro ao carregar lista de usuários.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const handleOpenCreate = () => {
+    setEditingUserId(null)
+    setName('')
+    setEmail('')
+    setPassword('')
+    setPhone('')
+    setVehicle('')
+    setActive(true)
+    setRole('custom')
+    setPermissions(defaultPermissionsForProfile('os_only'))
+    setModalOpen(true)
+  }
+
+  const handleOpenEdit = (u: User) => {
+    setEditingUserId(u.id)
+    setName(u.name)
+    setEmail(u.email)
+    setPassword('')
+    setPhone(u.phone || '')
+    setVehicle(u.vehicle || '')
+    setActive(u.active !== false)
+    setRole(u.role || 'custom')
+    setPermissions(
+      u.role === 'admin'
+        ? defaultPermissionsForProfile('admin')
+        : u.permissions ||
+            defaultPermissionsForProfile(u.role === 'technician' ? 'technician' : 'custom'),
+    )
+    setModalOpen(true)
+  }
+
+  const handleSelectPreset = (preset: 'admin' | 'technician' | 'os_only') => {
+    if (preset === 'admin') {
+      setRole('admin')
+      setPermissions(defaultPermissionsForProfile('admin'))
+    } else if (preset === 'technician') {
+      setRole('technician')
+      setPermissions(defaultPermissionsForProfile('technician'))
+    } else {
+      setRole('custom')
+      setPermissions(defaultPermissionsForProfile('os_only'))
+    }
+  }
+
+  const toggleAction = (
+    areaKey: keyof UserPermissions,
+    actionKey: 'view' | 'create' | 'edit' | 'delete',
+  ) => {
+    setPermissions((prev) => {
+      const currentArea = prev[areaKey] || {}
+      const nextVal = !currentArea[actionKey]
+      const updatedArea = { ...currentArea, [actionKey]: nextVal }
+      // If toggled create/edit/delete, ensure view is also on
+      if (nextVal && actionKey !== 'view') {
+        updatedArea.view = true
+      }
+      return { ...prev, [areaKey]: updatedArea }
+    })
+  }
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!name.trim() || !email.trim()) {
+      toast.error('Preencha nome e e-mail do usuário.')
+      return
+    }
+
+    if (!editingUserId && (!password || password.length < 6)) {
+      toast.error('Informe uma senha com no mínimo 6 caracteres para o novo usuário.')
+      return
+    }
+
+    // Safety: check if user is editing themselves and trying to strip their admin role or deactivate
+    if (editingUserId === currentUser?.id) {
+      if (role !== 'admin') {
+        toast.error('Você não pode remover seu próprio perfil de Administrador.')
+        return
+      }
+      if (!active) {
+        toast.error('Você não pode desativar seu próprio acesso administrativo.')
+        return
+      }
+    }
+
+    setSaving(true)
+    try {
+      if (editingUserId) {
+        // Update
+        const payload: Partial<User> & { password?: string; passwordConfirm?: string } = {
+          name: name.trim(),
+          email: email.trim(),
+          role,
+          phone: phone.trim() || undefined,
+          vehicle: vehicle.trim() || undefined,
+          active,
+          permissions: role === 'admin' ? defaultPermissionsForProfile('admin') : permissions,
+        }
+        if (password.trim()) {
+          payload.password = password.trim()
+          payload.passwordConfirm = password.trim()
+        }
+        await usersService.update(editingUserId, payload)
+        toast.success(`Usuário ${name} atualizado com sucesso!`)
+      } else {
+        // Create
+        await usersService.create({
+          name: name.trim(),
+          email: email.trim(),
+          password: password.trim(),
+          passwordConfirm: password.trim(),
+          role,
+          phone: phone.trim() || undefined,
+          vehicle: vehicle.trim() || undefined,
+          active,
+          permissions: role === 'admin' ? defaultPermissionsForProfile('admin') : permissions,
+        })
+        toast.success(`Novo usuário ${name} cadastrado com sucesso!`)
+      }
+      setModalOpen(false)
+      await loadUsers()
+    } catch (err: any) {
+      console.error(err)
+      toast.error(err?.message || 'Erro ao salvar usuário.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleToggleActive = async (u: User) => {
+    if (u.id === currentUser?.id) {
+      toast.error('Você não pode desativar sua própria conta.')
+      return
+    }
+    const nextState = u.active === false ? true : false
+    try {
+      await usersService.update(u.id, { active: nextState })
+      toast.success(nextState ? `Usuário ${u.name} ativado.` : `Usuário ${u.name} desativado.`)
+      await loadUsers()
+    } catch (err) {
+      toast.error('Erro ao alterar status do usuário.')
+    }
+  }
+
+  const handleDelete = async (u: User) => {
+    if (u.id === currentUser?.id) {
+      toast.error('Você não pode excluir sua própria conta administradora.')
+      return
+    }
+
+    // Safety: ensure there's at least one other active admin
+    const otherAdmins = users.filter(
+      (o) => o.id !== u.id && o.role === 'admin' && o.active !== false,
+    )
+    if (u.role === 'admin' && otherAdmins.length === 0) {
+      toast.error('Operação bloqueada: o sistema precisa manter pelo menos um administrador ativo.')
+      return
+    }
+
+    if (!confirm(`Excluir o login de "${u.name}" (${u.email})? Esta ação não pode ser desfeita.`)) {
+      return
+    }
+
+    try {
+      await usersService.delete(u.id)
+      toast.success('Usuário removido com sucesso.')
+      await loadUsers()
+    } catch (err) {
+      toast.error('Erro ao excluir usuário.')
+    }
+  }
+
+  return (
+    <div className="bg-[#121926] border border-slate-800 rounded-2xl p-5 space-y-5">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-800 pb-4">
+        <div>
+          <h2 className="text-base font-bold text-white flex items-center gap-2">
+            <Users className="w-5 h-5 text-[#81C64D]" />
+            Gestão de Usuários & Controle de Acesso
+          </h2>
+          <p className="text-xs text-slate-400 mt-1">
+            Cadastre novos logins com perfil de Administrador, Técnico ou personalizado com
+            permissões granulares por área.
+          </p>
+        </div>
+
+        <Button
+          onClick={handleOpenCreate}
+          className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20 w-fit shrink-0"
+        >
+          <Plus className="w-4 h-4 mr-1.5" />
+          Novo Usuário / Login
+        </Button>
+      </div>
+
+      {/* Users List */}
+      {loading ? (
+        <div className="flex items-center justify-center py-8 text-slate-400 text-xs">
+          <Loader2 className="w-4 h-4 animate-spin mr-2" />
+          Carregando usuários...
+        </div>
+      ) : users.length === 0 ? (
+        <div className="text-center py-8 text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl">
+          Nenhum usuário cadastrado.
+        </div>
+      ) : (
+        <div className="space-y-2">
+          {users.map((u) => {
+            const isSelf = u.id === currentUser?.id
+            const isAdmin = u.role === 'admin'
+            const isTech = u.role === 'technician'
+            const isCustom = !isAdmin && !isTech
+            const isActive = u.active !== false
+
+            return (
+              <div
+                key={u.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-900/60 border border-slate-800 hover:border-slate-700 transition-colors"
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-xs font-bold text-white">{u.name}</span>
+                    <span className="text-xs text-slate-400 font-mono">({u.email})</span>
+
+                    {isAdmin ? (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#81C64D]/20 text-[#81C64D] border border-[#81C64D]/30 flex items-center gap-1">
+                        <ShieldCheck className="w-3 h-3" />
+                        Administrador Total
+                      </span>
+                    ) : isTech ? (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#314366] text-slate-200 border border-slate-700 flex items-center gap-1">
+                        <Wrench className="w-3 h-3" />
+                        Técnico de Campo
+                      </span>
+                    ) : (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center gap-1">
+                        <Sliders className="w-3 h-3" />
+                        Acesso Personalizado
+                      </span>
+                    )}
+
+                    <span
+                      className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${
+                        isActive
+                          ? 'bg-emerald-500/15 text-emerald-400'
+                          : 'bg-rose-500/15 text-rose-400'
+                      }`}
+                    >
+                      {isActive ? 'ATIVO' : 'DESATIVADO'}
+                    </span>
+
+                    {isSelf && (
+                      <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300">
+                        Você
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {u.phone && <span>📞 {u.phone}</span>}
+                    {u.vehicle && <span>🚗 {u.vehicle}</span>}
+                    {isCustom && u.permissions && (
+                      <span className="text-slate-500">
+                        Permissões:{' '}
+                        {Object.entries(u.permissions)
+                          .filter(([_, p]) => p?.view || p?.create || p?.edit)
+                          .map(([key]) => {
+                            const found = AREAS_CONFIG.find((a) => a.key === key)
+                            return found?.label || key
+                          })
+                          .join(', ') || 'Nenhuma área permitida'}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={isSelf}
+                    onClick={() => handleToggleActive(u)}
+                    className="text-[11px] text-slate-300 hover:text-white h-8"
+                  >
+                    {isActive ? (
+                      <>
+                        <Lock className="w-3 h-3 mr-1 text-slate-400" />
+                        Desativar
+                      </>
+                    ) : (
+                      <>
+                        <Unlock className="w-3 h-3 mr-1 text-emerald-400" />
+                        Ativar
+                      </>
+                    )}
+                  </Button>
+
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => handleOpenEdit(u)}
+                    className="text-[11px] text-[#81C64D] hover:text-[#81C64D] h-8"
+                  >
+                    <Pencil className="w-3.5 h-3.5 mr-1" />
+                    Editar
+                  </Button>
+
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    disabled={isSelf}
+                    onClick={() => handleDelete(u)}
+                    title={isSelf ? 'Você não pode excluir sua própria conta' : 'Excluir usuário'}
+                    className="h-8 w-8 text-slate-400 hover:text-rose-400 disabled:opacity-30"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Modal Form */}
+      {modalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-fade-in overflow-y-auto">
+          <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 w-full max-w-2xl shadow-2xl space-y-5 my-8 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <Shield className="w-4 h-4 text-[#81C64D]" />
+                {editingUserId ? 'Editar Usuário & Acessos' : 'Cadastrar Novo Usuário / Login'}
+              </h3>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setModalOpen(false)}
+                className="h-8 w-8 text-slate-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </Button>
+            </div>
+
+            <form onSubmit={handleSave} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">
+                    Nome Completo <span className="text-[#81C64D]">*</span>
+                  </Label>
+                  <Input
+                    required
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Ex: João da Silva"
+                    className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">
+                    E-mail de Login <span className="text-[#81C64D]">*</span>
+                  </Label>
+                  <Input
+                    required
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="joao@empresa.com"
+                    className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">
+                    {editingUserId ? 'Nova Senha (opcional)' : 'Senha de Acesso *'}
+                  </Label>
+                  <Input
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={
+                      editingUserId ? 'Deixe em branco p/ manter' : 'Mínimo 6 caracteres'
+                    }
+                    className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">Telefone / WhatsApp</Label>
+                  <Input
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="(11) 98765-4321"
+                    className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">Veículo / Placa</Label>
+                  <Input
+                    value={vehicle}
+                    onChange={(e) => setVehicle(e.target.value)}
+                    placeholder="Fiorino ABC-1234"
+                    className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+                  />
+                </div>
+              </div>
+
+              {/* Perfil Base / Preset */}
+              <div className="space-y-2 pt-2 border-t border-slate-800">
+                <Label className="text-xs text-slate-300 font-semibold">
+                  Nível de Acesso / Perfil Base
+                </Label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPreset('admin')}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      role === 'admin'
+                        ? 'bg-[#81C64D]/15 border-[#81C64D] text-white'
+                        : 'bg-slate-900/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-bold flex items-center gap-1.5">
+                        <ShieldCheck className="w-3.5 h-3.5 text-[#81C64D]" />
+                        Administrador
+                      </span>
+                      {role === 'admin' && <Check className="w-3.5 h-3.5 text-[#81C64D]" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Acesso total a tudo, incluindo criação de novos logins e configurações.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPreset('os_only')}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      role === 'custom'
+                        ? 'bg-purple-500/15 border-purple-500 text-white'
+                        : 'bg-slate-900/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-bold flex items-center gap-1.5">
+                        <Sliders className="w-3.5 h-3.5 text-purple-400" />
+                        Personalizado
+                      </span>
+                      {role === 'custom' && <Check className="w-3.5 h-3.5 text-purple-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Controle granular: ex.: apenas criar OS, sem poder cadastrar estoque ou
+                      clientes.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPreset('technician')}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      role === 'technician'
+                        ? 'bg-[#314366] border-sky-400 text-white'
+                        : 'bg-slate-900/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-bold flex items-center gap-1.5">
+                        <Wrench className="w-3.5 h-3.5 text-sky-400" />
+                        Técnico
+                      </span>
+                      {role === 'technician' && <Check className="w-3.5 h-3.5 text-sky-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Executa OS atribuídas. Não cadastra clientes, equipamentos, estoque ou novas
+                      OS.
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* Toggles por Área (quando custom ou p/ visualização) */}
+              {role !== 'admin' && (
+                <div className="space-y-2 pt-2 border-t border-slate-800">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs text-slate-300 font-semibold">
+                      Permissões Detalhadas por Área
+                    </Label>
+                    <span className="text-[11px] text-slate-400">
+                      Selecione o que este login pode acessar
+                    </span>
+                  </div>
+
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {AREAS_CONFIG.map((area) => {
+                      const areaPerm = permissions[area.key] || {}
+                      return (
+                        <div
+                          key={area.key}
+                          className="p-2.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between">
+                            <div>
+                              <span className="text-xs font-bold text-white">{area.label}</span>
+                              <p className="text-[10px] text-slate-400">{area.description}</p>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800/60">
+                            {area.actions.map((act) => {
+                              const checked = Boolean(areaPerm[act.key])
+                              return (
+                                <label
+                                  key={act.key}
+                                  className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-md cursor-pointer transition-colors border ${
+                                    checked
+                                      ? 'bg-[#81C64D]/15 border-[#81C64D]/40 text-[#81C64D] font-semibold'
+                                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => toggleAction(area.key, act.key)}
+                                    className="accent-[#81C64D] w-3 h-3"
+                                  />
+                                  {act.label}
+                                </label>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Status Ativo */}
+              <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={active}
+                    onChange={(e) => setActive(e.target.checked)}
+                    className="accent-[#81C64D] w-4 h-4"
+                  />
+                  <span>Usuário com acesso ativo (pode fazer login no app)</span>
+                </label>
+
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setModalOpen(false)}
+                    className="border-slate-700 bg-slate-800 text-slate-200 text-xs h-9"
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={saving}
+                    className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 px-4"
+                  >
+                    {saving ? (
+                      <Loader2 className="w-4 h-4 animate-spin mr-1" />
+                    ) : (
+                      <Check className="w-4 h-4 mr-1" />
+                    )}
+                    {editingUserId ? 'Salvar Alterações' : 'Criar Login'}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,4 +1,21 @@
-export type UserRole = 'admin' | 'technician'
+export type UserRole = 'admin' | 'technician' | 'custom'
+
+export interface UserAreaPermissions {
+  view?: boolean
+  create?: boolean
+  edit?: boolean
+  delete?: boolean
+}
+
+export interface UserPermissions {
+  clients?: UserAreaPermissions
+  equipments?: UserAreaPermissions
+  catalog?: UserAreaPermissions
+  stock?: UserAreaPermissions
+  service_orders?: UserAreaPermissions
+  technicians?: UserAreaPermissions
+  settings?: UserAreaPermissions
+}
 
 export interface User {
   id: string
@@ -8,6 +25,8 @@ export interface User {
   vehicle?: string
   phone?: string
   avatar?: string
+  active?: boolean
+  permissions?: UserPermissions
   created: string
   updated: string
 }

@@ -26,7 +26,8 @@ import { toast } from 'sonner'
 
 export default function ClientsList() {
   const navigate = useNavigate()
-  const { isAdmin } = useAuth()
+  const { isAdmin, canCreate } = useAuth()
+  const canCreateClient = canCreate('clients')
   const [clients, setClients] = useState<Client[]>([])
   const [equipments, setEquipments] = useState<Equipment[]>([])
   const [search, setSearch] = useState('')
@@ -63,8 +64,8 @@ export default function ClientsList() {
 
   const handleCreateClient = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!isAdmin) {
-      toast.error('Apenas administradores podem cadastrar novos clientes.')
+    if (!canCreateClient) {
+      toast.error('Apenas administradores ou usuários autorizados podem cadastrar novos clientes.')
       return
     }
     if (!clientName.trim()) return
@@ -114,16 +115,15 @@ export default function ClientsList() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Clientes & Equipamentos</h1>
         </div>
-
-        {isAdmin && (
+        {canCreateClient && (
           <Button
             onClick={() => setShowNewModal(true)}
-            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20 w-fit"
           >
             <Plus className="w-4 h-4 mr-1.5" />
             Novo Cliente
           </Button>
-        )}
+        )}{' '}
       </div>
 
       {/* Search */}

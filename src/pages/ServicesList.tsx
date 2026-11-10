@@ -49,7 +49,8 @@ const STATUS_MAP: Record<ServiceOrderStatus, { label: string; bg: string; text: 
 
 export default function ServicesList() {
   const navigate = useNavigate()
-  const { user, isAdmin } = useAuth()
+  const { user, isAdmin, canCreate } = useAuth()
+  const canCreateOS = canCreate('service_orders')
   const [orders, setOrders] = useState<ServiceOrder[]>([])
   const [technicians, setTechnicians] = useState<User[]>([])
   const [search, setSearch] = useState('')
@@ -105,13 +106,15 @@ export default function ServicesList() {
           <h1 className="text-2xl font-bold tracking-tight text-white">Ordens de Serviço</h1>
         </div>
 
-        <Button
-          onClick={() => navigate('/servicos/novo')}
-          className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
-        >
-          <Plus className="w-4 h-4 mr-1.5" />
-          Nova Ordem de Serviço
-        </Button>
+        {canCreateOS && (
+          <Button
+            onClick={() => navigate('/servicos/novo')}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
+          >
+            <Plus className="w-4 h-4 mr-1.5" />
+            Nova Ordem de Serviço
+          </Button>
+        )}
       </div>
 
       {/* Filter and Search Bar */}

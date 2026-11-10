@@ -2,7 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import { Toaster } from '@/components/ui/toaster'
 import { Toaster as Sonner } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import { AuthProvider, useAuth } from '@/contexts/AuthContext'
+import { AuthProvider, useAuth, AreaName } from '@/contexts/AuthContext'
 
 import Layout from './components/Layout'
 import Dashboard from './pages/Dashboard'
@@ -20,8 +20,14 @@ import PublicEquipmentHistory from './pages/PublicEquipmentHistory'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { user, isLoading } = useAuth()
+function ProtectedRoute({
+  children,
+  requiredArea,
+}: {
+  children: React.ReactNode
+  requiredArea?: AreaName
+}) {
+  const { user, isLoading, canView } = useAuth()
   if (isLoading) {
     return (
       <div className="min-h-screen bg-[#0d131f] flex items-center justify-center text-slate-400 text-sm">
@@ -31,6 +37,9 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   }
   if (!user) {
     return <Navigate to="/login" replace />
+  }
+  if (requiredArea && !canView(requiredArea)) {
+    return <Navigate to="/" replace />
   }
   return <>{children}</>
 }
@@ -55,17 +64,87 @@ const App = () => (
             }
           >
             <Route path="/" element={<Dashboard />} />
-            <Route path="/servicos" element={<ServicesList />} />
-            <Route path="/servicos/novo" element={<NewServiceOrder />} />
-            <Route path="/servicos/:id" element={<ServiceDetail />} />
-            <Route path="/servicos/:id/executar" element={<ExecuteService />} />
-            <Route path="/clientes" element={<ClientsList />} />
-            <Route path="/clientes/:id" element={<ClientDetail />} />
+            <Route
+              path="/servicos"
+              element={
+                <ProtectedRoute requiredArea="service_orders">
+                  <ServicesList />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/servicos/novo"
+              element={
+                <ProtectedRoute requiredArea="service_orders">
+                  <NewServiceOrder />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/servicos/:id"
+              element={
+                <ProtectedRoute requiredArea="service_orders">
+                  <ServiceDetail />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/servicos/:id/executar"
+              element={
+                <ProtectedRoute requiredArea="service_orders">
+                  <ExecuteService />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/clientes"
+              element={
+                <ProtectedRoute requiredArea="clients">
+                  <ClientsList />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/clientes/:id"
+              element={
+                <ProtectedRoute requiredArea="clients">
+                  <ClientDetail />
+                </ProtectedRoute>
+              }
+            />
             <Route path="/equipamento/:codeOrId" element={<PublicEquipmentHistory />} />
-            <Route path="/catalogo" element={<Catalog />} />
-            <Route path="/estoques" element={<Stock />} />
-            <Route path="/tecnicos" element={<Technicians />} />
-            <Route path="/configuracoes" element={<Settings />} />
+            <Route
+              path="/catalogo"
+              element={
+                <ProtectedRoute requiredArea="catalog">
+                  <Catalog />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/estoques"
+              element={
+                <ProtectedRoute requiredArea="stock">
+                  <Stock />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/tecnicos"
+              element={
+                <ProtectedRoute requiredArea="technicians">
+                  <Technicians />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/configuracoes"
+              element={
+                <ProtectedRoute requiredArea="settings">
+                  <Settings />
+                </ProtectedRoute>
+              }
+            />
           </Route>
 
           <Route path="*" element={<NotFound />} />

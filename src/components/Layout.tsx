@@ -22,7 +22,7 @@ import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
 
 export default function Layout() {
-  const { user, isAdmin, isTechnician, logout, switchAccountQuick } = useAuth()
+  const { user, isAdmin, isTechnician, canView, logout, switchAccountQuick } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -40,12 +40,20 @@ export default function Layout() {
 
   const navItems = [
     { to: '/', label: 'Painel & Calendário', icon: CalendarDays },
-    { to: '/servicos', label: 'Ordens de Serviço', icon: ClipboardList },
-    { to: '/clientes', label: 'Clientes & Equipamentos', icon: Users },
-    { to: '/catalogo', label: 'Catálogo de Preços', icon: Box },
-    { to: '/estoques', label: 'Controle de Estoque', icon: Layers },
-    ...(isAdmin ? [{ to: '/tecnicos', label: 'Equipe de Técnicos', icon: UserCog }] : []),
-    ...(isAdmin ? [{ to: '/configuracoes', label: 'Configurações', icon: Settings }] : []),
+    ...(canView('service_orders')
+      ? [{ to: '/servicos', label: 'Ordens de Serviço', icon: ClipboardList }]
+      : []),
+    ...(canView('clients') || canView('equipments')
+      ? [{ to: '/clientes', label: 'Clientes & Equipamentos', icon: Users }]
+      : []),
+    ...(canView('catalog') ? [{ to: '/catalogo', label: 'Catálogo de Preços', icon: Box }] : []),
+    ...(canView('stock') ? [{ to: '/estoques', label: 'Controle de Estoque', icon: Layers }] : []),
+    ...(canView('technicians')
+      ? [{ to: '/tecnicos', label: 'Equipe de Técnicos', icon: UserCog }]
+      : []),
+    ...(canView('settings')
+      ? [{ to: '/configuracoes', label: 'Configurações', icon: Settings }]
+      : []),
   ]
 
   return (
@@ -78,7 +86,11 @@ export default function Layout() {
                   {user?.name || 'Usuário'}
                 </div>
                 <div className="text-[11px] text-slate-400 truncate">
-                  {isAdmin ? 'Administrador' : 'Técnico de Campo'}
+                  {isAdmin
+                    ? 'Administrador'
+                    : isTechnician
+                      ? 'Técnico de Campo'
+                      : 'Acesso Autorizado'}
                 </div>
               </div>
             </div>

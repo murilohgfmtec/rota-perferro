@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-10T11:36:01.384Z",
+  "generatedAt": "2026-11-10T11:58:13.243Z",
   "collections": [
     {
       "name": "users",
@@ -56,6 +56,18 @@
           "type": "text",
           "required": false,
           "system": false
+        },
+        {
+          "name": "permissions",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "active",
+          "type": "bool",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
@@ -69,9 +81,9 @@
       "apiRules": {
         "list": "@request.auth.id != ''",
         "view": "",
-        "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != ''",
-        "delete": "@request.auth.id != ''"
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.clients.create = true)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.clients.edit = true)",
+        "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.clients.delete = true)"
       },
       "fields": [
         {
@@ -163,9 +175,9 @@
       "apiRules": {
         "list": "@request.auth.id != ''",
         "view": "@request.auth.id != ''",
-        "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != ''",
-        "delete": "@request.auth.id != ''"
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.catalog.create = true)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.catalog.edit = true)",
+        "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.catalog.delete = true)"
       },
       "fields": [
         {
@@ -237,9 +249,9 @@
       "apiRules": {
         "list": "",
         "view": "",
-        "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != ''",
-        "delete": "@request.auth.id != ''"
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.equipments.create = true)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.equipments.edit = true)",
+        "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.equipments.delete = true)"
       },
       "fields": [
         {
@@ -335,9 +347,9 @@
       "apiRules": {
         "list": "@request.auth.id != ''",
         "view": "@request.auth.id != ''",
-        "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != ''",
-        "delete": "@request.auth.id != ''"
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.stock.create = true)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.stock.edit = true)",
+        "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.stock.delete = true)"
       },
       "fields": [
         {
@@ -411,9 +423,9 @@
       "apiRules": {
         "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || technician_id = @request.auth.id)",
         "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || technician_id = @request.auth.id)",
-        "create": "@request.auth.id != ''",
-        "update": "@request.auth.id != ''",
-        "delete": "@request.auth.id != ''"
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.create = true)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || technician_id = @request.auth.id || @request.auth.permissions.service_orders.edit = true)",
+        "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.delete = true)"
       },
       "fields": [
         {

@@ -24,9 +24,11 @@ export const usersService = {
     password: string
     passwordConfirm: string
     name: string
-    role: 'admin' | 'technician'
+    role: 'admin' | 'technician' | 'custom'
     vehicle?: string
     phone?: string
+    active?: boolean
+    permissions?: User['permissions']
   }): Promise<User> {
     return await pb.collection('users').create<User>(data)
   },

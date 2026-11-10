@@ -2,11 +2,24 @@ import React, { createContext, useContext, useEffect, useState } from 'react'
 import pb from '@/lib/pocketbase/client'
 import type { User } from '@/types/database'
 
+export type AreaName =
+  | 'clients'
+  | 'equipments'
+  | 'catalog'
+  | 'stock'
+  | 'service_orders'
+  | 'technicians'
+  | 'settings'
+
 interface AuthContextType {
   user: User | null
   isLoading: boolean
   isAdmin: boolean
   isTechnician: boolean
+  canView: (area: AreaName) => boolean
+  canCreate: (area: AreaName) => boolean
+  canEdit: (area: AreaName) => boolean
+  canDelete: (area: AreaName) => boolean
   login: (email: string, pass: string) => Promise<User>
   switchAccountQuick: (email: string) => Promise<void>
   logout: () => void
@@ -72,6 +85,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isAdmin = user?.role === 'admin' || !user?.role
   const isTechnician = user?.role === 'technician'
 
+  // Permission helpers
+  const canView = (area: AreaName): boolean => {
+    if (!user) return false
+    if (isAdmin) return true
+    if (isTechnician) {
+      // Technicians can view their dashboard, service orders, clients & equipments list, catalog, stock
+      if (area === 'technicians' || area === 'settings') return false
+      return true
+    }
+    // Custom user permissions
+    const perms = user.permissions?.[area]
+    return Boolean(perms?.view || perms?.create || perms?.edit)
+  }
+
+  const canCreate = (area: AreaName): boolean => {
+    if (!user) return false
+    if (isAdmin) return true
+    if (isTechnician) {
+      // Technicians cannot create clients, equipments, catalog, stock, or new service orders
+      return false
+    }
+    const perms = user.permissions?.[area]
+    return Boolean(perms?.create)
+  }
+
+  const canEdit = (area: AreaName): boolean => {
+    if (!user) return false
+    if (isAdmin) return true
+    if (isTechnician) {
+      // Technicians can execute assigned service orders (their status & report), but not edit clients, catalog, etc.
+      if (area === 'service_orders') return true
+      return false
+    }
+    const perms = user.permissions?.[area]
+    return Boolean(perms?.edit)
+  }
+
+  const canDelete = (area: AreaName): boolean => {
+    if (!user) return false
+    if (isAdmin) return true
+    if (isTechnician) return false
+    const perms = user.permissions?.[area]
+    return Boolean(perms?.delete)
+  }
+
   return (
     <AuthContext.Provider
       value={{
@@ -79,6 +137,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         isAdmin,
         isTechnician,
+        canView,
+        canCreate,
+        canEdit,
+        canDelete,
         login,
         switchAccountQuick,
         logout,

@@ -8,7 +8,11 @@ import { Badge } from '@/components/ui/badge'
 import { Plus, Search, Box, Wrench, Sparkles, Trash2, DollarSign, Tag, Edit } from 'lucide-react'
 import { toast } from 'sonner'
 
+import { useAuth } from '@/contexts/AuthContext'
+
 export default function Catalog() {
+  const { canCreate } = useAuth()
+  const canCreateCatalog = canCreate('catalog')
   const [items, setItems] = useState<CatalogItem[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -43,6 +47,12 @@ export default function Catalog() {
 
   const handleCreateItem = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!canCreateCatalog) {
+      toast.error(
+        'Apenas administradores ou usuários com permissão de cadastro podem adicionar itens ao catálogo.',
+      )
+      return
+    }
     if (!name.trim()) return
     setSaving(true)
     try {
@@ -92,13 +102,15 @@ export default function Catalog() {
           </h1>
         </div>
 
-        <Button
-          onClick={() => setShowModal(true)}
-          className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
-        >
-          <Plus className="w-4 h-4 mr-1.5" />
-          Novo Item de Catálogo
-        </Button>
+        {canCreateCatalog && (
+          <Button
+            onClick={() => setShowModal(true)}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
+          >
+            <Plus className="w-4 h-4 mr-1.5" />
+            Novo Item de Catálogo
+          </Button>
+        )}
       </div>
 
       {/* Filter and search */}

@@ -18,8 +18,10 @@ import {
   Loader2,
   Save,
   X,
+  Users,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import UserManagementSection from '@/components/UserManagementSection'
 
 const EMPTY_FORM = {
   id: '',
@@ -40,6 +42,7 @@ function questionTypeLabel(type?: string): string {
 }
 
 export default function Settings() {
+  const [activeTab, setActiveTab] = useState<'users' | 'questionnaires'>('users')
   const [templates, setTemplates] = useState<QuestionnaireTemplate[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -157,309 +160,355 @@ export default function Settings() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
             <SettingsIcon className="w-6 h-6 text-[#81C64D]" />
-            Configurações
+            Configurações & Acessos
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Questionários personalizados aplicados às ordens de serviço, por tipo de serviço.
+            Gestão de logins e permissões de acesso, além de questionários de checklist para ordens
+            de serviço.
           </p>
         </div>
-        <Button
-          onClick={startCreate}
-          className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20 w-fit"
-        >
-          <Plus className="w-4 h-4 mr-1.5" />
-          Novo Questionário
-        </Button>
+        {activeTab === 'questionnaires' && (
+          <Button
+            onClick={startCreate}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20 w-fit"
+          >
+            <Plus className="w-4 h-4 mr-1.5" />
+            Novo Questionário
+          </Button>
+        )}
       </div>
 
-      {/* Editor */}
-      {form && (
-        <div className="bg-[#121926] border border-slate-800 rounded-2xl p-5 space-y-5">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-            <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-              <ClipboardList className="w-4 h-4 text-[#81C64D]" />
-              {form.id ? 'Editar Questionário' : 'Novo Questionário'}
-            </h2>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => setForm(null)}
-              className="h-8 w-8 text-slate-400 hover:text-white"
-            >
-              <X className="w-4 h-4" />
-            </Button>
-          </div>
+      {/* Tabs */}
+      <div className="flex items-center gap-2 border-b border-slate-800 pb-2">
+        <button
+          type="button"
+          onClick={() => setActiveTab('users')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
+            activeTab === 'users'
+              ? 'bg-[#81C64D] text-[#111827]'
+              : 'text-slate-400 hover:text-white bg-slate-900/60'
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          Usuários & Controle de Acesso
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('questionnaires')}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
+            activeTab === 'questionnaires'
+              ? 'bg-[#81C64D] text-[#111827]'
+              : 'text-slate-400 hover:text-white bg-slate-900/60'
+          }`}
+        >
+          <ClipboardList className="w-4 h-4" />
+          Checklists & Questionários
+        </button>
+      </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="space-y-1.5 sm:col-span-2">
-              <Label className="text-xs text-slate-300">Nome do questionário</Label>
-              <Input
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="Ex: Checklist de Manutenção Preventiva"
-                className="bg-slate-900 border-slate-700 text-xs text-white h-9"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label className="text-xs text-slate-300">Aplicar às OS de tipo</Label>
-              <select
-                value={form.service_type}
-                onChange={(e) => setForm({ ...form, service_type: e.target.value })}
-                className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 h-9 focus:outline-none focus:border-[#81C64D]"
-              >
-                {SERVICE_TYPE_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+      {/* Users Tab Content */}
+      {activeTab === 'users' && <UserManagementSection />}
 
-          {/* Questions */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs text-slate-300">Perguntas</Label>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  setForm({ ...form, questions: [...form.questions, newQuestion('text')] })
-                }
-                className="border-slate-700 bg-slate-800 text-slate-200 text-xs h-8"
-              >
-                <Plus className="w-3.5 h-3.5 mr-1" />
-                Adicionar Pergunta
-              </Button>
-            </div>
+      {/* Questionnaires Tab Content */}
+      {activeTab === 'questionnaires' && (
+        <div className="space-y-6">
+          {/* Editor */}
+          {form && (
+            <div className="bg-[#121926] border border-slate-800 rounded-2xl p-5 space-y-5">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                  <ClipboardList className="w-4 h-4 text-[#81C64D]" />
+                  {form.id ? 'Editar Questionário' : 'Novo Questionário'}
+                </h2>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setForm(null)}
+                  className="h-8 w-8 text-slate-400 hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </Button>
+              </div>
 
-            {form.questions.map((q, idx) => (
-              <div
-                key={idx}
-                className="bg-slate-900/60 border border-slate-800 rounded-xl p-3.5 space-y-3"
-              >
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-bold text-slate-400 w-6 shrink-0">{idx + 1}.</span>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label className="text-xs text-slate-300">Nome do questionário</Label>
                   <Input
-                    value={q.question}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        questions: form.questions.map((qq, i) =>
-                          i === idx ? { ...qq, question: e.target.value } : qq,
-                        ),
-                      })
-                    }
-                    placeholder="Ex: Vazão do climatizador (m³/h)"
-                    className="bg-slate-950 border-slate-700 text-xs text-slate-200 h-9"
+                    value={form.name}
+                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    placeholder="Ex: Checklist de Manutenção Preventiva"
+                    className="bg-slate-900 border-slate-700 text-xs text-white h-9"
                   />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-slate-300">Aplicar às OS de tipo</Label>
+                  <select
+                    value={form.service_type}
+                    onChange={(e) => setForm({ ...form, service_type: e.target.value })}
+                    className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 h-9 focus:outline-none focus:border-[#81C64D]"
+                  >
+                    {SERVICE_TYPE_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Questions */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs text-slate-300">Perguntas</Label>
                   <Button
                     type="button"
-                    variant="ghost"
-                    size="icon"
+                    size="sm"
+                    variant="outline"
                     onClick={() =>
-                      setForm({ ...form, questions: form.questions.filter((_, i) => i !== idx) })
+                      setForm({ ...form, questions: [...form.questions, newQuestion('text')] })
                     }
-                    className="h-8 w-8 shrink-0 text-slate-400 hover:text-rose-400"
+                    className="border-slate-700 bg-slate-800 text-slate-200 text-xs h-8"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Plus className="w-3.5 h-3.5 mr-1" />
+                    Adicionar Pergunta
                   </Button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:pl-8">
-                  <div className="space-y-1">
-                    <Label className="text-[11px] text-slate-400">Tipo de resposta</Label>
-                    <select
-                      value={q.type}
-                      onChange={(e) =>
-                        setForm({
-                          ...form,
-                          questions: form.questions.map((qq, i) =>
-                            i === idx ? { ...qq, type: e.target.value as QuestionType } : qq,
-                          ),
-                        })
-                      }
-                      className="w-full bg-slate-950 border border-slate-700 text-xs rounded-lg px-2.5 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
-                    >
-                      {QUESTION_TYPE_OPTIONS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {(q.type === 'single' || q.type === 'multiple') && (
-                    <div className="space-y-1 sm:col-span-2">
-                      <Label className="text-[11px] text-slate-400">Opções (uma por linha)</Label>
-                      <textarea
-                        rows={2}
-                        value={(q.options || []).join('\n')}
+                {form.questions.map((q, idx) => (
+                  <div
+                    key={idx}
+                    className="bg-slate-900/60 border border-slate-800 rounded-xl p-3.5 space-y-3"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold text-slate-400 w-6 shrink-0">
+                        {idx + 1}.
+                      </span>
+                      <Input
+                        value={q.question}
                         onChange={(e) =>
                           setForm({
                             ...form,
                             questions: form.questions.map((qq, i) =>
-                              i === idx ? { ...qq, options: e.target.value.split('\n') } : qq,
+                              i === idx ? { ...qq, question: e.target.value } : qq,
                             ),
                           })
                         }
-                        placeholder={'Opção A\nOpção B'}
-                        className="w-full bg-slate-950 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 resize-none focus:outline-none focus:border-[#81C64D]"
+                        placeholder="Ex: Vazão do climatizador (m³/h)"
+                        className="bg-slate-950 border-slate-700 text-xs text-slate-200 h-9"
                       />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            questions: form.questions.filter((_, i) => i !== idx),
+                          })
+                        }
+                        className="h-8 w-8 shrink-0 text-slate-400 hover:text-rose-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
                     </div>
-                  )}
 
-                  <label className="flex items-center gap-2 text-xs text-slate-300 sm:col-span-1 self-end pb-1">
-                    <input
-                      type="checkbox"
-                      checked={q.required === true}
-                      onChange={(e) =>
-                        setForm({
-                          ...form,
-                          questions: form.questions.map((qq, i) =>
-                            i === idx ? { ...qq, required: e.target.checked } : qq,
-                          ),
-                        })
-                      }
-                      className="accent-[#81C64D]"
-                    />
-                    Resposta obrigatória
-                  </label>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:pl-8">
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-slate-400">Tipo de resposta</Label>
+                        <select
+                          value={q.type}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              questions: form.questions.map((qq, i) =>
+                                i === idx ? { ...qq, type: e.target.value as QuestionType } : qq,
+                              ),
+                            })
+                          }
+                          className="w-full bg-slate-950 border border-slate-700 text-xs rounded-lg px-2.5 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+                        >
+                          {QUESTION_TYPE_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {(q.type === 'single' || q.type === 'multiple') && (
+                        <div className="space-y-1 sm:col-span-2">
+                          <Label className="text-[11px] text-slate-400">
+                            Opções (uma por linha)
+                          </Label>
+                          <textarea
+                            rows={2}
+                            value={(q.options || []).join('\n')}
+                            onChange={(e) =>
+                              setForm({
+                                ...form,
+                                questions: form.questions.map((qq, i) =>
+                                  i === idx ? { ...qq, options: e.target.value.split('\n') } : qq,
+                                ),
+                              })
+                            }
+                            placeholder={'Opção A\nOpção B'}
+                            className="w-full bg-slate-950 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 resize-none focus:outline-none focus:border-[#81C64D]"
+                          />
+                        </div>
+                      )}
+
+                      <label className="flex items-center gap-2 text-xs text-slate-300 sm:col-span-1 self-end pb-1">
+                        <input
+                          type="checkbox"
+                          checked={q.required === true}
+                          onChange={(e) =>
+                            setForm({
+                              ...form,
+                              questions: form.questions.map((qq, i) =>
+                                i === idx ? { ...qq, required: e.target.checked } : qq,
+                              ),
+                            })
+                          }
+                          className="accent-[#81C64D]"
+                        />
+                        Resposta obrigatória
+                      </label>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+                <label className="flex items-center gap-2 text-xs text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={form.active}
+                    onChange={(e) => setForm({ ...form, active: e.target.checked })}
+                    className="accent-[#81C64D]"
+                  />
+                  Questionário ativo (usado na execução das OS)
+                </label>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => setForm(null)}
+                    className="border-slate-700 bg-slate-800 text-slate-200 text-xs h-9"
+                  >
+                    Cancelar
+                  </Button>
+                  <Button
+                    onClick={handleSave}
+                    disabled={saving}
+                    className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
+                  >
+                    {saving ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Save className="w-4 h-4 mr-1.5" />
+                    )}
+                    Salvar Questionário
+                  </Button>
                 </div>
               </div>
-            ))}
-          </div>
-
-          <div className="flex items-center justify-between pt-2 border-t border-slate-800">
-            <label className="flex items-center gap-2 text-xs text-slate-300">
-              <input
-                type="checkbox"
-                checked={form.active}
-                onChange={(e) => setForm({ ...form, active: e.target.checked })}
-                className="accent-[#81C64D]"
-              />
-              Questionário ativo (usado na execução das OS)
-            </label>
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                onClick={() => setForm(null)}
-                className="border-slate-700 bg-slate-800 text-slate-200 text-xs h-9"
-              >
-                Cancelar
-              </Button>
-              <Button
-                onClick={handleSave}
-                disabled={saving}
-                className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
-              >
-                {saving ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Save className="w-4 h-4 mr-1.5" />
-                )}
-                Salvar Questionário
-              </Button>
             </div>
+          )}
+
+          {/* List */}
+          <div className="bg-[#121926] border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+              <h2 className="text-sm font-bold text-white uppercase tracking-wider">
+                Questionários cadastrados
+              </h2>
+              <span className="text-[11px] text-slate-400">
+                O técnico responde este questionário ao executar a OS
+              </span>
+            </div>
+
+            {loading ? (
+              <div className="flex items-center justify-center py-8 text-slate-400 text-xs">
+                <Loader2 className="w-4 h-4 animate-spin mr-2" />
+                Carregando questionários...
+              </div>
+            ) : templates.length === 0 ? (
+              <div className="text-center py-8 border border-dashed border-slate-800 rounded-xl text-xs text-slate-500">
+                Nenhum questionário personalizado ainda. A execução das OS usa o checklist padrão
+                evaporativo até que um questionário seja criado aqui.
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {templates.map((t) => (
+                  <div
+                    key={t.id}
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-900/60 border border-slate-800"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-white">{t.name}</span>
+                        <span
+                          className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${
+                            t.active !== false
+                              ? 'bg-[#81C64D]/20 text-[#81C64D]'
+                              : 'bg-slate-700/40 text-slate-400'
+                          }`}
+                        >
+                          {t.active !== false ? 'ATIVO' : 'INATIVO'}
+                        </span>
+                        <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[#314366] text-slate-200">
+                          {serviceTypeLabel(t.service_type)}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-1">
+                        {(t.questions || []).length} pergunta(s) —{' '}
+                        {(t.questions || [])
+                          .map((q) => questionTypeLabel(q.type).split(' (')[0])
+                          .join(', ')}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => handleToggleActive(t)}
+                        className="text-[11px] text-slate-300 hover:text-white h-8"
+                      >
+                        {t.active !== false ? 'Desativar' : 'Ativar'}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleDuplicate(t)}
+                        title="Duplicar"
+                        className="h-8 w-8 text-slate-400 hover:text-white"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => startEdit(t)}
+                        className="text-[11px] text-[#81C64D] hover:text-[#81C64D] h-8"
+                      >
+                        <Pencil className="w-3.5 h-3.5 mr-1" />
+                        Editar
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => handleDelete(t)}
+                        title="Excluir"
+                        className="h-8 w-8 text-slate-400 hover:text-rose-400"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
-
-      {/* List */}
-      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-5 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <h2 className="text-sm font-bold text-white uppercase tracking-wider">
-            Questionários cadastrados
-          </h2>
-          <span className="text-[11px] text-slate-400">
-            O técnico responde este questionário ao executar a OS
-          </span>
-        </div>
-
-        {loading ? (
-          <div className="flex items-center justify-center py-8 text-slate-400 text-xs">
-            <Loader2 className="w-4 h-4 animate-spin mr-2" />
-            Carregando questionários...
-          </div>
-        ) : templates.length === 0 ? (
-          <div className="text-center py-8 border border-dashed border-slate-800 rounded-xl text-xs text-slate-500">
-            Nenhum questionário personalizado ainda. A execução das OS usa o checklist padrão
-            evaporativo até que um questionário seja criado aqui.
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {templates.map((t) => (
-              <div
-                key={t.id}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-900/60 border border-slate-800"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-bold text-white">{t.name}</span>
-                    <span
-                      className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${
-                        t.active !== false
-                          ? 'bg-[#81C64D]/20 text-[#81C64D]'
-                          : 'bg-slate-700/40 text-slate-400'
-                      }`}
-                    >
-                      {t.active !== false ? 'ATIVO' : 'INATIVO'}
-                    </span>
-                    <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[#314366] text-slate-200">
-                      {serviceTypeLabel(t.service_type)}
-                    </span>
-                  </div>
-                  <div className="text-[11px] text-slate-400 mt-1">
-                    {(t.questions || []).length} pergunta(s) —{' '}
-                    {(t.questions || [])
-                      .map((q) => questionTypeLabel(q.type).split(' (')[0])
-                      .join(', ')}
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handleToggleActive(t)}
-                    className="text-[11px] text-slate-300 hover:text-white h-8"
-                  >
-                    {t.active !== false ? 'Desativar' : 'Ativar'}
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => handleDuplicate(t)}
-                    title="Duplicar"
-                    className="h-8 w-8 text-slate-400 hover:text-white"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => startEdit(t)}
-                    className="text-[11px] text-[#81C64D] hover:text-[#81C64D] h-8"
-                  >
-                    <Pencil className="w-3.5 h-3.5 mr-1" />
-                    Editar
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => handleDelete(t)}
-                    title="Excluir"
-                    className="h-8 w-8 text-slate-400 hover:text-rose-400"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
     </div>
   )
 }

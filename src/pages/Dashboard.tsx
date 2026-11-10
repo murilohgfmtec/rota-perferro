@@ -23,7 +23,8 @@ import { toast } from 'sonner'
 
 export default function Dashboard() {
   const navigate = useNavigate()
-  const { user, isAdmin } = useAuth()
+  const { user, isAdmin, canCreate } = useAuth()
+  const canCreateOS = canCreate('service_orders')
   const [orders, setOrders] = useState<ServiceOrder[]>([])
   const [technicians, setTechnicians] = useState<User[]>([])
   const [loading, setLoading] = useState(true)
@@ -307,13 +308,15 @@ export default function Dashboard() {
             )}
           </div>
 
-          <Button
-            onClick={() => navigate('/servicos/novo')}
-            className="bg-[#81C64D] hover:bg-[#71b142] text-[#121926] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
-          >
-            <Plus className="w-4 h-4 mr-1.5" />
-            Nova OS
-          </Button>
+          {canCreateOS && (
+            <Button
+              onClick={() => navigate('/servicos/novo')}
+              className="bg-[#81C64D] hover:bg-[#71b142] text-[#121926] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
+            >
+              <Plus className="w-4 h-4 mr-1.5" />
+              Nova OS
+            </Button>
+          )}
         </div>
       </div>
 
