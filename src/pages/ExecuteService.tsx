@@ -125,11 +125,8 @@ export default function ExecuteService() {
   const [preparationChecklist, setPreparationChecklist] = useState<ChecklistItem[]>([])
   const [preparationExistingPhotos, setPreparationExistingPhotos] = useState<string[]>([])
   const [preparationNewPhotos, setPreparationNewPhotos] = useState<ProcessedImage[]>([])
-  const [savingPreparation, setSavingPreparation] = useState(false)
-  // 'start': questionário obrigatório ao Iniciar | 'finalize': revisão editável ao Finalizar
-  const [preparationMode, setPreparationMode] = useState<'start' | 'finalize'>('start')
   const [preparationDeletedPhotos, setPreparationDeletedPhotos] = useState<string[]>([])
-
+  const [savingPreparation, setSavingPreparation] = useState(false)
   // Fotos do relatório: fotos já salvas no PocketBase e novas fotos preparadas para envio
   const [existingPhotos, setExistingPhotos] = useState<string[]>([])
   const [deletedPhotos, setDeletedPhotos] = useState<string[]>([])
@@ -433,18 +430,16 @@ export default function ExecuteService() {
     })
   }
 
-  // Abre o modal de Preparação: 'start' (Iniciar OS) ou 'finalize' (revisão antes de Finalizar)
-  const openPreparation = (mode: 'start' | 'finalize') => {
+  // Abre o modal de Preparação: questionário obrigatório ao Iniciar a OS
+  const openPreparation = () => {
     if (!order) return
-    setPreparationMode(mode)
     setPreparationNewPhotos([])
     setPreparationDeletedPhotos([])
     setPreparationModalOpen(true)
   }
 
-  // Confirmação da Preparação:
-  //  - modo 'start': salva o questionário + fotos e SÓ depois muda a OS para Executando
-  //  - modo 'finalize': salva as alterações de respostas/fotos e segue para finalizar
+  // Confirmação da Preparação ao Iniciar: salva o questionário + fotos e
+  // SÓ depois muda a OS para Executando
   const handleConfirmPreparation = async () => {
     if (!order || !id) return
     const totalPrepPhotos =
@@ -488,19 +483,13 @@ export default function ExecuteService() {
       setPreparationNewPhotos([])
       setPreparationDeletedPhotos([])
 
-      if (preparationMode === 'finalize') {
-        // Revisão salva; segue com a finalização da OS
-        setPreparationModalOpen(false)
-        await doFinalizeReport(true)
-      } else {
-        // Transiciona a OS para in_progress
-        const updatedOrder = await serviceOrdersService.update(order.id, {
-          status: 'in_progress',
-        })
-        setOrder(updatedOrder)
-        setPreparationModalOpen(false)
-        toast.success('Preparação concluída com sucesso! Ordem de serviço em execução.')
-      }
+      // Transiciona a OS para in_progress
+      const updatedOrder = await serviceOrdersService.update(order.id, {
+        status: 'in_progress',
+      })
+      setOrder(updatedOrder)
+      setPreparationModalOpen(false)
+      toast.success('Preparação concluída com sucesso! Ordem de serviço em execução.')
     } catch (err) {
       console.error(err)
       toast.error('Erro ao registrar a preparação.')
@@ -509,8 +498,8 @@ export default function ExecuteService() {
     }
   }
 
-  // Finalizar: abre o modal de Preparação em modo revisão (respostas e fotos editáveis)
-  // antes de concluir. Cancelar o modal NÃO finaliza a OS.
+  // Finalizar: conclui a OS direto, sem questionário de Preparação
+  // (a Preparação é obrigatória apenas ao Iniciar).
   const handleFinalizeReport = async (markFinished: boolean = true) => {
     if (!order || !id) return
     // Serviço finalizado é imutável para técnicos: só o administrador pode alterar
@@ -520,14 +509,7 @@ export default function ExecuteService() {
       )
       return
     }
-    if (markFinished) {
-      setPreparationMode('finalize')
-      setPreparationNewPhotos([])
-      setPreparationDeletedPhotos([])
-      setPreparationModalOpen(true)
-      return
-    }
-    await doFinalizeReport(false)
+    await doFinalizeReport(markFinished)
   }
 
   // Submit and finalize report
@@ -778,7 +760,7 @@ export default function ExecuteService() {
           {(order.status === 'open' || order.status === 'delayed') && (
             <Button
               type="button"
-              onClick={() => openPreparation('start')}
+              onClick={openPreparation}
               disabled={submitting || finishedLocked}
               className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-9 shadow-md"
             >
@@ -1320,7 +1302,7 @@ export default function ExecuteService() {
           {(order.status === 'open' || order.status === 'delayed') && (
             <Button
               type="button"
-              onClick={() => openPreparation('start')}
+              onClick={openPreparation}
               disabled={submitting || finishedLocked}
               className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-10 shadow-md px-4"
             >
@@ -1386,7 +1368,7 @@ export default function ExecuteService() {
         </div>
       </div>
 
-      {/* Modal de Preparação: obrigatório ao Iniciar / revisão editável ao Finalizar */}
+      {/* Modal de Preparação: obrigatório apenas ao Iniciar a OS */}
       {preparationTemplate && (
         <PreparationChecklistModal
           open={preparationModalOpen}
@@ -1412,12 +1394,7 @@ export default function ExecuteService() {
           saving={savingPreparation}
           onConfirm={handleConfirmPreparation}
           onClose={() => setPreparationModalOpen(false)}
-          confirmLabel={
-            preparationMode === 'finalize'
-              ? 'Salvar Preparação e Finalizar OS'
-              : 'Confirmar Preparação e Iniciar OS'
-          }
-          reviewMode={preparationMode === 'finalize'}
+          confirmLabel="Confirmar Preparação e Iniciar OS"
         />
       )}
     </div>

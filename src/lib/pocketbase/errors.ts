@@ -20,43 +20,27 @@ export function extractFieldErrors(error: unknown): FieldErrors {
   return errors
 }
 
-// Traduz erros de autenticação do PocketBase para mensagens amigáveis em pt-BR
-// `context` indica a operação (login, create_user, update_user...) para mensagens específicas
-export function translateAuthError(error: unknown, context?: string): string {
-  if (error instanceof ClientResponseError) {
-    const status = error.status
-    const msg = (error.response?.message || error.message || '').toLowerCase()
+const AUTH_ERROR_MESSAGES: Record<string, string> = {
+  login: 'E-mail ou senha incorretos. Verifique suas credenciais e tente novamente.',
+  create_user: 'Não foi possível criar o usuário. Verifique os dados informados.',
+  update_user: 'Não foi possível atualizar o usuário. Verifique os dados informados.',
+}
 
-    if (context === 'create_user' || context === 'update_user') {
-      if (msg.includes('email') && msg.includes('already')) {
-        return 'Este e-mail já está cadastrado.'
-      }
-      if (msg.includes('password')) {
-        return 'A senha não atende aos requisitos mínimos.'
-      }
-      if (msg.includes('email')) {
-        return 'E-mail inválido.'
-      }
-    }
-
-    if (status === 400 && msg.includes('failed to authenticate')) {
-      return 'E-mail ou senha incorretos.'
-    }
-    if (status === 400 && msg.includes('validation')) {
-      return 'Dados inválidos. Verifique os campos e tente novamente.'
-    }
-    if (status === 403) {
-      return 'Acesso negado.'
-    }
-    if (status === 404) {
-      return 'Usuário não encontrado.'
-    }
-    if (status >= 500) {
-      return 'Erro no servidor. Tente novamente em instantes.'
-    }
-    return error.response?.message || 'Erro de autenticação.'
+// Traduz erros comuns de autenticação do PocketBase para mensagens amigáveis
+export function translateAuthError(
+  error: unknown,
+  context: 'login' | 'create_user' | 'update_user',
+): string {
+  if (!(error instanceof ClientResponseError)) {
+    return error instanceof Error ? error.message : 'Ocorreu um erro inesperado.'
   }
-  return error instanceof Error ? error.message : 'Erro inesperado.'
+  if (error.status === 400 && /invalid|credential|auth/i.test(error.message || '')) {
+    return AUTH_ERROR_MESSAGES[context]
+  }
+  const fieldMsgs = Object.values(extractFieldErrors(error))
+  if (fieldMsgs.length > 0) return fieldMsgs.join(' ')
+  if (error.status === 400) return AUTH_ERROR_MESSAGES[context]
+  return error.message || AUTH_ERROR_MESSAGES[context]
 }
 
 export function getErrorMessage(error: unknown): string {
