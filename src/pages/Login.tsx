@@ -40,9 +40,7 @@ export default function Login() {
             alt="Perferro Climatizadores"
             className="h-24 mx-auto object-contain drop-shadow-xl"
           />
-          <h1 className="text-xl font-bold tracking-tight text-white font-display">
-            Perferro Climatizadores
-          </h1>
+          <h1 className="text-xl font-bold tracking-tight text-white font-display">Rota</h1>
           <p className="text-sm text-slate-300">Sistema de Gestão de Campo & Ordens de Serviço</p>
         </div>
 

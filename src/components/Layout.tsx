@@ -69,9 +69,12 @@ export default function Layout() {
               className="h-11 w-auto max-w-[80%] object-contain"
             />
           </div>
-          <div className="px-2">
+          <div className="px-2 space-y-0.5">
             <div className="font-extrabold text-base tracking-tight text-white font-display">
               Rota
+            </div>
+            <div className="text-[11px] font-medium text-slate-400 tracking-wide">
+              Gestão de Campo
             </div>
           </div>
 
