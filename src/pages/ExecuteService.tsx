@@ -24,6 +24,12 @@ import { questionnaireService } from '@/services/questionnaire'
 import { equipmentsService } from '@/services/equipments'
 import { getServiceTypeLabel, getServiceStatusLabel } from '@/lib/labels'
 import { validateImageFile, compressImage, type ProcessedImage } from '@/lib/imageCompressor'
+import { PreparationChecklistModal } from '@/components/PreparationChecklistModal'
+import {
+  buildPreparationTemplate,
+  initPreparationChecklist,
+  validatePreparation,
+} from '@/lib/preparation'
 import { EquipmentExecutionCard } from '@/components/EquipmentExecutionCard'
 import {
   ArrowLeft,
@@ -119,8 +125,10 @@ export default function ExecuteService() {
   const [preparationChecklist, setPreparationChecklist] = useState<ChecklistItem[]>([])
   const [preparationExistingPhotos, setPreparationExistingPhotos] = useState<string[]>([])
   const [preparationNewPhotos, setPreparationNewPhotos] = useState<ProcessedImage[]>([])
-  const [preparationProcessingPhoto, setPreparationProcessingPhoto] = useState(false)
   const [savingPreparation, setSavingPreparation] = useState(false)
+  // 'start': questionário obrigatório ao Iniciar | 'finalize': revisão editável ao Finalizar
+  const [preparationMode, setPreparationMode] = useState<'start' | 'finalize'>('start')
+  const [preparationDeletedPhotos, setPreparationDeletedPhotos] = useState<string[]>([])
 
   // Fotos do relatório: fotos já salvas no PocketBase e novas fotos preparadas para envio
   const [existingPhotos, setExistingPhotos] = useState<string[]>([])
@@ -168,65 +176,11 @@ export default function ExecuteService() {
         setOrderEquipments(resolvedEquips)
 
         // 1. Carrega template de preparação para o tipo de serviço
+        // (cadastrado pelo admin em Configurações, ou o padrão de EPIs/segurança)
         const prepTpl = await questionnaireService.resolvePreparation(ord.service_type)
-        if (prepTpl && prepTpl.questions && prepTpl.questions.length > 0) {
-          setPreparationTemplate(prepTpl)
-          setPreparationChecklist(
-            prepTpl.questions.map((q) => ({
-              question: q.question,
-              type: q.type,
-              options: q.options,
-              required: q.required,
-              isOk: q.type === 'check' ? true : undefined,
-            })),
-          )
-        } else {
-          // Fallback padrão de preparação com EPI e ancoragem se nenhum foi cadastrado
-          const defaultPrep: QuestionnaireTemplate = {
-            id: 'default-prep',
-            name: 'Preparação Padrão e EPIs',
-            target: 'preparation',
-            service_type: ord.service_type || '*',
-            equipment_type: '*',
-            active: true,
-            questions: [
-              {
-                id: '1',
-                question:
-                  'EPIs e EPCs adequados colocados (capacete, trava-quedas, óculos, luvas)?',
-                type: 'check',
-                required: true,
-              },
-              {
-                id: '2',
-                question: 'Ponto de ancoragem seguro inspecionado e linha de vida fixada?',
-                type: 'check',
-                required: true,
-              },
-              {
-                id: '3',
-                question: 'Área isolada e sinalizada abaixo do ponto de trabalho?',
-                type: 'check',
-                required: true,
-              },
-              {
-                id: '4',
-                question: 'Quadro elétrico e rede de água identificados e bloqueados?',
-                type: 'check',
-                required: false,
-              },
-            ],
-          }
-          setPreparationTemplate(defaultPrep)
-          setPreparationChecklist(
-            defaultPrep.questions.map((q) => ({
-              question: q.question,
-              type: q.type,
-              required: q.required,
-              isOk: true,
-            })),
-          )
-        }
+        const effectivePrepTpl = buildPreparationTemplate(prepTpl, ord.service_type)
+        setPreparationTemplate(effectivePrepTpl)
+        setPreparationChecklist(initPreparationChecklist(effectivePrepTpl))
 
         // 2. Resolve questionários para cada equipamento da OS (tipo serviço + tipo equipamento)
         const initialEqChecklists: Record<string, ChecklistItem[]> = {}
@@ -479,37 +433,27 @@ export default function ExecuteService() {
     })
   }
 
-  // Handler para fotos da Preparação
-  const handlePreparationPhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files
-    if (!files || files.length === 0) return
-    setPreparationProcessingPhoto(true)
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i]
-        const validation = validateImageFile(file)
-        if (!validation.valid) {
-          toast.error(validation.error || `Arquivo "${file.name}" inválido.`)
-          continue
-        }
-        const processed = await compressImage(file)
-        setPreparationNewPhotos((prev) => [...prev, processed])
-      }
-      toast.success('Foto de preparação anexada e otimizada!')
-    } catch {
-      toast.error('Erro ao processar imagem de preparação.')
-    } finally {
-      setPreparationProcessingPhoto(false)
-      e.target.value = ''
-    }
+  // Abre o modal de Preparação: 'start' (Iniciar OS) ou 'finalize' (revisão antes de Finalizar)
+  const openPreparation = (mode: 'start' | 'finalize') => {
+    if (!order) return
+    setPreparationMode(mode)
+    setPreparationNewPhotos([])
+    setPreparationDeletedPhotos([])
+    setPreparationModalOpen(true)
   }
 
-  // Confirmação da Preparação e Início da OS
+  // Confirmação da Preparação:
+  //  - modo 'start': salva o questionário + fotos e SÓ depois muda a OS para Executando
+  //  - modo 'finalize': salva as alterações de respostas/fotos e segue para finalizar
   const handleConfirmPreparation = async () => {
     if (!order || !id) return
-    const totalPrepPhotos = preparationExistingPhotos.length + preparationNewPhotos.length
-    if (totalPrepPhotos < 1) {
-      toast.error('Obrigatório anexar pelo menos 1 foto da preparação do local e uso de EPIs.')
+    const totalPrepPhotos =
+      preparationExistingPhotos.length -
+      preparationDeletedPhotos.length +
+      preparationNewPhotos.length
+    const errors = validatePreparation(preparationChecklist, totalPrepPhotos)
+    if (errors.length > 0) {
+      toast.error(`Preparação incompleta: ${errors[0]}`)
       return
     }
 
@@ -527,6 +471,7 @@ export default function ExecuteService() {
 
       const saveOptions = {
         newPreparationPhotos: preparationNewPhotos.map((p) => p.file),
+        deletedPreparationPhotos: preparationDeletedPhotos,
       }
 
       let savedRep: ServiceReport
@@ -541,23 +486,31 @@ export default function ExecuteService() {
         setPreparationExistingPhotos(savedRep.preparation_photos)
       }
       setPreparationNewPhotos([])
+      setPreparationDeletedPhotos([])
 
-      // Transiciona a OS para in_progress
-      const updatedOrder = await serviceOrdersService.update(order.id, {
-        status: 'in_progress',
-      })
-      setOrder(updatedOrder)
-      setPreparationModalOpen(false)
-      toast.success('Preparação concluída com sucesso! Ordem de serviço em execução.')
+      if (preparationMode === 'finalize') {
+        // Revisão salva; segue com a finalização da OS
+        setPreparationModalOpen(false)
+        await doFinalizeReport(true)
+      } else {
+        // Transiciona a OS para in_progress
+        const updatedOrder = await serviceOrdersService.update(order.id, {
+          status: 'in_progress',
+        })
+        setOrder(updatedOrder)
+        setPreparationModalOpen(false)
+        toast.success('Preparação concluída com sucesso! Ordem de serviço em execução.')
+      }
     } catch (err) {
       console.error(err)
-      toast.error('Erro ao registrar preparação e iniciar OS.')
+      toast.error('Erro ao registrar a preparação.')
     } finally {
       setSavingPreparation(false)
     }
   }
 
-  // Submit and finalize report
+  // Finalizar: abre o modal de Preparação em modo revisão (respostas e fotos editáveis)
+  // antes de concluir. Cancelar o modal NÃO finaliza a OS.
   const handleFinalizeReport = async (markFinished: boolean = true) => {
     if (!order || !id) return
     // Serviço finalizado é imutável para técnicos: só o administrador pode alterar
@@ -567,6 +520,19 @@ export default function ExecuteService() {
       )
       return
     }
+    if (markFinished) {
+      setPreparationMode('finalize')
+      setPreparationNewPhotos([])
+      setPreparationDeletedPhotos([])
+      setPreparationModalOpen(true)
+      return
+    }
+    await doFinalizeReport(false)
+  }
+
+  // Submit and finalize report
+  const doFinalizeReport = async (markFinished: boolean) => {
+    if (!order || !id) return
     setSubmitting(true)
 
     try {
@@ -812,7 +778,7 @@ export default function ExecuteService() {
           {(order.status === 'open' || order.status === 'delayed') && (
             <Button
               type="button"
-              onClick={() => setPreparationModalOpen(true)}
+              onClick={() => openPreparation('start')}
               disabled={submitting || finishedLocked}
               className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-9 shadow-md"
             >
@@ -1354,7 +1320,7 @@ export default function ExecuteService() {
           {(order.status === 'open' || order.status === 'delayed') && (
             <Button
               type="button"
-              onClick={() => setPreparationModalOpen(true)}
+              onClick={() => openPreparation('start')}
               disabled={submitting || finishedLocked}
               className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-10 shadow-md px-4"
             >
@@ -1419,6 +1385,41 @@ export default function ExecuteService() {
           )}
         </div>
       </div>
+
+      {/* Modal de Preparação: obrigatório ao Iniciar / revisão editável ao Finalizar */}
+      {preparationTemplate && (
+        <PreparationChecklistModal
+          open={preparationModalOpen}
+          template={preparationTemplate}
+          checklist={preparationChecklist}
+          onChangeChecklist={setPreparationChecklist}
+          existingPhotos={preparationExistingPhotos.filter(
+            (p) => !preparationDeletedPhotos.includes(p),
+          )}
+          getExistingPhotoUrl={(filename) =>
+            existingReport ? serviceReportsService.getFileUrl(existingReport, filename) : ''
+          }
+          onRemoveExistingPhoto={(filename) =>
+            setPreparationDeletedPhotos((prev) =>
+              prev.includes(filename) ? prev : [...prev, filename],
+            )
+          }
+          newPhotos={preparationNewPhotos}
+          onAddNewPhotos={(photos) => setPreparationNewPhotos((prev) => [...prev, ...photos])}
+          onRemoveNewPhoto={(idx) =>
+            setPreparationNewPhotos((prev) => prev.filter((_, i) => i !== idx))
+          }
+          saving={savingPreparation}
+          onConfirm={handleConfirmPreparation}
+          onClose={() => setPreparationModalOpen(false)}
+          confirmLabel={
+            preparationMode === 'finalize'
+              ? 'Salvar Preparação e Finalizar OS'
+              : 'Confirmar Preparação e Iniciar OS'
+          }
+          reviewMode={preparationMode === 'finalize'}
+        />
+      )}
     </div>
   )
 }

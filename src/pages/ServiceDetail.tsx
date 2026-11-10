@@ -5,6 +5,7 @@ import { serviceReportsService } from '@/services/serviceReports'
 import { clientsService } from '@/services/clients'
 import { equipmentsService } from '@/services/equipments'
 import { usersService } from '@/services/users'
+import { questionnaireService } from '@/services/questionnaire'
 import type {
   ServiceOrder,
   ServiceReport,
@@ -416,7 +417,10 @@ export default function ServiceDetail() {
         setPrepExistingPhotos(
           Array.isArray(savedRep.preparation_photos) ? savedRep.preparation_photos : [],
         )
-        if (Array.isArray(savedRep.preparation_checklist) && savedRep.preparation_checklist.length > 0) {
+        if (
+          Array.isArray(savedRep.preparation_checklist) &&
+          savedRep.preparation_checklist.length > 0
+        ) {
           setPrepChecklist(savedRep.preparation_checklist)
         }
       } else {
@@ -1714,9 +1718,7 @@ export default function ServiceDetail() {
             report ? serviceReportsService.getFileUrl(report, filename) : ''
           }
           onRemoveExistingPhoto={(filename) =>
-            setPrepDeletedPhotos((prev) =>
-              prev.includes(filename) ? prev : [...prev, filename],
-            )
+            setPrepDeletedPhotos((prev) => (prev.includes(filename) ? prev : [...prev, filename]))
           }
           newPhotos={prepNewPhotos}
           onAddNewPhotos={(photos) => setPrepNewPhotos((prev) => [...prev, ...photos])}
