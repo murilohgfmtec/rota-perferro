@@ -33,6 +33,14 @@ export function getServiceStatusLabel(status?: string | null): string {
   return SERVICE_STATUS_LABELS[normalized] || status
 }
 
+/** Palavra (substantivo) que designa o equipamento nos títulos das seções.
+ *  Deriva do TIPO cadastrado do equipamento — nunca deve ficar escrita fixa.
+ *  Exaustor → "EXAUSTOR"; demais tipos (climatizadores) → "CLIMATIZADOR". */
+export function equipmentKindNoun(equipmentType?: string | null): string {
+  const normalized = (equipmentType || '').toLowerCase().trim()
+  return normalized.includes('exaustor') ? 'Exaustor' : 'Climatizador'
+}
+
 /** Configuração visual de badge por status */
 /** Formatação de valores monetários no padrão brasileiro (R$ 1.234,56) */
 export function formatCurrency(value?: number | null): string {

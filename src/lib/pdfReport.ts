@@ -1,5 +1,5 @@
 import { ServiceOrder, Client, ServiceReport, Equipment, ChecklistItem } from '@/types/database'
-import { getServiceStatusLabel, getServiceTypeLabel } from './labels'
+import { getServiceStatusLabel, getServiceTypeLabel, equipmentKindNoun } from './labels'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from './qrcode'
 import { serviceReportsService } from '@/services/serviceReports'
 import logoPerferroAsset from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
@@ -252,7 +252,7 @@ export function generateReportPrintWindow(data: ServiceReportData) {
             `
               <tr style="background: #f8fafc; font-weight: bold; border-top: 2px solid #cbd5e1;">
                 <td colspan="3" style="padding: 8px 10px; text-align: right; color: #314366; text-transform: uppercase; font-size: 10px;">
-                  Subtotal das Peças deste Climatizador:
+                  Subtotal das Peças deste ${esc(equipmentKindNoun(eq.type))}:
                 </td>
                 <td style="padding: 8px 10px; text-align: right; color: #166534; font-size: 12px;">
                   R$ ${eqItemsCost.toFixed(2)}
@@ -268,7 +268,7 @@ export function generateReportPrintWindow(data: ServiceReportData) {
             ? `
             <div style="margin-top: 12px;">
               <div style="font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 6px; text-transform: uppercase;">
-                Fotos do Climatizador (${eqPhotos.length}):
+                Fotos do ${esc(equipmentKindNoun(eq.type))} (${eqPhotos.length}):
               </div>
               <div style="display: flex; flex-wrap: wrap; gap: 8px;">
                 ${eqPhotos

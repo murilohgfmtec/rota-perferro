@@ -20,6 +20,7 @@ import {
   AlertCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { equipmentKindNoun } from '@/lib/labels'
 
 interface EquipmentExecutionCardProps {
   equipment: Equipment
@@ -134,6 +135,10 @@ export function EquipmentExecutionCard({
 
   const activeExistingPhotosCount = existingPhotos.filter((p) => !deletedPhotos.includes(p)).length
   const totalPhotosThisEquip = activeExistingPhotosCount + newPhotos.length
+
+  // Substantivo do equipamento derivado do tipo cadastrado (Exaustor ou Climatizador).
+  // Os Labels usam a classe "uppercase" do Tailwind, então o texto exibido sai em caixa alta.
+  const eqNoun = equipmentKindNoun(equipment.type)
 
   return (
     <div className="bg-[#121926] border border-slate-800 rounded-2xl overflow-hidden shadow-sm">
@@ -362,13 +367,17 @@ export function EquipmentExecutionCard({
               Parecer técnico e diagnóstico ({equipment.code || equipment.name})
             </Label>
             <p className="text-[11px] text-slate-400">
-              Descreva detalhadamente o estado e os procedimentos executados exclusivamente neste
-              climatizador.
+              Descreva detalhadamente o estado e os procedimentos executados exclusivamente neste{' '}
+              {eqNoun.toLowerCase()}.
             </p>
             <Textarea
               rows={3}
               disabled={disabled}
-              placeholder={`Ex: Colmeia deste climatizador higienizada com desengraxante biodegradável; correia ajustada na tensão correta; purga regulada; teste de estanqueidade sem vazamentos.`}
+              placeholder={
+                eqNoun === 'Exaustor'
+                  ? 'Ex: Higienização das pás e grade; verificação do motor, rolamentos e correias; teste de rotação e vazão; fixação e vedação revisadas.'
+                  : 'Ex: Colmeia deste climatizador higienizada com desengraxante biodegradável; correia ajustada na tensão correta; purga regulada; teste de estanqueidade sem vazamentos.'
+              }
               value={technicalNotes || ''}
               onChange={(e) => onChangeNotes(e.target.value)}
               className="bg-slate-900 border-slate-700 text-xs text-slate-200 resize-none mt-1"
@@ -381,7 +390,7 @@ export function EquipmentExecutionCard({
           <div className="flex items-center justify-between">
             <Label className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-2">
               <PackageCheck className="w-4 h-4 text-[#81C64D]" />
-              Peças aplicadas neste climatizador ({equipment.code || equipment.name})
+              Peças aplicadas neste {eqNoun.toLowerCase()} ({equipment.code || equipment.name})
             </Label>
             <span className="text-[11px] text-slate-400">Baixa direta no estoque do técnico</span>
           </div>
@@ -537,7 +546,7 @@ export function EquipmentExecutionCard({
           <div className="flex items-center justify-between">
             <Label className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-2">
               <Camera className="w-4 h-4 text-[#81C64D]" />
-              Fotos deste climatizador ({equipment.code || equipment.name})
+              Fotos deste {eqNoun.toLowerCase()} ({equipment.code || equipment.name})
             </Label>
             <span className="text-[11px] text-slate-400">
               {totalPhotosThisEquip} foto(s) deste aparelho ({totalGlobalPhotos}/{maxPhotos} no

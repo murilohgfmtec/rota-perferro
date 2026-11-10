@@ -22,7 +22,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { SignaturePad } from '@/components/SignaturePad'
 import { questionnaireService } from '@/services/questionnaire'
 import { equipmentsService } from '@/services/equipments'
-import { getServiceTypeLabel, getServiceStatusLabel } from '@/lib/labels'
+import { getServiceTypeLabel, getServiceStatusLabel, equipmentKindNoun } from '@/lib/labels'
 import { validateImageFile, compressImage, type ProcessedImage } from '@/lib/imageCompressor'
 import { PreparationChecklistModal } from '@/components/PreparationChecklistModal'
 import {
@@ -196,7 +196,8 @@ export default function ExecuteService() {
             }))
           } else {
             // Se não houver template cadastrado, usa o checklist evaporativo padrão
-            initialEqTplNames[eq.id] = 'Checklist Padrão Climatizador'
+            // (o nome exibido deriva do tipo cadastrado do equipamento)
+            initialEqTplNames[eq.id] = `Checklist Padrão ${equipmentKindNoun(eq.type)}`
             initialEqChecklists[eq.id] = DEFAULT_CHECKLIST.map((c) => ({ ...c }))
           }
         }
@@ -1003,8 +1004,17 @@ export default function ExecuteService() {
                 <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
                   1
                 </span>
-                Execução por Climatizador ({orderEquipments.length} aparelho
-                {orderEquipments.length > 1 ? 's' : ''})
+                {(() => {
+                  // Deriva o substantivo dos equipamentos reais da OS:
+                  // só diz "Climatizador" quando TODOS os aparelhos são climatizadores
+                  const nouns = orderEquipments.map((e) => equipmentKindNoun(e.type))
+                  const sectionNoun = nouns.every((n) => n === 'Climatizador')
+                    ? 'Climatizador'
+                    : 'Equipamento'
+                  return `Execução por ${sectionNoun} (${orderEquipments.length} aparelho${
+                    orderEquipments.length > 1 ? 's' : ''
+                  })`
+                })()}
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
                 Questionário específico, parecer técnico, peças e fotos registrados diretamente por

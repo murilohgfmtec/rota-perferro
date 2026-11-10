@@ -61,6 +61,7 @@ import {
   getServiceStatusBadgeClass,
   formatCurrency,
   parseCurrencyInput,
+  equipmentKindNoun,
 } from '@/lib/labels'
 import { useAuth } from '@/contexts/AuthContext'
 import { toast } from 'sonner'
@@ -1069,7 +1070,10 @@ export default function ServiceDetail() {
                         for (const sec of report.equipment_sections) {
                           if (Array.isArray(sec.photos) && sec.photos.includes(photoName)) {
                             eqLabel = sec.equipment_code
-                              ? `${sec.equipment_code} (${sec.equipment_name || 'Climatizador'})`
+                              ? `${sec.equipment_code} (${
+                                  sec.equipment_name ||
+                                  equipmentKindNoun((sec as any).equipment_type)
+                                })`
                               : sec.equipment_name || ''
                             break
                           }

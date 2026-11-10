@@ -20,27 +20,46 @@ export function extractFieldErrors(error: unknown): FieldErrors {
   return errors
 }
 
-const AUTH_ERROR_MESSAGES: Record<string, string> = {
-  login: 'E-mail ou senha incorretos. Verifique suas credenciais e tente novamente.',
-  create_user: 'Não foi possível criar o usuário. Verifique os dados informados.',
-  update_user: 'Não foi possível atualizar o usuário. Verifique os dados informados.',
-}
-
-// Traduz erros comuns de autenticação do PocketBase para mensagens amigáveis
+/** Traduz erros de autenticação do PocketBase para mensagens amigáveis em português.
+ *  context: 'login' | 'create_user' | 'update_user' */
 export function translateAuthError(
   error: unknown,
   context: 'login' | 'create_user' | 'update_user',
 ): string {
   if (!(error instanceof ClientResponseError)) {
-    return error instanceof Error ? error.message : 'Ocorreu um erro inesperado.'
+    return error instanceof Error
+      ? error.message
+      : context === 'login'
+        ? 'Não foi possível entrar. Verifique seu e-mail e senha.'
+        : 'Erro ao salvar o usuário. Tente novamente.'
   }
-  if (error.status === 400 && /invalid|credential|auth/i.test(error.message || '')) {
-    return AUTH_ERROR_MESSAGES[context]
-  }
+  const status = error.status
   const fieldMsgs = Object.values(extractFieldErrors(error))
-  if (fieldMsgs.length > 0) return fieldMsgs.join(' ')
-  if (error.status === 400) return AUTH_ERROR_MESSAGES[context]
-  return error.message || AUTH_ERROR_MESSAGES[context]
+  const fieldText = fieldMsgs.length > 0 ? fieldMsgs.join(' ') : ''
+
+  if (context === 'login') {
+    if (status === 400 || status === 401 || status === 404) {
+      return 'E-mail ou senha inválidos. Verifique suas credenciais e tente novamente.'
+    }
+    if (status === 429) {
+      return 'Muitas tentativas de login. Aguarde alguns instantes e tente novamente.'
+    }
+    return fieldText || 'Não foi possível entrar. Tente novamente em instantes.'
+  }
+
+  if (status === 400) {
+    if (/email/i.test(fieldText)) {
+      return 'E-mail já cadastrado ou inválido. Verifique e tente novamente.'
+    }
+    if (/password/i.test(fieldText)) {
+      return 'Senha inválida. Ela deve ter no mínimo 8 caracteres e atender às regras de segurança.'
+    }
+    if (fieldText) return fieldText
+    return 'Dados do usuário inválidos. Verifique os campos e tente novamente.'
+  }
+  if (status === 403) return 'Você não tem permissão para realizar esta operação.'
+  if (status === 404) return 'Usuário não encontrado.'
+  return fieldText || 'Erro ao salvar o usuário. Tente novamente.'
 }
 
 export function getErrorMessage(error: unknown): string {
