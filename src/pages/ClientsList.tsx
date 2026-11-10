@@ -21,10 +21,12 @@ import {
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
+import { useAuth } from '@/contexts/AuthContext'
 import { toast } from 'sonner'
 
 export default function ClientsList() {
   const navigate = useNavigate()
+  const { isAdmin } = useAuth()
   const [clients, setClients] = useState<Client[]>([])
   const [equipments, setEquipments] = useState<Equipment[]>([])
   const [search, setSearch] = useState('')
@@ -61,6 +63,10 @@ export default function ClientsList() {
 
   const handleCreateClient = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!isAdmin) {
+      toast.error('Apenas administradores podem cadastrar novos clientes.')
+      return
+    }
     if (!clientName.trim()) return
     setSaving(true)
     try {
@@ -109,13 +115,15 @@ export default function ClientsList() {
           <h1 className="text-2xl font-bold tracking-tight text-white">Clientes & Equipamentos</h1>
         </div>
 
-        <Button
-          onClick={() => setShowNewModal(true)}
-          className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
-        >
-          <Plus className="w-4 h-4 mr-1.5" />
-          Novo Cliente
-        </Button>
+        {isAdmin && (
+          <Button
+            onClick={() => setShowNewModal(true)}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
+          >
+            <Plus className="w-4 h-4 mr-1.5" />
+            Novo Cliente
+          </Button>
+        )}
       </div>
 
       {/* Search */}

@@ -1,6 +1,7 @@
 import type { ServiceOrder, ServiceReport, Equipment, Client } from '@/types/database'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
 import { serviceReportsService } from '@/services/serviceReports'
+import { getServiceTypeLabel, getServiceStatusLabel } from '@/lib/labels'
 // Logo usada também no Layout/Login — importada pelo bundler, vira URL estática garantida
 import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
 
@@ -218,6 +219,18 @@ export function generateReportPrintWindow(data: ServiceReportData) {
           padding: 16px;
           margin-bottom: 16px;
           background: #f8fafc;
+          page-break-inside: avoid;
+        }
+        .equipment-card {
+          border: 1px solid #cbd5e1;
+          border-radius: 8px;
+          padding: 12px 14px;
+          background: #ffffff;
+          page-break-inside: avoid;
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          gap: 12px;
         }
         .section-title {
           font-size: 14px;
@@ -266,79 +279,101 @@ export function generateReportPrintWindow(data: ServiceReportData) {
         </div>
       </div>
 
-      <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 16px;">
-        <div class="box" style="margin-bottom: 0;">
-          <div class="section-title">Dados do Cliente</div>
-          <div style="font-size: 14px; font-weight: 700; color: #0f172a;">${esc(cliente?.name || 'Cliente')}</div>
-          ${cliente?.company_name ? `<div style="font-size: 12px; color: #64748b;">${esc(cliente.company_name)}</div>` : ''}
-          ${cliente?.document ? `<div style="font-size: 12px; color: #64748b;">CNPJ/CPF: ${esc(cliente.document)}</div>` : ''}
-          <div style="font-size: 12px; color: #64748b; margin-top: 4px;">
-            Endereço: ${esc(cliente?.address || '-')} ${cliente?.neighborhood ? `- ${esc(cliente.neighborhood)}` : ''} ${cliente?.city ? `(${esc(cliente.city)}/${esc(cliente.state || 'SP')})` : ''}
+      <div class="box">
+        <div class="section-title">Dados do Cliente</div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px;">
+          <div>
+            <div style="font-size: 15px; font-weight: 700; color: #0f172a;">${esc(cliente?.name || 'Cliente')}</div>
+            ${cliente?.company_name ? `<div style="font-size: 12px; color: #64748b; margin-top: 2px;">${esc(cliente.company_name)}</div>` : ''}
+            ${cliente?.document ? `<div style="font-size: 12px; color: #64748b; margin-top: 2px;">CNPJ/CPF: ${esc(cliente.document)}</div>` : ''}
           </div>
-          <div style="font-size: 12px; color: #64748b;">Telefone: ${esc(cliente?.phone || '-')} | E-mail: ${esc(cliente?.email || '-')}</div>
+          <div style="font-size: 12px; color: #64748b;">
+            <div><strong>Endereço:</strong> ${esc(cliente?.address || '-')} ${cliente?.neighborhood ? `- ${esc(cliente.neighborhood)}` : ''}</div>
+            <div style="margin-top: 2px;"><strong>Cidade/UF:</strong> ${esc(cliente?.city || '-')}${cliente?.state ? `/${esc(cliente.state)}` : ''}</div>
+            <div style="margin-top: 2px;"><strong>Telefone:</strong> ${esc(cliente?.phone || '-')} | <strong>E-mail:</strong> ${esc(cliente?.email || '-')}</div>
+          </div>
         </div>
+      </div>
 
-        <div class="box" style="margin-bottom: 0;">
-          <div class="section-title">
-            ${allEquipments.length > 1 ? `Equipamentos Atendidos (${allEquipments.length})` : 'Equipamento'}
-          </div>
-          ${
-            allEquipments.length === 0
-              ? '<div style="font-size: 12px; color: #64748b;">Nenhum equipamento vinculado</div>'
-              : allEquipments.length === 1
-                ? `
-                <div style="display: flex; align-items: center; justify-content: space-between;">
-                  <div>
-                    <div style="font-size: 13px; font-weight: 700;">${esc(singleEquip.name)}</div>
-                    <div style="font-size: 11px; color: #64748b;">Tag: <strong>${esc(singleEquip.code || '-')}</strong></div>
-                    <div style="font-size: 11px; color: #64748b;">Tipo: ${esc(singleEquip.type || '-')}${singleEquip.capacity_btu ? ` (${esc(singleEquip.capacity_btu)} m³/h)` : ''}</div>
-                    <div style="font-size: 11px; color: #64748b;">Local: ${esc(singleEquip.location_area || '-')}</div>
-                  </div>
-                  ${
-                    qrUrl
-                      ? `
-                    <div style="text-align: center; margin-left: 10px;">
-                      <img src="${qrUrl}" alt="QR Histórico" style="width: 70px; height: 70px; border-radius: 4px; border: 1px solid #cbd5e1; padding: 2px; background: white;" />
-                      <div style="font-size: 9px; color: #64748b; margin-top: 2px;">QR Histórico</div>
-                    </div>
-                  `
-                      : ''
-                  }
-                </div>
-              `
-                : `
-                <div style="display: flex; flex-direction: column; gap: 8px; max-height: 140px; overflow-y: auto;">
-                  ${allEquipments
-                    .map((eq) => {
-                      const eqQr = generateQRCodeSvg(getPublicEquipmentUrl(eq.code || eq.id), 55)
-                      return `
-                        <div style="display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f1f5f9; padding-bottom: 4px;">
-                          <div>
-                            <div style="font-size: 11px; font-weight: 700; color: #0f172a;">${esc(eq.code || '')} — ${esc(eq.name || '')}</div>
-                            <div style="font-size: 10px; color: #64748b;">${esc(eq.location_area || eq.type || '-')}</div>
-                          </div>
-                          ${
-                            eqQr
-                              ? `<img src="${eqQr}" alt="QR" style="width: 40px; height: 40px; border: 1px solid #e2e8f0; border-radius: 4px;" />`
-                              : ''
-                          }
-                        </div>
-                      `
-                    })
-                    .join('')}
-                </div>
-              `
-          }
+      <div class="box" style="page-break-inside: auto;">
+        <div class="section-title">
+          ${allEquipments.length > 1 ? `Equipamentos Atendidos (${allEquipments.length})` : 'Equipamento Atendido'}
         </div>
+        ${
+          allEquipments.length === 0
+            ? '<div style="font-size: 12px; color: #64748b;">Nenhum equipamento vinculado nesta Ordem de Serviço.</div>'
+            : allEquipments.length === 1
+              ? `
+              <div class="equipment-card">
+                <div>
+                  <div style="font-size: 14px; font-weight: 700; color: #0f172a;">${esc(singleEquip.name)}</div>
+                  <div style="font-size: 12px; color: #64748b; margin-top: 2px;">
+                    Tag: <strong style="color: #314366; font-family: monospace;">${esc(singleEquip.code || '-')}</strong>
+                    ${singleEquip.type ? ` | Tipo: <strong>${esc(singleEquip.type)}</strong>` : ''}
+                    ${singleEquip.capacity_btu ? ` | Vazão: <strong>${esc(singleEquip.capacity_btu)} m³/h</strong>` : ''}
+                  </div>
+                  ${singleEquip.location_area ? `<div style="font-size: 12px; color: #64748b; margin-top: 2px;">Localização: <strong>${esc(singleEquip.location_area)}</strong></div>` : ''}
+                </div>
+                ${
+                  qrUrl
+                    ? `
+                  <div style="text-align: center; flex-shrink: 0;">
+                    <img src="${qrUrl}" alt="QR Histórico" style="width: 72px; height: 72px; border-radius: 6px; border: 1px solid #cbd5e1; padding: 2px; background: white; display: block;" />
+                    <div style="font-size: 9px; color: #64748b; margin-top: 2px; font-weight: 600;">QR Histórico</div>
+                  </div>
+                `
+                    : ''
+                }
+              </div>
+            `
+              : `
+              <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px;">
+                ${allEquipments
+                  .map((eq) => {
+                    const eqQr = generateQRCodeSvg(getPublicEquipmentUrl(eq.code || eq.id), 60)
+                    return `
+                      <div class="equipment-card">
+                        <div style="flex: 1; min-width: 0;">
+                          <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 2px;">
+                            <span style="font-family: monospace; font-size: 12px; font-weight: 800; color: #166534; background: #dcfce7; padding: 1px 6px; border-radius: 4px;">
+                              ${esc(eq.code || 'S/TAG')}
+                            </span>
+                            ${eq.type ? `<span style="font-size: 11px; color: #64748b;">${esc(eq.type)}</span>` : ''}
+                          </div>
+                          <div style="font-size: 13px; font-weight: 700; color: #0f172a; word-break: break-word;">
+                            ${esc(eq.name || 'Climatizador')}
+                          </div>
+                          <div style="font-size: 11px; color: #64748b; margin-top: 3px;">
+                            ${eq.location_area ? `📍 ${esc(eq.location_area)}` : 'Setor não informado'}
+                            ${eq.capacity_btu ? ` • ${esc(eq.capacity_btu)} m³/h` : ''}
+                          </div>
+                        </div>
+                        ${
+                          eqQr
+                            ? `
+                          <div style="text-align: center; flex-shrink: 0; margin-left: 8px;">
+                            <img src="${eqQr}" alt="QR" style="width: 55px; height: 55px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px; background: white; display: block;" />
+                            <div style="font-size: 8px; color: #64748b; margin-top: 1px;">Histórico</div>
+                          </div>
+                        `
+                            : ''
+                        }
+                      </div>
+                    `
+                  })
+                  .join('')}
+              </div>
+            `
+        }
       </div>
 
       <div class="box">
         <div class="section-title">Serviço Realizado</div>
         <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; font-size: 12px; margin-bottom: 10px;">
           <div><strong>Título:</strong> ${esc(order.title)}</div>
-          <div><strong>Tipo:</strong> ${esc(order.service_type)}</div>
+          <div><strong>Tipo de Serviço:</strong> ${esc(getServiceTypeLabel(order.service_type))}</div>
           <div><strong>Técnico:</strong> ${esc(order.expand?.technician_id?.name || 'Não atribuído')}</div>
-          <div><strong>Status:</strong> ${esc(order.status.toUpperCase())}</div>
+          <div><strong>Status:</strong> <span style="font-weight: 700; color: #314366;">${esc(getServiceStatusLabel(order.status).toUpperCase())}</span></div>
         </div>
         ${order.description ? `<div style="font-size: 12px; color: #475569;"><strong>Descrição:</strong> ${esc(order.description)}</div>` : ''}
         ${

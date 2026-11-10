@@ -20,14 +20,19 @@ import {
   Calendar,
   Save,
   Trash2,
+  Download,
 } from 'lucide-react'
-import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
+import { generateQRCodeSvg, getPublicEquipmentUrl, downloadQRCodePng } from '@/lib/qrcode'
+import { getServiceStatusLabel } from '@/lib/labels'
+import { useAuth } from '@/contexts/AuthContext'
 import { toast } from 'sonner'
 
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const { isAdmin } = useAuth()
 
+  const [downloadingQrId, setDownloadingQrId] = useState<string | null>(null)
   const [client, setClient] = useState<Client | null>(null)
   const [equipments, setEquipments] = useState<Equipment[]>([])
   const [orders, setOrders] = useState<ServiceOrder[]>([])
@@ -71,6 +76,10 @@ export default function ClientDetail() {
 
   const handleCreateEquipment = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (!isAdmin) {
+      toast.error('Apenas administradores podem cadastrar novos equipamentos.')
+      return
+    }
     if (!id || !eqName.trim()) return
     setSavingEq(true)
 
@@ -142,13 +151,15 @@ export default function ClientDetail() {
             )}
           </div>
 
-          <Button
-            onClick={() => setShowEqModal(true)}
-            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
-          >
-            <Plus className="w-4 h-4 mr-1.5" />
-            Adicionar Equipamento
-          </Button>
+          {isAdmin && (
+            <Button
+              onClick={() => setShowEqModal(true)}
+              className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
+            >
+              <Plus className="w-4 h-4 mr-1.5" />
+              Adicionar Equipamento
+            </Button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-slate-800 text-xs text-slate-300">
@@ -303,14 +314,16 @@ export default function ClientDetail() {
             <p className="text-xs text-slate-400">
               Nenhum equipamento cadastrado para este cliente ainda.
             </p>
-            <Button
-              onClick={() => setShowEqModal(true)}
-              variant="outline"
-              size="sm"
-              className="text-xs border-slate-700 text-slate-300"
-            >
-              Cadastrar Primeiro Equipamento
-            </Button>
+            {isAdmin && (
+              <Button
+                onClick={() => setShowEqModal(true)}
+                variant="outline"
+                size="sm"
+                className="text-xs border-slate-700 text-slate-300"
+              >
+                Cadastrar Primeiro Equipamento
+              </Button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -354,10 +367,46 @@ export default function ClientDetail() {
                     </div>
                   </div>
 
-                  {/* QR Code thumbnail */}
-                  <div className="bg-white p-2 rounded-xl text-center shrink-0 border border-slate-700">
-                    <img src={qrUrl} alt="QR Code" className="w-18 h-18" />
-                    <span className="text-[9px] font-bold text-slate-800 block mt-0.5">QR Tag</span>
+                  {/* QR Code thumbnail and Download for Admin */}
+                  <div className="flex flex-col items-center gap-1.5 shrink-0">
+                    <div className="bg-white p-2 rounded-xl text-center border border-slate-700 shadow-sm">
+                      <img src={qrUrl} alt="QR Code" className="w-18 h-18" />
+                      <span className="text-[9px] font-bold text-slate-800 block mt-0.5">
+                        QR Tag
+                      </span>
+                    </div>
+                    {isAdmin && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={downloadingQrId === eq.id}
+                        onClick={async () => {
+                          try {
+                            setDownloadingQrId(eq.id)
+                            const qrTarget = getPublicEquipmentUrl(eq.code || eq.id)
+                            const sanitizedTag = (eq.code || eq.name || 'climatizador').replace(
+                              /[^a-zA-Z0-9_-]/g,
+                              '_',
+                            )
+                            await downloadQRCodePng(qrTarget, `qrcode-${sanitizedTag}.png`, 1024)
+                            toast.success(
+                              `QR Code de ${eq.code || eq.name} baixado em alta resolução!`,
+                            )
+                          } catch (err) {
+                            console.error(err)
+                            toast.error('Erro ao baixar QR Code.')
+                          } finally {
+                            setDownloadingQrId(null)
+                          }
+                        }}
+                        className="h-7 text-[10px] px-2 bg-slate-900/90 border-slate-700 text-[#81C64D] hover:bg-[#81C64D]/10 hover:text-[#81C64D] hover:border-[#81C64D]/40 font-semibold w-full"
+                        title="Baixar QRCode em alta resolução (PNG 1024px)"
+                      >
+                        <Download className="w-3 h-3 mr-1" />
+                        {downloadingQrId === eq.id ? 'Baixando...' : 'PNG 512px+'}
+                      </Button>
+                    )}
                   </div>
                 </div>
               )
@@ -401,11 +450,15 @@ export default function ClientDetail() {
                         ? 'bg-emerald-500/20 text-emerald-400'
                         : o.status === 'in_progress'
                           ? 'bg-amber-500/20 text-amber-400'
-                          : 'bg-sky-500/20 text-sky-400'
+                          : o.status === 'paused'
+                            ? 'bg-violet-500/20 text-violet-400'
+                            : o.status === 'delayed'
+                              ? 'bg-rose-500/20 text-rose-400'
+                              : 'bg-sky-500/20 text-sky-400'
                     }`}
                   >
-                    {o.status.toUpperCase()}
-                  </span>
+                    {getServiceStatusLabel(o.status).toUpperCase()}
+                  </span>{' '}
                 </div>
               </div>
             ))}

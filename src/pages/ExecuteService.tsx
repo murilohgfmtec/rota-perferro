@@ -21,6 +21,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { SignaturePad } from '@/components/SignaturePad'
 import { questionnaireService } from '@/services/questionnaire'
 import { equipmentsService } from '@/services/equipments'
+import { getServiceTypeLabel, getServiceStatusLabel } from '@/lib/labels'
 import { validateImageFile, compressImage, type ProcessedImage } from '@/lib/imageCompressor'
 import { EquipmentExecutionCard } from '@/components/EquipmentExecutionCard'
 import {
@@ -692,6 +693,13 @@ export default function ExecuteService() {
               <span className="text-xs text-slate-400">•</span>
               <span className="text-xs text-slate-300 font-medium">
                 {order.expand?.client_id?.name}
+              </span>
+              <span className="text-slate-400">•</span>
+              <span className="text-[10px] uppercase font-semibold text-[#81C64D] bg-[#81C64D]/10 px-2 py-0.5 rounded">
+                {getServiceTypeLabel(order.service_type)}
+              </span>
+              <span className="text-[10px] uppercase font-semibold text-slate-300 bg-slate-800 px-2 py-0.5 rounded">
+                {getServiceStatusLabel(order.status)}
               </span>
             </div>
             <h1 className="text-lg font-bold text-white mt-1">{order.title}</h1>

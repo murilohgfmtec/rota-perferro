@@ -5,6 +5,7 @@ import { serviceOrdersService } from '@/services/serviceOrders'
 import { serviceReportsService } from '@/services/serviceReports'
 import type { Equipment, ServiceOrder, ServiceReport } from '@/types/database'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
+import { getServiceStatusLabel } from '@/lib/labels'
 import {
   Wrench,
   ShieldCheck,
@@ -203,11 +204,15 @@ export default function PublicEquipmentHistory() {
                       <span
                         className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${
                           order.status === 'finished'
-                            ? 'bg-emerald-500/20 text-emerald-400'
-                            : 'bg-amber-500/20 text-amber-400'
+                            ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                            : order.status === 'in_progress'
+                              ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                              : order.status === 'paused'
+                                ? 'bg-violet-500/20 text-violet-400 border border-violet-500/30'
+                                : 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
                         }`}
                       >
-                        {order.status === 'finished' ? 'FINALIZADO' : 'EM ANDAMENTO'}
+                        {getServiceStatusLabel(order.status).toUpperCase()}
                       </span>
                       <span className="text-xs text-slate-400 flex items-center gap-1">
                         <Calendar className="w-3 h-3" />

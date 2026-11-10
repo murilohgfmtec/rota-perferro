@@ -36,6 +36,11 @@ import {
 } from 'lucide-react'
 import { generateReportPrintWindow } from '@/lib/pdfReport'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
+import {
+  getServiceTypeLabel,
+  getServiceStatusLabel,
+  getServiceStatusBadgeClass,
+} from '@/lib/labels'
 import { useAuth } from '@/contexts/AuthContext'
 import { toast } from 'sonner'
 
@@ -235,23 +240,11 @@ export default function ServiceDetail() {
               <span className="font-mono text-base font-extrabold text-[#81C64D]">
                 {order.order_number}
               </span>
-              <Badge className="bg-[#314366] text-white border-0 text-xs uppercase">
-                {order.service_type}
+              <Badge className="bg-[#314366] text-white border-0 text-xs uppercase font-semibold">
+                {getServiceTypeLabel(order.service_type)}
               </Badge>
-              <Badge
-                className={
-                  status === 'finished'
-                    ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                    : status === 'in_progress'
-                      ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30'
-                      : status === 'paused'
-                        ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
-                        : status === 'delayed'
-                          ? 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
-                          : 'bg-slate-500/20 text-slate-300 border border-slate-500/30'
-                }
-              >
-                {status === 'paused' ? 'PAUSADO' : status.toUpperCase()}
+              <Badge className={getServiceStatusBadgeClass(status)}>
+                {getServiceStatusLabel(status).toUpperCase()}
               </Badge>
             </div>
             <h1 className="text-xl font-bold text-white">{order.title}</h1>

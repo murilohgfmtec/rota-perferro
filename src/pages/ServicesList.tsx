@@ -19,15 +19,32 @@ import {
   AlertCircle,
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
+import { getServiceTypeLabel, getServiceStatusLabel } from '@/lib/labels'
 import { toast } from 'sonner'
 
 const STATUS_MAP: Record<ServiceOrderStatus, { label: string; bg: string; text: string }> = {
-  open: { label: 'Aberto', bg: 'bg-sky-500/15', text: 'text-sky-400' },
-  in_progress: { label: 'Executando', bg: 'bg-amber-500/15', text: 'text-amber-400' },
-  finished: { label: 'Finalizado', bg: 'bg-emerald-500/15', text: 'text-emerald-400' },
-  delayed: { label: 'Atrasado', bg: 'bg-rose-500/15', text: 'text-rose-400' },
-  canceled: { label: 'Cancelado', bg: 'bg-slate-500/15', text: 'text-slate-400' },
-  paused: { label: 'Pausado', bg: 'bg-violet-500/15', text: 'text-violet-400' },
+  open: { label: getServiceStatusLabel('open'), bg: 'bg-sky-500/15', text: 'text-sky-400' },
+  in_progress: {
+    label: getServiceStatusLabel('in_progress'),
+    bg: 'bg-amber-500/15',
+    text: 'text-amber-400',
+  },
+  finished: {
+    label: getServiceStatusLabel('finished'),
+    bg: 'bg-emerald-500/15',
+    text: 'text-emerald-400',
+  },
+  delayed: { label: getServiceStatusLabel('delayed'), bg: 'bg-rose-500/15', text: 'text-rose-400' },
+  canceled: {
+    label: getServiceStatusLabel('canceled'),
+    bg: 'bg-slate-500/15',
+    text: 'text-slate-400',
+  },
+  paused: {
+    label: getServiceStatusLabel('paused'),
+    bg: 'bg-violet-500/15',
+    text: 'text-violet-400',
+  },
 }
 
 export default function ServicesList() {
@@ -179,13 +196,7 @@ export default function ServicesList() {
                       {st.label}
                     </span>
                     <span className="text-[10px] uppercase font-semibold text-slate-400 bg-slate-800 px-2 py-0.5 rounded">
-                      {order.service_type === 'preventive'
-                        ? 'Preventiva'
-                        : order.service_type === 'corrective'
-                          ? 'Corretiva'
-                          : order.service_type === 'installation'
-                            ? 'Instalação'
-                            : 'Vistoria'}
+                      {getServiceTypeLabel(order.service_type)}
                     </span>
                   </div>
 
