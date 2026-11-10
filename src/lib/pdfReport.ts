@@ -61,19 +61,27 @@ export function generateReportPrintWindow(data: ServiceReportData) {
   if (preparationChecklist.length > 0 || preparationPhotos.length > 0) {
     const prepItemsHtml = preparationChecklist
       .map((item) => {
+        const itemLabel = item.question || item.item || 'Item'
         let statusBadge = ''
-        if (item.status === 'conforme') {
+        if (item.status === 'conforme' || item.isOk === true) {
           statusBadge = '<span class="status-badge status-conforme">✓ Conforme</span>'
-        } else if (item.status === 'nao_conforme') {
+        } else if (item.status === 'nao_conforme' || item.isOk === false) {
           statusBadge = '<span class="status-badge status-nao-conforme">✗ Não Conforme</span>'
+        } else if (item.answer) {
+          statusBadge = `<span class="status-badge status-conforme">${esc(item.answer)}</span>`
         } else {
           statusBadge = '<span class="status-badge status-na">N/A</span>'
         }
+        const noteText =
+          item.notes ||
+          (item.answer && item.answer !== 'Conforme' && item.answer !== 'Irregular'
+            ? item.answer
+            : '-')
         return `
           <tr style="border-bottom: 1px solid #e2e8f0;">
-            <td style="padding: 7px 10px; color: #1e293b; font-weight: 500;">${esc(item.item)}</td>
+            <td style="padding: 7px 10px; color: #1e293b; font-weight: 500;">${esc(itemLabel)}</td>
             <td style="padding: 7px 10px; text-align: center;">${statusBadge}</td>
-            <td style="padding: 7px 10px; color: #64748b; font-size: 11px;">${esc(item.notes || '-')}</td>
+            <td style="padding: 7px 10px; color: #64748b; font-size: 11px;">${esc(noteText)}</td>
           </tr>
         `
       })
@@ -153,19 +161,27 @@ export function generateReportPrintWindow(data: ServiceReportData) {
         const eqChecklist = sectionData?.checklist_data || []
         const checklistRows = eqChecklist
           .map((item) => {
+            const itemLabel = item.question || item.item || 'Item'
             let statusBadge = ''
-            if (item.status === 'conforme') {
+            if (item.status === 'conforme' || item.isOk === true) {
               statusBadge = '<span class="status-badge status-conforme">✓ Conforme</span>'
-            } else if (item.status === 'nao_conforme') {
+            } else if (item.status === 'nao_conforme' || item.isOk === false) {
               statusBadge = '<span class="status-badge status-nao-conforme">✗ Não Conforme</span>'
+            } else if (item.answer) {
+              statusBadge = `<span class="status-badge status-conforme">${esc(item.answer)}</span>`
             } else {
               statusBadge = '<span class="status-badge status-na">N/A</span>'
             }
+            const noteText =
+              item.notes ||
+              (item.answer && item.answer !== 'Conforme' && item.answer !== 'Irregular'
+                ? item.answer
+                : '-')
             return `
               <tr style="border-bottom: 1px solid #e2e8f0;">
-                <td style="padding: 7px 10px; color: #1e293b; font-weight: 500;">${esc(item.item)}</td>
+                <td style="padding: 7px 10px; color: #1e293b; font-weight: 500;">${esc(itemLabel)}</td>
                 <td style="padding: 7px 10px; text-align: center;">${statusBadge}</td>
-                <td style="padding: 7px 10px; color: #64748b; font-size: 11px;">${esc(item.notes || '-')}</td>
+                <td style="padding: 7px 10px; color: #64748b; font-size: 11px;">${esc(noteText)}</td>
               </tr>
             `
           })
@@ -358,19 +374,27 @@ export function generateReportPrintWindow(data: ServiceReportData) {
   ) {
     const legRows = report.checklist_data
       .map((item) => {
+        const itemLabel = item.question || item.item || 'Item'
         let statusBadge = ''
-        if (item.status === 'conforme') {
+        if (item.status === 'conforme' || item.isOk === true) {
           statusBadge = '<span class="status-badge status-conforme">✓ Conforme</span>'
-        } else if (item.status === 'nao_conforme') {
+        } else if (item.status === 'nao_conforme' || item.isOk === false) {
           statusBadge = '<span class="status-badge status-nao-conforme">✗ Não Conforme</span>'
+        } else if (item.answer) {
+          statusBadge = `<span class="status-badge status-conforme">${esc(item.answer)}</span>`
         } else {
           statusBadge = '<span class="status-badge status-na">N/A</span>'
         }
+        const noteText =
+          item.notes ||
+          (item.answer && item.answer !== 'Conforme' && item.answer !== 'Irregular'
+            ? item.answer
+            : '-')
         return `
           <tr style="border-bottom: 1px solid #e2e8f0;">
-            <td style="padding: 7px 10px; color: #1e293b; font-weight: 500;">${esc(item.item)}</td>
+            <td style="padding: 7px 10px; color: #1e293b; font-weight: 500;">${esc(itemLabel)}</td>
             <td style="padding: 7px 10px; text-align: center;">${statusBadge}</td>
-            <td style="padding: 7px 10px; color: #64748b; font-size: 11px;">${esc(item.notes || '-')}</td>
+            <td style="padding: 7px 10px; color: #64748b; font-size: 11px;">${esc(noteText)}</td>
           </tr>
         `
       })

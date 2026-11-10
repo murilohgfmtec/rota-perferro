@@ -13,6 +13,7 @@ import type {
   ChecklistItem,
   UsedItem,
   Equipment,
+  QuestionnaireTemplate,
 } from '@/types/database'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -232,10 +233,7 @@ export default function ExecuteService() {
         const initialEqTplNames: Record<string, string> = {}
 
         for (const eq of resolvedEquips) {
-          const eqTpl = await questionnaireService.resolveForServiceAndEquipment(
-            ord.service_type,
-            eq.type,
-          )
+          const eqTpl = await questionnaireService.resolveForEquipment(ord.service_type, eq.type)
           if (eqTpl && eqTpl.questions && eqTpl.questions.length > 0) {
             initialEqTplNames[eq.id] = eqTpl.name
             initialEqChecklists[eq.id] = eqTpl.questions.map((q) => ({

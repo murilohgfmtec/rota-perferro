@@ -152,9 +152,12 @@ export type QuestionType = 'check' | 'text' | 'single' | 'multiple' | 'number'
 
 export interface ChecklistItem {
   question: string
+  // Compatibilidade com registros legados ou formatos alternativos
+  item?: string
   answer?: string
   notes?: string
   isOk?: boolean
+  status?: 'conforme' | 'nao_conforme' | 'na' | string
   // Preenchidos quando a pergunta vem do questionário personalizado (painel de Configurações)
   type?: QuestionType
   options?: string[]
@@ -162,6 +165,7 @@ export interface ChecklistItem {
 }
 
 export interface QuestionnaireQuestion {
+  id?: string
   question: string
   type: QuestionType
   options?: string[]
