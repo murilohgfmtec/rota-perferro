@@ -5,12 +5,12 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { ShieldCheck, Wrench, ArrowRight, Loader2, KeyRound } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
 
 export default function Login() {
-  const { login, switchAccountQuick } = useAuth()
+  const { login } = useAuth()
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -25,19 +25,6 @@ export default function Login() {
       navigate('/')
     } catch (err: unknown) {
       toast.error('Credenciais inválidas. Verifique seu e-mail e senha.')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const handleQuickLogin = async (targetEmail: string, roleName: string) => {
-    setLoading(true)
-    try {
-      await switchAccountQuick(targetEmail)
-      toast.success(`Conectado como ${roleName}!`)
-      navigate('/')
-    } catch (_) {
-      toast.error('Erro ao alternar de conta.')
     } finally {
       setLoading(false)
     }
@@ -80,6 +67,7 @@ export default function Login() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
+                  autoComplete="email"
                   className="bg-slate-900/60 border-slate-700 text-white placeholder:text-slate-500"
                 />
               </div>
@@ -95,6 +83,7 @@ export default function Login() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
+                  autoComplete="current-password"
                   className="bg-slate-900/60 border-slate-700 text-white placeholder:text-slate-500"
                 />
               </div>
@@ -107,70 +96,6 @@ export default function Login() {
                 {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Entrar no Sistema'}
               </Button>
             </form>
-
-            {/* Quick Demo Access Bar */}
-            <div className="mt-6 pt-6 border-t border-slate-700/70 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                <KeyRound className="w-3.5 h-3.5 text-[#81C64D]" />
-                Acesso Rápido de Demonstração
-              </div>
-
-              <div className="grid grid-cols-1 gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    handleQuickLogin('contato@climatizadoresperferro.com.br', 'Administrador')
-                  }
-                  className="justify-between border-slate-700 bg-slate-800/70 hover:bg-slate-800 text-slate-200 h-10 text-xs"
-                >
-                  <span className="flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-[#81C64D]" />
-                    <span>
-                      Entrar como <strong>Administrador</strong>
-                    </span>
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                </Button>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    handleQuickLogin(
-                      'carlos.tecnico@climatizadoresperferro.com.br',
-                      'Técnico Carlos',
-                    )
-                  }
-                  className="justify-between border-slate-700 bg-slate-800/70 hover:bg-slate-800 text-slate-200 h-10 text-xs"
-                >
-                  <span className="flex items-center gap-2">
-                    <Wrench className="w-4 h-4 text-[#81C64D]" />
-                    <span>
-                      Entrar como <strong>Técnico Carlos</strong> (Furgão 01)
-                    </span>
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                </Button>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() =>
-                    handleQuickLogin('lucas.silva@climatizadoresperferro.com.br', 'Técnico Lucas')
-                  }
-                  className="justify-between border-slate-700 bg-slate-800/70 hover:bg-slate-800 text-slate-200 h-10 text-xs"
-                >
-                  <span className="flex items-center gap-2">
-                    <Wrench className="w-4 h-4 text-[#81C64D]" />
-                    <span>
-                      Entrar como <strong>Técnico Lucas</strong> (Furgão 02)
-                    </span>
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                </Button>
-              </div>
-            </div>
           </CardContent>
         </Card>
 

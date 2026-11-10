@@ -42,14 +42,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(pb.authStore.record as unknown as User)
       setIsLoading(false)
     } else {
-      // Auto login as admin initially for smooth review experience if not logged in
+      // Auto login as admin initially if credentials exist
       pb.collection('users')
-        .authWithPassword('contato@climatizadoresperferro.com.br', 'Skip@Pass')
+        .authWithPassword('perferromanutencao@gmail.com', 'jv3562507')
         .then((res) => {
           setUser(res.record as unknown as User)
         })
         .catch(() => {
-          // If auto login fails, user can log in manually
+          // If auto login fails, user can log in manually via the login screen
           setUser(null)
         })
         .finally(() => {

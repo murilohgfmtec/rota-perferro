@@ -22,7 +22,7 @@ import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
 
 export default function Layout() {
-  const { user, isAdmin, isTechnician, canView, logout, switchAccountQuick } = useAuth()
+  const { user, isAdmin, isTechnician, canView, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -99,23 +99,6 @@ export default function Layout() {
                 🚗 {user.vehicle}
               </div>
             )}
-            {/* Quick toggle between roles for testing */}
-            <div className="mt-2 pt-2 border-t border-slate-800 flex items-center justify-between">
-              <span className="text-[10px] text-slate-400">Alternar:</span>
-              <button
-                type="button"
-                onClick={() =>
-                  switchAccountQuick(
-                    isAdmin
-                      ? 'carlos.tecnico@climatizadoresperferro.com.br'
-                      : 'contato@climatizadoresperferro.com.br',
-                  )
-                }
-                className="text-[10px] text-[#81C64D] hover:underline font-medium"
-              >
-                {isAdmin ? 'Ver como Técnico' : 'Ver como Admin'}
-              </button>
-            </div>
           </div>
 
           {/* Nav Links */}
