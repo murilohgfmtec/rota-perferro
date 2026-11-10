@@ -419,21 +419,61 @@ export function generateReportPrintWindow(data: ServiceReportData) {
     `
   }
 
-  // Resumo Financeiro Geral da OS
+  // Resumo Financeiro Geral da OS (inclui valor definido pelo admin na criação da OS + custo de peças se houver)
+  const definedOsValue =
+    order.total_value !== undefined && order.total_value !== null ? Number(order.total_value) : null
+  const formattedDefinedOsValue =
+    definedOsValue !== null
+      ? definedOsValue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+      : null
+  const formattedItemsCost = totalItemsCost.toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  })
+
   const summaryBoxHtml = `
     <div class="box" style="page-break-inside: avoid;">
-      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #81C64D; padding-bottom: 6px; margin-bottom: 10px;">
+      <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #81C64D; padding-bottom: 6px; margin-bottom: 10px; flex-wrap: wrap; gap: 8px;">
         <div class="section-title" style="margin-bottom: 0; border-bottom: none; padding-bottom: 0;">
           Resumo Geral da Ordem de Serviço
         </div>
-        <div style="font-size: 14px; font-weight: 800; color: #166534;">
-          Total Geral: R$ ${totalItemsCost.toFixed(2)}
+        <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
+          ${
+            formattedDefinedOsValue !== null
+              ? `
+            <div style="text-align: right;">
+              <span style="font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 700; display: block;">Valor da OS:</span>
+              <span style="font-size: 15px; font-weight: 800; color: #166534;">${formattedDefinedOsValue}</span>
+            </div>
+          `
+              : ''
+          }
+          ${
+            totalItemsCost > 0
+              ? `
+            <div style="text-align: right;">
+              <span style="font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 700; display: block;">Total Peças/Serviços:</span>
+              <span style="font-size: 13px; font-weight: 700; color: #314366;">${formattedItemsCost}</span>
+            </div>
+          `
+              : ''
+          }
+          ${
+            formattedDefinedOsValue === null && totalItemsCost === 0
+              ? `
+            <div style="font-size: 13px; font-weight: 700; color: #64748b;">
+              Valor da OS: R$ 0,00
+            </div>
+          `
+              : ''
+          }
         </div>
       </div>
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; font-size: 12px; color: #475569;">
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; font-size: 12px; color: #475569;">
         <div><strong>Equipamentos Atendidos:</strong> ${allEquipments.length}</div>
         <div><strong>Total de Peças/Insumos:</strong> ${(report?.items_used || []).reduce((a, b) => a + b.quantity, 0)} un</div>
         <div><strong>Fotos Anexadas:</strong> ${photosList.length}</div>
+        ${formattedDefinedOsValue !== null ? `<div><strong>Valor Definido da OS:</strong> ${formattedDefinedOsValue}</div>` : ''}
       </div>
     </div>
   `
@@ -462,18 +502,27 @@ export function generateReportPrintWindow(data: ServiceReportData) {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          border-bottom: 3px solid #81C64D;
-          padding-bottom: 14px;
+          border-bottom: 4px solid #81C64D;
           margin-bottom: 20px;
           background: #314366;
           color: #ffffff;
-          padding: 16px 20px;
+          padding: 14px 20px;
           border-radius: 8px;
+          gap: 16px;
+        }
+        .logo-box {
+          display: flex;
+          align-items: center;
+          justify-content: flex-start;
+          flex-shrink: 0;
         }
         .logo-box img {
-          max-height: 48px;
+          display: block;
+          height: auto;
+          max-height: 64px;
+          max-width: 190px;
           object-fit: contain;
-          margin-right: 16px;
+          object-position: left center;
         }
         .accent-pill {
           background: #81C64D;

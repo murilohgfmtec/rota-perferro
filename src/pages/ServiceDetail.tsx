@@ -50,6 +50,8 @@ import {
   getServiceTypeLabel,
   getServiceStatusLabel,
   getServiceStatusBadgeClass,
+  formatCurrency,
+  parseCurrencyInput,
 } from '@/lib/labels'
 import { useAuth } from '@/contexts/AuthContext'
 import { toast } from 'sonner'
@@ -98,6 +100,7 @@ export default function ServiceDetail() {
   const [editScheduledTime, setEditScheduledTime] = useState('')
   const [editDescription, setEditDescription] = useState('')
   const [editNotes, setEditNotes] = useState('')
+  const [editTotalValue, setEditTotalValue] = useState('')
   const [savingEdit, setSavingEdit] = useState(false)
 
   // Diálogo de Exclusão da OS
@@ -187,6 +190,14 @@ export default function ServiceDetail() {
     setEditScheduledTime(order.scheduled_time || '')
     setEditDescription(order.description || '')
     setEditNotes(order.notes || '')
+    setEditTotalValue(
+      order.total_value !== undefined && order.total_value !== null
+        ? Number(order.total_value).toLocaleString('pt-BR', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })
+        : '',
+    )
     setShowEditModal(true)
   }
 
@@ -234,6 +245,7 @@ export default function ServiceDetail() {
     setSavingEdit(true)
     try {
       const primaryEquipmentId = editEquipmentIds.length > 0 ? editEquipmentIds[0] : ''
+      const parsedValue = editTotalValue ? parseCurrencyInput(editTotalValue) : 0
 
       await serviceOrdersService.update(id, {
         order_number: cleanOrderNumber,
@@ -249,6 +261,7 @@ export default function ServiceDetail() {
         scheduled_time: editScheduledTime,
         description: editDescription.trim(),
         notes: editNotes.trim(),
+        total_value: parsedValue,
       })
 
       // Recarrega a OS com expand completo
@@ -477,17 +490,26 @@ export default function ServiceDetail() {
               <Badge className={getServiceStatusBadgeClass(status)}>
                 {getServiceStatusLabel(status).toUpperCase()}
               </Badge>
-              {report?.items_used && report.items_used.length > 0 && (
+              {/* Valor da OS definido pelo administrador */}
+              {order.total_value !== undefined && order.total_value !== null && (
                 <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#81C64D]/15 border border-[#81C64D]/30">
-                  <span className="text-[10px] text-slate-300">Total da OS:</span>
+                  <span className="text-[10px] text-slate-300">Valor da OS:</span>
                   <span className="font-mono text-xs font-bold text-[#81C64D]">
-                    R${' '}
-                    {report.items_used
-                      .reduce((acc, it) => acc + (it.price || 0) * (it.quantity || 0), 0)
-                      .toLocaleString('pt-BR', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
+                    {formatCurrency(order.total_value)}
+                  </span>
+                </div>
+              )}
+              {/* Custo total calculado de peças do relatório, se houver */}
+              {report?.items_used && report.items_used.length > 0 && (
+                <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-slate-800 border border-slate-700">
+                  <span className="text-[10px] text-slate-400">Peças/Serviços:</span>
+                  <span className="font-mono text-xs font-semibold text-slate-200">
+                    {formatCurrency(
+                      report.items_used.reduce(
+                        (acc, it) => acc + (it.price || 0) * (it.quantity || 0),
+                        0,
+                      ),
+                    )}
                   </span>
                 </div>
               )}
@@ -1406,6 +1428,43 @@ export default function ServiceDetail() {
                     className="bg-slate-900 border-slate-700 text-xs text-white"
                   />
                 </div>
+              </div>
+
+              {/* Valor da OS definido pelo administrador */}
+              <div className="space-y-1.5 p-3 bg-slate-900/60 border border-slate-800 rounded-xl">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs font-semibold text-slate-200">
+                    Valor da Ordem de Serviço (R$)
+                  </Label>
+                  <span className="text-[10px] text-slate-400">Opcional</span>
+                </div>
+                <div className="relative">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#81C64D]">
+                    R$
+                  </span>
+                  <Input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0,00"
+                    value={editTotalValue}
+                    onChange={(e) => setEditTotalValue(e.target.value)}
+                    onBlur={() => {
+                      if (editTotalValue.trim()) {
+                        const parsed = parseCurrencyInput(editTotalValue)
+                        setEditTotalValue(
+                          parsed.toLocaleString('pt-BR', {
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 2,
+                          }),
+                        )
+                      }
+                    }}
+                    className="bg-slate-900 border-slate-700 pl-9 text-xs text-white font-mono"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Valor acordado com o cliente. Atualiza a ficha e o cabeçalho financeiro do PDF.
+                </p>
               </div>
 
               {/* Descrição e Observações */}

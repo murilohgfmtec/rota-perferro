@@ -34,6 +34,34 @@ export function getServiceStatusLabel(status?: string | null): string {
 }
 
 /** Configuração visual de badge por status */
+/** Formatação de valores monetários no padrão brasileiro (R$ 1.234,56) */
+export function formatCurrency(value?: number | null): string {
+  if (value === null || value === undefined || isNaN(value)) {
+    return 'R$ 0,00'
+  }
+  return value.toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+  })
+}
+
+/** Converte texto formatado ou digitado pelo usuário (ex: "1.234,56" ou "1234.56" ou "500") para number */
+export function parseCurrencyInput(input: string): number {
+  if (!input) return 0
+  const clean = input.trim()
+  if (!clean) return 0
+
+  // Se tiver vírgula como separador decimal (formato pt-BR: 1.234,56 ou 1234,56)
+  if (clean.includes(',')) {
+    const normalized = clean.replace(/\./g, '').replace(',', '.')
+    const parsed = parseFloat(normalized)
+    return isNaN(parsed) ? 0 : parsed
+  }
+
+  const parsed = parseFloat(clean)
+  return isNaN(parsed) ? 0 : parsed
+}
+
 export function getServiceStatusBadgeClass(status?: string | null): string {
   switch (status) {
     case 'finished':

@@ -137,6 +137,7 @@ export interface ServiceOrder {
   priority?: ServicePriority
   description?: string
   notes?: string
+  total_value?: number
   created?: string
   updated?: string
   expand?: {

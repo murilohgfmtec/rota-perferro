@@ -41,16 +41,16 @@ export function translateAuthError(
         return 'E-mail ou senha incorretos. Verifique suas credenciais.'
       }
       if (status === 403) {
-        return 'Conta desativada ou sem permissão de acesso ao sistema.'
+        return 'Acesso não autorizado para esta conta.'
       }
     }
 
     if (fieldErrors.email) {
       if (
-        fieldErrors.email.toLowerCase().includes('already') ||
-        fieldErrors.email.toLowerCase().includes('unique')
+        fieldErrors.email.toLowerCase().includes('unique') ||
+        fieldErrors.email.toLowerCase().includes('exists')
       ) {
-        return 'Já existe um usuário cadastrado com este e-mail.'
+        return 'Este e-mail já está em uso por outro usuário.'
       }
       return `E-mail: ${fieldErrors.email}`
     }
@@ -59,8 +59,9 @@ export function translateAuthError(
       return `Senha: ${fieldErrors.password}`
     }
 
-    if (fieldErrors.passwordConfirm) {
-      return `Confirmação de senha: ${fieldErrors.passwordConfirm}`
+    const fieldMsgs = Object.values(fieldErrors)
+    if (fieldMsgs.length > 0) {
+      return fieldMsgs.join(' ')
     }
 
     if (error.message) {
@@ -68,11 +69,9 @@ export function translateAuthError(
     }
   }
 
-  if (error instanceof Error && error.message) {
+  if (error instanceof Error) {
     return error.message
   }
 
-  return context === 'login'
-    ? 'Erro ao autenticar. Tente novamente.'
-    : 'Erro ao processar usuário. Verifique os dados e tente novamente.'
+  return 'Ocorreu um erro inesperado. Tente novamente.'
 }

@@ -10,9 +10,10 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { ArrowLeft, Plus, Loader2, Search, X, Check, Wrench } from 'lucide-react'
+import { ArrowLeft, Plus, Loader2, Search, X, Check, Wrench, DollarSign } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
+import { parseCurrencyInput } from '@/lib/labels'
 
 export default function NewServiceOrder() {
   const navigate = useNavigate()
@@ -51,6 +52,7 @@ export default function NewServiceOrder() {
   )
   const [scheduledTime, setScheduledTime] = useState(prefill.prefillTime || '09:00')
   const [description, setDescription] = useState('')
+  const [totalValueInput, setTotalValueInput] = useState('')
 
   useEffect(() => {
     async function init() {
@@ -152,6 +154,8 @@ export default function NewServiceOrder() {
       const primaryEquipmentId =
         selectedEquipmentIds.length > 0 ? selectedEquipmentIds[0] : undefined
 
+      const parsedValue = totalValueInput ? parseCurrencyInput(totalValueInput) : undefined
+
       const newOrder = await serviceOrdersService.create({
         order_number: orderNumber,
         title,
@@ -165,6 +169,7 @@ export default function NewServiceOrder() {
         scheduled_date: scheduledDate,
         scheduled_time: scheduledTime,
         description,
+        total_value: parsedValue,
       })
 
       toast.success(
@@ -543,6 +548,45 @@ export default function NewServiceOrder() {
                 <option value="urgent">Urgente</option>
               </select>
             </div>
+          </div>
+
+          {/* Campo de Valor da OS (Administrador / Perfis autorizados) */}
+          <div className="space-y-1.5 p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
+                <DollarSign className="w-3.5 h-3.5 text-[#81C64D]" />
+                Valor da Ordem de Serviço (R$)
+              </Label>
+              <span className="text-[10px] text-slate-400">Opcional</span>
+            </div>
+            <div className="relative">
+              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#81C64D]">
+                R$
+              </span>
+              <Input
+                type="text"
+                inputMode="decimal"
+                placeholder="0,00"
+                value={totalValueInput}
+                onChange={(e) => setTotalValueInput(e.target.value)}
+                onBlur={() => {
+                  if (totalValueInput.trim()) {
+                    const parsed = parseCurrencyInput(totalValueInput)
+                    setTotalValueInput(
+                      parsed.toLocaleString('pt-BR', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      }),
+                    )
+                  }
+                }}
+                className="bg-slate-900 border-slate-700 pl-9 text-xs text-white font-mono"
+              />
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Valor acordado com o cliente para a prestação do serviço. Aparecerá na ficha da OS e
+              no PDF do relatório.
+            </p>
           </div>
 
           <div className="space-y-1.5">

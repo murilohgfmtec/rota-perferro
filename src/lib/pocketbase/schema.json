@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-10T18:33:06.819Z",
+  "generatedAt": "2026-11-10T18:51:35.562Z",
   "collections": [
     {
       "name": "users",
@@ -526,6 +526,12 @@
           "required": false,
           "system": false,
           "collectionRef": "equipments"
+        },
+        {
+          "name": "total_value",
+          "type": "number",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
