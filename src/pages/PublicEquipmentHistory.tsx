@@ -223,14 +223,36 @@ export default function PublicEquipmentHistory() {
                   </div>
 
                   {/* Summary / technical notes */}
-                  {rep?.technical_summary && (
-                    <div className="bg-slate-900/80 p-3 rounded-xl border border-slate-800 text-xs text-slate-300">
-                      <strong className="text-slate-200 block mb-1">
-                        Parecer Técnico Emitido:
-                      </strong>
-                      {rep.technical_summary}
-                    </div>
-                  )}
+                  {(() => {
+                    const eqSec = Array.isArray(rep?.equipment_sections)
+                      ? rep.equipment_sections.find(
+                          (sec) =>
+                            sec.equipment_id === equipment.id ||
+                            sec.equipment_code === equipment.code,
+                        )
+                      : null
+
+                    const rawSummary =
+                      eqSec?.technical_summary ||
+                      eqSec?.observations ||
+                      rep?.technical_summary ||
+                      ''
+                    const summary = typeof rawSummary === 'string' ? rawSummary.trim() : ''
+
+                    if (!summary) return null
+
+                    return (
+                      <div className="bg-slate-900/80 p-3 rounded-xl border border-slate-800 text-xs text-slate-300 space-y-1">
+                        <strong className="text-slate-200 flex items-center gap-1.5 font-semibold text-[11px] uppercase tracking-wider text-[#81C64D]">
+                          <Wrench className="w-3.5 h-3.5" />
+                          Parecer Técnico do Equipamento:
+                        </strong>
+                        <p className="whitespace-pre-line leading-relaxed text-slate-200">
+                          {summary}
+                        </p>
+                      </div>
+                    )
+                  })()}
 
                   {/* Peças Trocadas no Equipamento neste serviço */}
                   {(() => {
