@@ -12,6 +12,7 @@ import type {
   Equipment,
   User,
   ServiceOrderStatus,
+  QuestionnaireTemplate,
 } from '@/types/database'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -43,8 +44,15 @@ import {
   Loader2,
 } from 'lucide-react'
 import { Textarea } from '@/components/ui/textarea'
-import type { ServiceType, ServicePriority } from '@/types/database'
+import type { ServiceType, ServicePriority, ChecklistItem } from '@/types/database'
 import { generateReportPrintWindow } from '@/lib/pdfReport'
+import { PreparationChecklistModal } from '@/components/PreparationChecklistModal'
+import {
+  buildPreparationTemplate,
+  initPreparationChecklist,
+  validatePreparation,
+} from '@/lib/preparation'
+import type { ProcessedImage } from '@/lib/imageCompressor'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
 import {
   getServiceTypeLabel,
@@ -106,6 +114,16 @@ export default function ServiceDetail() {
   // Diálogo de Exclusão da OS
   const [showDeleteDialog, setShowDeleteDialog] = useState(false)
   const [deletingOrder, setDeletingOrder] = useState(false)
+
+  // Modal obrigatório de Preparação (ao Iniciar a OS)
+  const [prepModalOpen, setPrepModalOpen] = useState(false)
+  const [prepTemplate, setPrepTemplate] = useState<QuestionnaireTemplate | null>(null)
+  const [prepChecklist, setPrepChecklist] = useState<ChecklistItem[]>([])
+  const [prepExistingPhotos, setPrepExistingPhotos] = useState<string[]>([])
+  const [prepNewPhotos, setPrepNewPhotos] = useState<ProcessedImage[]>([])
+  const [prepDeletedPhotos, setPrepDeletedPhotos] = useState<string[]>([])
+  const [prepSaving, setPrepSaving] = useState(false)
+  const [prepOpening, setPrepOpening] = useState(false)
 
   useEffect(() => {
     async function load() {
@@ -378,6 +396,96 @@ export default function ServiceDetail() {
     }
   }
 
+  // Iniciar OS: abre o Questionário de Preparação obrigatório; só após salvar
+  // (relatório com preparation_checklist + fotos) a OS muda para Executando.
+  const handleStartWithPreparation = async () => {
+    if (!order || !id) return
+    setPrepOpening(true)
+    try {
+      // 1. Resolve o questionário de Preparação cadastrado (target='preparation')
+      const resolved = await questionnaireService.resolvePreparation(order.service_type)
+      // 2. Template efetivo: cadastrado ou fallback padrão (EPIs/segurança)
+      const tpl = buildPreparationTemplate(resolved, order.service_type)
+      setPrepTemplate(tpl)
+      // 3. Checklist inicial a partir das perguntas do template
+      setPrepChecklist(initPreparationChecklist(tpl))
+      // 4. Fotos já salvas em relatório anterior (revisão), se houver
+      const savedRep = await serviceReportsService.getByServiceOrder(id)
+      if (savedRep) {
+        setReport(savedRep)
+        setPrepExistingPhotos(
+          Array.isArray(savedRep.preparation_photos) ? savedRep.preparation_photos : [],
+        )
+        if (Array.isArray(savedRep.preparation_checklist) && savedRep.preparation_checklist.length > 0) {
+          setPrepChecklist(savedRep.preparation_checklist)
+        }
+      } else {
+        setPrepExistingPhotos([])
+        setReport(null)
+      }
+      setPrepNewPhotos([])
+      setPrepModalOpen(true)
+    } catch {
+      toast.error('Erro ao carregar o questionário de preparação.')
+    } finally {
+      setPrepOpening(false)
+    }
+  }
+
+  // Salva a preparação (create/update do relatório com fotos) e SÓ depois
+  // troca o estado da OS para Executando. Cancelar o modal não muda o estado.
+  const handleConfirmPreparation = async () => {
+    if (!order || !id) return
+    const totalPhotos = prepExistingPhotos.length + prepNewPhotos.length
+    const errors = validatePreparation(prepChecklist, totalPhotos)
+    if (errors.length > 0) {
+      toast.error(`Preparação incompleta: ${errors[0]}`)
+      return
+    }
+
+    setPrepSaving(true)
+    try {
+      const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ')
+      const savedRep = await serviceReportsService.getByServiceOrder(id)
+
+      const prepPayload: Partial<ServiceReport> = {
+        service_order_id: id,
+        technician_id: order.technician_id || undefined,
+        started_at: savedRep?.started_at || nowStr,
+        preparation_checklist: prepChecklist,
+      }
+      const saveOptions = {
+        newPreparationPhotos: prepNewPhotos.map((p) => p.file),
+        deletedPreparationPhotos: prepDeletedPhotos,
+      }
+
+      let finalRep: ServiceReport
+      if (savedRep) {
+        finalRep = await serviceReportsService.update(savedRep.id, prepPayload, saveOptions)
+      } else {
+        finalRep = await serviceReportsService.create(prepPayload, saveOptions)
+      }
+
+      setReport(finalRep)
+      setPrepExistingPhotos(
+        Array.isArray(finalRep.preparation_photos) ? finalRep.preparation_photos : [],
+      )
+      setPrepNewPhotos([])
+      setPrepDeletedPhotos([])
+
+      // Somente após salvar a preparação a OS muda para Executando
+      const updated = await serviceOrdersService.update(order.id, { status: 'in_progress' })
+      setOrder(updated)
+      setStatus(updated.status)
+      setPrepModalOpen(false)
+      toast.success('Preparação concluída! Ordem de serviço em execução.')
+    } catch {
+      toast.error('Erro ao registrar a preparação e iniciar a OS.')
+    } finally {
+      setPrepSaving(false)
+    }
+  }
+
   const handlePrintPdf = () => {
     if (!order) return
     generateReportPrintWindow({
@@ -521,23 +629,21 @@ export default function ServiceDetail() {
             {/* Ações por botão para o técnico / atalhos rápidos */}
             {(order.status === 'open' || order.status === 'delayed') && (
               <Button
-                onClick={async () => {
-                  try {
-                    const updated = await serviceOrdersService.update(order.id, {
-                      status: 'in_progress',
-                    })
-                    setOrder(updated)
-                    setStatus(updated.status)
-                    toast.success('Serviço iniciado!')
-                  } catch {
-                    toast.error('Erro ao iniciar o serviço.')
-                  }
-                }}
-                disabled={saving || finishedLocked}
+                onClick={handleStartWithPreparation}
+                disabled={saving || finishedLocked || prepOpening}
                 className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-9 shadow-md"
               >
-                <PlayCircle className="w-3.5 h-3.5 mr-1.5" />
-                Iniciar
+                {prepOpening ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                    Abrindo preparação...
+                  </>
+                ) : (
+                  <>
+                    <PlayCircle className="w-3.5 h-3.5 mr-1.5" />
+                    Iniciar
+                  </>
+                )}
               </Button>
             )}
 
@@ -1594,6 +1700,32 @@ export default function ServiceDetail() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Modal obrigatório de Preparação (questionário + foto) ao Iniciar a OS */}
+      {prepTemplate && (
+        <PreparationChecklistModal
+          open={prepModalOpen}
+          template={prepTemplate}
+          checklist={prepChecklist}
+          onChangeChecklist={setPrepChecklist}
+          existingPhotos={prepExistingPhotos}
+          getExistingPhotoUrl={(filename) =>
+            report ? serviceReportsService.getFileUrl(report, filename) : ''
+          }
+          onRemoveExistingPhoto={(filename) =>
+            setPrepDeletedPhotos((prev) =>
+              prev.includes(filename) ? prev : [...prev, filename],
+            )
+          }
+          newPhotos={prepNewPhotos}
+          onAddNewPhotos={(photos) => setPrepNewPhotos((prev) => [...prev, ...photos])}
+          onRemoveNewPhoto={(idx) => setPrepNewPhotos((prev) => prev.filter((_, i) => i !== idx))}
+          saving={prepSaving}
+          onConfirm={handleConfirmPreparation}
+          onClose={() => setPrepModalOpen(false)}
+          confirmLabel="Confirmar Preparação e Iniciar OS"
+        />
       )}
     </div>
   )
