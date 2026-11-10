@@ -35,6 +35,9 @@ export default function NewServiceOrder() {
   const [submitting, setSubmitting] = useState(false)
 
   // Form states
+  const [customOrderNumber, setCustomOrderNumber] = useState('')
+  const [isCheckingNumber, setIsCheckingNumber] = useState(false)
+  const [numberDuplicateError, setNumberDuplicateError] = useState<string | null>(null)
   const [title, setTitle] = useState('')
   const [clientId, setClientId] = useState('')
   const [selectedEquipmentIds, setSelectedEquipmentIds] = useState<string[]>([])
@@ -114,10 +117,36 @@ export default function NewServiceOrder() {
       toast.error('Selecione um cliente.')
       return
     }
-    setSubmitting(true)
+    const trimmedCustomNumber = customOrderNumber.trim()
+
+    // Se o código foi digitado, validar duplicidade antes de submeter
+    if (trimmedCustomNumber) {
+      setSubmitting(true)
+      try {
+        const isTaken = await serviceOrdersService.isOrderNumberTaken(trimmedCustomNumber)
+        if (isTaken) {
+          setNumberDuplicateError(
+            `O código "${trimmedCustomNumber}" já está em uso por outra ordem de serviço.`,
+          )
+          toast.error(
+            `O código "${trimmedCustomNumber}" já está em uso. Por favor, escolha outro código.`,
+          )
+          setSubmitting(false)
+          return
+        }
+      } catch (err) {
+        console.error(err)
+        toast.error('Não foi possível verificar a disponibilidade do código da OS.')
+        setSubmitting(false)
+        return
+      }
+    } else {
+      setSubmitting(true)
+    }
+
     try {
-      // Auto-generate OS order number
-      const orderNumber = `OS-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`
+      // Usa o código digitado ou gera automaticamente no padrão OS-2026-XXXX garantindo unicidade
+      const orderNumber = trimmedCustomNumber || (await serviceOrdersService.generateOrderNumber())
 
       // Primary equipment_id for backwards compatibility + equipment_ids array
       const primaryEquipmentId =
@@ -167,6 +196,79 @@ export default function NewServiceOrder() {
 
       <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 shadow-xl">
         <form onSubmit={handleSubmit} className="space-y-4">
+          {/* Campo de Código da OS (Opcional - se vazio, gera automático) */}
+          <div className="space-y-1.5 p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs font-semibold text-slate-200">
+                Código da Ordem de Serviço (Número da OS)
+              </Label>
+              <span className="text-[11px] text-slate-400">
+                Opcional • Deixe em branco para gerar automático
+              </span>
+            </div>
+            <div className="relative">
+              <Input
+                placeholder={`Ex: OS-${new Date().getFullYear()}-1234 ou código próprio da empresa`}
+                value={customOrderNumber}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setCustomOrderNumber(val)
+                  setNumberDuplicateError(null)
+                }}
+                onBlur={async () => {
+                  const val = customOrderNumber.trim()
+                  if (!val) {
+                    setNumberDuplicateError(null)
+                    return
+                  }
+                  setIsCheckingNumber(true)
+                  try {
+                    const isTaken = await serviceOrdersService.isOrderNumberTaken(val)
+                    if (isTaken) {
+                      setNumberDuplicateError(`O código "${val}" já está cadastrado em outra OS.`)
+                    } else {
+                      setNumberDuplicateError(null)
+                    }
+                  } catch {
+                    // Silently ignore blur check error, will be rechecked on submit
+                  } finally {
+                    setIsCheckingNumber(false)
+                  }
+                }}
+                className={`bg-slate-950 border font-mono text-xs text-white ${
+                  numberDuplicateError
+                    ? 'border-rose-500 focus-visible:ring-rose-500'
+                    : 'border-slate-700 focus-visible:border-[#81C64D]'
+                }`}
+              />
+              {isCheckingNumber && (
+                <div className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                </div>
+              )}
+            </div>
+
+            {numberDuplicateError ? (
+              <p className="text-[11px] font-medium text-rose-400 flex items-center gap-1">
+                <span>⚠️</span>
+                <span>{numberDuplicateError}</span>
+              </p>
+            ) : customOrderNumber.trim() ? (
+              <p className="text-[11px] text-[#81C64D]">
+                A OS será cadastrada com o código personalizado:{' '}
+                <strong className="font-mono">{customOrderNumber.trim()}</strong>
+              </p>
+            ) : (
+              <p className="text-[11px] text-slate-500">
+                Se deixado em branco, o sistema gerará automaticamente no padrão{' '}
+                <strong className="font-mono text-slate-400">
+                  OS-{new Date().getFullYear()}-XXXX
+                </strong>
+                .
+              </p>
+            )}
+          </div>
+
           <div className="space-y-1.5">
             <Label className="text-xs text-slate-300">
               Título da Ordem / Atividade <span className="text-[#81C64D]">*</span>

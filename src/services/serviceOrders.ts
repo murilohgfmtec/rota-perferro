@@ -34,6 +34,37 @@ export const serviceOrdersService = {
     })
   },
 
+  async isOrderNumberTaken(orderNumber: string): Promise<boolean> {
+    const cleanNumber = orderNumber.trim()
+    if (!cleanNumber) return false
+    try {
+      const existing = await pb
+        .collection('service_orders')
+        .getFirstListItem<ServiceOrder>(`order_number = "${cleanNumber.replace(/"/g, '\\"')}"`)
+      return !!existing?.id
+    } catch (err: unknown) {
+      // 404 significa que não existe registro com este número, logo está livre
+      const pbErr = err as { status?: number }
+      if (pbErr?.status === 404) return false
+      // Se for outro erro, lançamos para não silenciar falhas graves de rede/permissão
+      throw err
+    }
+  },
+
+  async generateOrderNumber(): Promise<string> {
+    const year = new Date().getFullYear()
+    // Tenta gerar um código aleatório no padrão OS-YYYY-XXXX garantindo que não colida
+    for (let attempts = 0; attempts < 10; attempts++) {
+      const candidate = `OS-${year}-${Math.floor(1000 + Math.random() * 9000)}`
+      const taken = await this.isOrderNumberTaken(candidate)
+      if (!taken) {
+        return candidate
+      }
+    }
+    // Fallback com timestamp caso haja muitas colisões
+    return `OS-${year}-${Date.now().toString().slice(-4)}`
+  },
+
   async create(data: Partial<ServiceOrder>): Promise<ServiceOrder> {
     return await pb.collection('service_orders').create<ServiceOrder>(data, {
       expand: EXPAND_FIELDS,

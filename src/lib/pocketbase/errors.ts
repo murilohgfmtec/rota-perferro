@@ -33,36 +33,47 @@ export function translateAuthError(
   context: 'login' | 'create_user' | 'update_user' = 'login',
 ): string {
   if (!(error instanceof ClientResponseError)) {
-    return error instanceof Error ? error.message : 'Ocorreu um erro inesperado. Tente novamente.'
+    if (error instanceof Error) return error.message
+    return 'Ocorreu um erro inesperado. Tente novamente.'
   }
 
   const status = error.status
-  const rawMsg = (error.message || '').toLowerCase()
-  const data = error.response?.data || {}
+  const data = error.response?.data
 
   if (context === 'login') {
-    if (status === 400 || rawMsg.includes('failed to authenticate')) {
+    if (status === 400 || status === 404) {
       return 'E-mail ou senha incorretos. Verifique suas credenciais.'
     }
     if (status === 403) {
-      return 'Sua conta está desativada ou você não tem permissão para acessar.'
+      return 'Acesso não autorizado ou conta desativada. Entre em contato com o administrador.'
     }
   }
 
-  // Verifica campos específicos
-  if (data.email) {
-    const emailMsg = typeof data.email === 'string' ? data.email : data.email.message || ''
-    if (emailMsg.toLowerCase().includes('unique') || emailMsg.toLowerCase().includes('already')) {
-      return 'Este e-mail já está cadastrado no sistema.'
+  if (context === 'create_user' || context === 'update_user') {
+    if (data?.email?.message) {
+      const emailMsg = String(data.email.message).toLowerCase()
+      if (
+        emailMsg.includes('unique') ||
+        emailMsg.includes('already') ||
+        emailMsg.includes('exists')
+      ) {
+        return 'Este e-mail já está em uso por outro usuário.'
+      }
+      return `Erro no e-mail: ${data.email.message}`
     }
-    if (emailMsg.toLowerCase().includes('valid')) {
-      return 'Informe um e-mail válido.'
+    if (data?.password?.message) {
+      return `Erro na senha: ${data.password.message}`
+    }
+    if (data?.passwordConfirm?.message) {
+      return 'A confirmação de senha não coincide com a senha digitada.'
     }
   }
 
-  if (data.password) {
-    return 'A senha não atende aos requisitos mínimos de segurança.'
+  const fieldErrors = extractFieldErrors(error)
+  const msgs = Object.values(fieldErrors)
+  if (msgs.length > 0) {
+    return msgs.join('. ')
   }
 
-  return getErrorMessage(error) || 'Ocorreu um erro de autenticação.'
+  return error.message || 'Ocorreu um erro ao processar a solicitação.'
 }
