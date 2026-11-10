@@ -106,6 +106,21 @@ export default function ExecuteService() {
   const [customerDocument, setCustomerDocument] = useState('')
   const [customerSignature, setCustomerSignature] = useState('')
 
+  // Questionários por equipamento
+  const [equipmentChecklists, setEquipmentChecklists] = useState<Record<string, ChecklistItem[]>>(
+    {},
+  )
+  const [equipmentTplNames, setEquipmentTplNames] = useState<Record<string, string>>({})
+
+  // Questionário de Preparação obrigatório ao iniciar
+  const [preparationModalOpen, setPreparationModalOpen] = useState(false)
+  const [preparationTemplate, setPreparationTemplate] = useState<QuestionnaireTemplate | null>(null)
+  const [preparationChecklist, setPreparationChecklist] = useState<ChecklistItem[]>([])
+  const [preparationExistingPhotos, setPreparationExistingPhotos] = useState<string[]>([])
+  const [preparationNewPhotos, setPreparationNewPhotos] = useState<ProcessedImage[]>([])
+  const [preparationProcessingPhoto, setPreparationProcessingPhoto] = useState(false)
+  const [savingPreparation, setSavingPreparation] = useState(false)
+
   // Fotos do relatório: fotos já salvas no PocketBase e novas fotos preparadas para envio
   const [existingPhotos, setExistingPhotos] = useState<string[]>([])
   const [deletedPhotos, setDeletedPhotos] = useState<string[]>([])
@@ -151,14 +166,12 @@ export default function ExecuteService() {
         }
         setOrderEquipments(resolvedEquips)
 
-        // Questionário personalizado do painel de Configurações (se houver
-        // um ativo para o tipo de serviço, ou o padrão geral '*'):
-        // passa a substituir o checklist padrão evaporativo.
-        const tpl = await questionnaireService.resolveForServiceType(ord.service_type)
-        if (tpl && tpl.questions && tpl.questions.length > 0) {
-          setQuestionnaireName(tpl.name)
-          setChecklist(
-            tpl.questions.map((q) => ({
+        // 1. Carrega template de preparação para o tipo de serviço
+        const prepTpl = await questionnaireService.resolvePreparation(ord.service_type)
+        if (prepTpl && prepTpl.questions && prepTpl.questions.length > 0) {
+          setPreparationTemplate(prepTpl)
+          setPreparationChecklist(
+            prepTpl.questions.map((q) => ({
               question: q.question,
               type: q.type,
               options: q.options,
@@ -166,9 +179,80 @@ export default function ExecuteService() {
               isOk: q.type === 'check' ? true : undefined,
             })),
           )
+        } else {
+          // Fallback padrão de preparação com EPI e ancoragem se nenhum foi cadastrado
+          const defaultPrep: QuestionnaireTemplate = {
+            id: 'default-prep',
+            name: 'Preparação Padrão e EPIs',
+            target: 'preparation',
+            service_type: ord.service_type || '*',
+            equipment_type: '*',
+            active: true,
+            questions: [
+              {
+                id: '1',
+                question:
+                  'EPIs e EPCs adequados colocados (capacete, trava-quedas, óculos, luvas)?',
+                type: 'check',
+                required: true,
+              },
+              {
+                id: '2',
+                question: 'Ponto de ancoragem seguro inspecionado e linha de vida fixada?',
+                type: 'check',
+                required: true,
+              },
+              {
+                id: '3',
+                question: 'Área isolada e sinalizada abaixo do ponto de trabalho?',
+                type: 'check',
+                required: true,
+              },
+              {
+                id: '4',
+                question: 'Quadro elétrico e rede de água identificados e bloqueados?',
+                type: 'check',
+                required: false,
+              },
+            ],
+          }
+          setPreparationTemplate(defaultPrep)
+          setPreparationChecklist(
+            defaultPrep.questions.map((q) => ({
+              question: q.question,
+              type: q.type,
+              required: q.required,
+              isOk: true,
+            })),
+          )
         }
 
-        // Find existing report
+        // 2. Resolve questionários para cada equipamento da OS (tipo serviço + tipo equipamento)
+        const initialEqChecklists: Record<string, ChecklistItem[]> = {}
+        const initialEqTplNames: Record<string, string> = {}
+
+        for (const eq of resolvedEquips) {
+          const eqTpl = await questionnaireService.resolveForServiceAndEquipment(
+            ord.service_type,
+            eq.type,
+          )
+          if (eqTpl && eqTpl.questions && eqTpl.questions.length > 0) {
+            initialEqTplNames[eq.id] = eqTpl.name
+            initialEqChecklists[eq.id] = eqTpl.questions.map((q) => ({
+              question: q.question,
+              type: q.type,
+              options: q.options,
+              required: q.required,
+              isOk: q.type === 'check' ? true : undefined,
+            }))
+          } else {
+            // Se não houver template cadastrado, usa o checklist evaporativo padrão
+            initialEqTplNames[eq.id] = 'Checklist Padrão Climatizador'
+            initialEqChecklists[eq.id] = DEFAULT_CHECKLIST.map((c) => ({ ...c }))
+          }
+        }
+
+        // 3. Busca relatório existente
         const rep = await serviceReportsService.getByServiceOrder(id)
         if (rep) {
           setExistingReport(rep)
@@ -185,7 +269,15 @@ export default function ExecuteService() {
           setCustomerDocument(rep.customer_document || '')
           setCustomerSignature(rep.customer_signature || '')
 
-          // Carrega fotos já salvas
+          // Carrega dados de preparação se já salvos
+          if (Array.isArray(rep.preparation_checklist) && rep.preparation_checklist.length > 0) {
+            setPreparationChecklist(rep.preparation_checklist)
+          }
+          if (Array.isArray(rep.preparation_photos) && rep.preparation_photos.length > 0) {
+            setPreparationExistingPhotos(rep.preparation_photos)
+          }
+
+          // Carrega fotos gerais já salvas
           let loadedPhotos: string[] = []
           if (Array.isArray(rep.photos) && rep.photos.length > 0) {
             loadedPhotos = rep.photos
@@ -194,7 +286,7 @@ export default function ExecuteService() {
           }
           setExistingPhotos(loadedPhotos)
 
-          // Reconstrói seções por equipamento e mapeamento de fotos/notas
+          // Reconstrói seções por equipamento e mapeamento de fotos/notas/checklists
           const initialNotes: Record<string, string> = {}
           const initialPhotoMap: Record<string, string[]> = {}
 
@@ -207,20 +299,27 @@ export default function ExecuteService() {
                 if (Array.isArray(sec.photos)) {
                   initialPhotoMap[sec.equipment_id] = sec.photos
                 }
+                if (Array.isArray(sec.checklist_data) && sec.checklist_data.length > 0) {
+                  initialEqChecklists[sec.equipment_id] = sec.checklist_data
+                }
+                if (sec.questionnaire_name) {
+                  initialEqTplNames[sec.equipment_id] = sec.questionnaire_name
+                }
               }
             })
           } else if (resolvedEquips.length === 1 && loadedPhotos.length > 0) {
-            // Se tinha apenas 1 equipamento legado, atribui fotos a ele
             initialPhotoMap[resolvedEquips[0].id] = loadedPhotos
           }
 
           setEquipmentNotes(initialNotes)
           setEquipmentPhotoMapping(initialPhotoMap)
         } else {
-          // Initialize start time
           const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ')
           setStartedAt(nowStr)
         }
+
+        setEquipmentChecklists(initialEqChecklists)
+        setEquipmentTplNames(initialEqTplNames)
 
         // Fetch technician's current inventory
         const techIdToQuery = ord.technician_id || user?.id
@@ -382,6 +481,84 @@ export default function ExecuteService() {
     })
   }
 
+  // Handler para fotos da Preparação
+  const handlePreparationPhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files
+    if (!files || files.length === 0) return
+    setPreparationProcessingPhoto(true)
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i]
+        const validation = validateImageFile(file)
+        if (!validation.valid) {
+          toast.error(validation.error || `Arquivo "${file.name}" inválido.`)
+          continue
+        }
+        const processed = await compressImage(file)
+        setPreparationNewPhotos((prev) => [...prev, processed])
+      }
+      toast.success('Foto de preparação anexada e otimizada!')
+    } catch {
+      toast.error('Erro ao processar imagem de preparação.')
+    } finally {
+      setPreparationProcessingPhoto(false)
+      e.target.value = ''
+    }
+  }
+
+  // Confirmação da Preparação e Início da OS
+  const handleConfirmPreparation = async () => {
+    if (!order || !id) return
+    const totalPrepPhotos = preparationExistingPhotos.length + preparationNewPhotos.length
+    if (totalPrepPhotos < 1) {
+      toast.error('Obrigatório anexar pelo menos 1 foto da preparação do local e uso de EPIs.')
+      return
+    }
+
+    setSavingPreparation(true)
+    try {
+      const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ')
+
+      // Salva ou atualiza o relatório com a preparação
+      const prepPayload: Partial<ServiceReport> = {
+        service_order_id: id,
+        technician_id: order.technician_id || user?.id,
+        started_at: startedAt || nowStr,
+        preparation_checklist: preparationChecklist,
+      }
+
+      const saveOptions = {
+        newPreparationPhotos: preparationNewPhotos.map((p) => p.file),
+      }
+
+      let savedRep: ServiceReport
+      if (existingReport) {
+        savedRep = await serviceReportsService.update(existingReport.id, prepPayload, saveOptions)
+      } else {
+        savedRep = await serviceReportsService.create(prepPayload, saveOptions)
+        setExistingReport(savedRep)
+      }
+
+      if (Array.isArray(savedRep.preparation_photos)) {
+        setPreparationExistingPhotos(savedRep.preparation_photos)
+      }
+      setPreparationNewPhotos([])
+
+      // Transiciona a OS para in_progress
+      const updatedOrder = await serviceOrdersService.update(order.id, {
+        status: 'in_progress',
+      })
+      setOrder(updatedOrder)
+      setPreparationModalOpen(false)
+      toast.success('Preparação concluída com sucesso! Ordem de serviço em execução.')
+    } catch (err) {
+      console.error(err)
+      toast.error('Erro ao registrar preparação e iniciar OS.')
+    } finally {
+      setSavingPreparation(false)
+    }
+  }
+
   // Submit and finalize report
   const handleFinalizeReport = async (markFinished: boolean = true) => {
     if (!order || !id) return
@@ -423,7 +600,10 @@ export default function ExecuteService() {
             equipment_id: eq.id,
             equipment_code: eq.code,
             equipment_name: eq.name,
+            equipment_type: eq.type,
             technical_summary: equipmentNotes[eq.id] || '',
+            checklist_data: equipmentChecklists[eq.id] || [],
+            questionnaire_name: equipmentTplNames[eq.id] || '',
             items_used: eqItems,
             photos: Array.from(new Set(eqExistingPhotos)),
           }
@@ -436,6 +616,7 @@ export default function ExecuteService() {
         started_at: startedAt || nowStr,
         completed_at: compTime,
         checklist_data: checklist,
+        preparation_checklist: preparationChecklist,
         items_used: usedItems,
         equipment_sections: equipmentSections,
         technical_summary: technicalSummary,
@@ -629,26 +810,16 @@ export default function ExecuteService() {
         </Button>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Botão Iniciar: visível quando Aberto (ou atrasado) */}
+          {/* Botão Iniciar: visível quando Aberto (ou atrasado) -> Abre modal obrigatório de Preparação */}
           {(order.status === 'open' || order.status === 'delayed') && (
             <Button
               type="button"
-              onClick={async () => {
-                try {
-                  const updated = await serviceOrdersService.update(order.id, {
-                    status: 'in_progress',
-                  })
-                  setOrder(updated)
-                  toast.success('Serviço iniciado!')
-                } catch {
-                  toast.error('Erro ao iniciar serviço.')
-                }
-              }}
+              onClick={() => setPreparationModalOpen(true)}
               disabled={submitting || finishedLocked}
               className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-9 shadow-md"
             >
               <PlayCircle className="w-4 h-4 mr-1.5" />
-              Iniciar
+              Iniciar OS
             </Button>
           )}
 
@@ -810,160 +981,88 @@ export default function ExecuteService() {
         )}
       </div>
 
-      {/* 1. Checklist Técnico */}
-      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div>
-            <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-              <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
-                1
+      {/* Resumo da Preparação Inicial (quando já respondida) */}
+      {(preparationExistingPhotos.length > 0 ||
+        preparationChecklist.some((c) => c.answer || c.isOk !== undefined)) && (
+        <div className="bg-[#121926] border border-amber-500/30 rounded-2xl p-5 space-y-3">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+            <div className="flex items-center gap-2">
+              <span className="flex items-center justify-center w-6 h-6 rounded-lg bg-amber-500/20 text-amber-400 font-bold text-xs">
+                ✓
               </span>
-              Questionário & Checklist de Manutenção
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Marque o status de cada item inspecionado e adicione notas de leitura
-            </p>
-          </div>
-        </div>
-
-        {questionnaireName && (
-          <div className="text-[11px] text-[#81C64D] bg-[#81C64D]/10 border border-[#81C64D]/30 rounded-lg px-3 py-2">
-            Questionário personalizado aplicado: <strong>{questionnaireName}</strong> (criado no
-            painel de Configurações do administrador)
-          </div>
-        )}
-        <div className="space-y-3">
-          {checklist.map((item, index) => {
-            const isCheck = (item.type || 'check') === 'check'
-            return (
-              <div
-                key={index}
-                className={`p-3.5 rounded-xl border transition-colors flex flex-col sm:flex-row sm:items-start justify-between gap-3 ${
-                  isCheck && item.isOk === false
-                    ? 'bg-rose-950/20 border-rose-900/50'
-                    : 'bg-slate-900/60 border-slate-800'
-                }`}
-              >
-                <div className="flex-1 space-y-1">
-                  <div className="text-xs font-semibold text-slate-100 flex items-center gap-2">
-                    <span>
-                      {index + 1}. {item.question}
-                      {item.required && <span className="text-rose-400 ml-0.5">*</span>}
-                    </span>
-                  </div>
-
-                  {isCheck ? (
-                    <Input
-                      placeholder="Ex: Vazão de 6.000 m³/h / Colméia trocada e higienizada..."
-                      value={item.answer || ''}
-                      onChange={(e) => handleChecklistAnswerChange(index, e.target.value)}
-                      className="bg-slate-950 border-slate-700 text-xs text-slate-200 h-8 mt-1"
-                    />
-                  ) : item.type === 'single' || item.type === 'multiple' ? (
-                    <div className="flex flex-wrap gap-1.5 mt-1.5">
-                      {(item.options || []).filter(Boolean).map((opt) => {
-                        const selected =
-                          item.type === 'single'
-                            ? item.answer === opt
-                            : (item.answer || '').split('|').filter(Boolean).includes(opt)
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() => {
-                              if (item.type === 'single') {
-                                handleChecklistAnswerChange(index, selected ? '' : opt)
-                              } else {
-                                const cur = (item.answer || '').split('|').filter(Boolean)
-                                const next = selected ? cur.filter((v) => v !== opt) : [...cur, opt]
-                                handleChecklistAnswerChange(index, next.join('|'))
-                              }
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
-                              selected
-                                ? 'bg-[#81C64D] text-[#121926] border-[#81C64D]'
-                                : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500'
-                            }`}
-                          >
-                            {opt}
-                          </button>
-                        )
-                      })}
-                    </div>
-                  ) : item.type === 'number' ? (
-                    <Input
-                      type="number"
-                      inputMode="decimal"
-                      placeholder="Informe o valor / leitura"
-                      value={item.answer || ''}
-                      onChange={(e) => handleChecklistAnswerChange(index, e.target.value)}
-                      className="bg-slate-950 border-slate-700 text-xs text-slate-200 h-8 mt-1"
-                    />
-                  ) : (
-                    <Textarea
-                      rows={2}
-                      placeholder="Escreva a resposta..."
-                      value={item.answer || ''}
-                      onChange={(e) => handleChecklistAnswerChange(index, e.target.value)}
-                      className="bg-slate-950 border-slate-700 text-xs text-slate-200 resize-none mt-1"
-                    />
-                  )}
-                </div>
-
-                {isCheck && (
-                  <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={item.isOk !== false ? 'default' : 'outline'}
-                      onClick={() => handleToggleChecklistOk(index)}
-                      className={
-                        item.isOk !== false
-                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white text-xs h-8'
-                          : 'border-slate-700 text-slate-400 text-xs h-8'
-                      }
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
-                      Conforme
-                    </Button>
-
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={item.isOk === false ? 'destructive' : 'outline'}
-                      onClick={() => handleToggleChecklistOk(index)}
-                      className={
-                        item.isOk === false
-                          ? 'bg-rose-600 hover:bg-rose-700 text-white text-xs h-8'
-                          : 'border-slate-700 text-slate-400 text-xs h-8'
-                      }
-                    >
-                      <XCircle className="w-3.5 h-3.5 mr-1" />
-                      Irregular
-                    </Button>
-                  </div>
-                )}
+              <div>
+                <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider">
+                  Preparação Obrigatória Concluída (EPIs & Segurança)
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  Questionário e registro fotográfico de segurança realizados ao iniciar a OS
+                </p>
               </div>
-            )
-          })}
-        </div>
-      </div>
+            </div>
+            <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-semibold">
+              {preparationExistingPhotos.length} foto(s) anexada(s)
+            </span>
+          </div>
 
-      {/* 2. Execução por Aparelho / Climatizador (Peças e Fotos atribuídas diretamente a cada equipamento) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs text-slate-300">
+            {preparationChecklist.map((item, idx) => (
+              <div
+                key={idx}
+                className="p-2 rounded-lg bg-slate-900/80 border border-slate-800/80 flex items-center justify-between gap-2"
+              >
+                <span className="truncate text-[11px] text-slate-300">{item.question}</span>
+                <span
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                    item.isOk !== false
+                      ? 'bg-emerald-950 text-emerald-400 border border-emerald-800/50'
+                      : 'bg-rose-950 text-rose-400 border border-rose-800/50'
+                  }`}
+                >
+                  {item.isOk !== false ? 'OK' : 'Irregular'}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          {preparationExistingPhotos.length > 0 && existingReport && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {preparationExistingPhotos.map((photoName) => {
+                const url = serviceReportsService.getFileUrl(existingReport, photoName)
+                return (
+                  <button
+                    key={photoName}
+                    type="button"
+                    onClick={() => setPreviewModalUrl(url)}
+                    className="relative w-16 h-16 rounded-lg overflow-hidden border border-slate-700 hover:border-[#81C64D] group"
+                    title="Ampliar foto de preparação"
+                  >
+                    <img src={url} alt="Foto Preparação" className="w-full h-full object-cover" />
+                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                      <ZoomIn className="w-4 h-4 text-white" />
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Relatório por Equipamento: cada climatizador tem seu questionário, parecer, peças e fotos */}
       {orderEquipments.length > 0 ? (
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
             <div>
               <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
                 <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
-                  2
+                  1
                 </span>
                 Execução por Climatizador ({orderEquipments.length} aparelho
                 {orderEquipments.length > 1 ? 's' : ''})
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Vincule peças do estoque e registre fotos diretamente no cartão de cada equipamento
-                da OS
+                Questionário específico, parecer técnico, peças e fotos registrados diretamente por
+                equipamento
               </p>
             </div>
             <div className="flex items-center gap-2 text-xs text-slate-400">
@@ -983,7 +1082,6 @@ export default function ExecuteService() {
               const eqSavedPhotos = (equipmentPhotoMapping[eq.id] || []).filter((p) =>
                 existingPhotos.includes(p),
               )
-              // Se tiver só 1 equipamento e ainda não houver mapping salvo, exibe as fotos gerais salvas
               const resolvedSavedPhotos =
                 eqSavedPhotos.length > 0 || orderEquipments.length > 1
                   ? eqSavedPhotos
@@ -1005,6 +1103,11 @@ export default function ExecuteService() {
                   onAddItem={handleAddEquipmentItem}
                   onRemoveItem={handleRemoveUsedItem}
                   onUpdateItemPrice={handleUpdateItemPrice}
+                  checklist={equipmentChecklists[eq.id] || []}
+                  questionnaireName={equipmentTplNames[eq.id]}
+                  onChangeChecklist={(newChecklist) =>
+                    setEquipmentChecklists((prev) => ({ ...prev, [eq.id]: newChecklist }))
+                  }
                   technicalNotes={equipmentNotes[eq.id] || ''}
                   onChangeNotes={(notes) =>
                     setEquipmentNotes((prev) => ({ ...prev, [eq.id]: notes }))
@@ -1143,192 +1246,29 @@ export default function ExecuteService() {
         </div>
       )}
 
-      {/* 3. Parecer Técnico Geral e Recomendações */}
-      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div>
-            <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
-              <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
-                3
-              </span>
-              Parecer Técnico & Diagnóstico Geral
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Descreva detalhadamente o serviço executado de forma geral e as recomendações ao
-              cliente
-            </p>
+      {/* Parecer Técnico Geral apenas para OS sem equipamentos vinculados (se tiver equipamentos, o parecer fica dentro de cada cartão) */}
+      {orderEquipments.length === 0 && (
+        <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div>
+              <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-extrabold">
+                  2
+                </span>
+                Parecer Técnico & Diagnóstico (OS sem climatizadores)
+              </h2>
+            </div>
           </div>
+
+          <Textarea
+            rows={3}
+            placeholder="Descreva o serviço executado de forma geral nesta OS..."
+            value={technicalSummary}
+            onChange={(e) => setTechnicalSummary(e.target.value)}
+            className="bg-slate-900 border-slate-700 text-xs text-slate-200 resize-none"
+          />
         </div>
-
-        <Textarea
-          rows={3}
-          placeholder="Ex: Realizada manutenção preventiva nos aparelhos. Vazão ajustada e colmeias higienizadas com bactericida neutro. Recomendada próxima revisão em 3 meses."
-          value={technicalSummary}
-          onChange={(e) => setTechnicalSummary(e.target.value)}
-          className="bg-slate-900 border-slate-700 text-xs text-slate-200 resize-none"
-        />
-
-        {/* Galeria de Fotos Geral (visível caso seja OS sem equipamento ou fotos gerais adicionais) */}
-        {orderEquipments.length === 0 && (
-          <div className="pt-2 space-y-3">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs text-slate-300 block">
-                Registro Fotográfico do Antes e Depois
-              </Label>
-              <span className="text-[11px] text-slate-400">
-                {existingPhotos.length - deletedPhotos.length + newPhotos.length} de 10 fotos
-                anexadas
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <label
-                className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-dashed text-xs cursor-pointer transition-colors ${
-                  processingPhoto ||
-                  existingPhotos.length - deletedPhotos.length + newPhotos.length >= 10
-                    ? 'border-slate-800 bg-slate-900/50 text-slate-500 cursor-not-allowed'
-                    : 'border-[#81C64D]/40 bg-[#81C64D]/10 hover:bg-[#81C64D]/20 text-[#81C64D]'
-                }`}
-              >
-                {processingPhoto ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin text-[#81C64D]" />
-                    <span>Otimizando imagem...</span>
-                  </>
-                ) : (
-                  <>
-                    <Camera className="w-4 h-4" />
-                    <span className="font-semibold">Tirar foto ou anexar da galeria</span>
-                  </>
-                )}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
-                  capture="environment"
-                  multiple
-                  disabled={
-                    processingPhoto ||
-                    existingPhotos.length - deletedPhotos.length + newPhotos.length >= 10
-                  }
-                  className="hidden"
-                  onChange={handlePhotoSelect}
-                />
-              </label>
-            </div>
-
-            {/* Grid de Fotos Anexadas */}
-            {(existingPhotos.length > 0 || newPhotos.length > 0) && (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 pt-2">
-                {existingPhotos.map((photoName) => {
-                  const isMarkedDeleted = deletedPhotos.includes(photoName)
-                  const photoUrl = existingReport
-                    ? serviceReportsService.getFileUrl(existingReport, photoName)
-                    : ''
-
-                  return (
-                    <div
-                      key={photoName}
-                      className={`relative group rounded-xl overflow-hidden border transition-all ${
-                        isMarkedDeleted
-                          ? 'border-rose-900/60 opacity-40 bg-rose-950/20'
-                          : 'border-slate-800 bg-slate-900 hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="aspect-video w-full overflow-hidden bg-slate-950 flex items-center justify-center">
-                        {photoUrl ? (
-                          <img
-                            src={photoUrl}
-                            alt="Foto do serviço"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <ImageIcon className="w-6 h-6 text-slate-600" />
-                        )}
-                      </div>
-
-                      <div className="p-2 flex items-center justify-between gap-1 text-[11px] bg-slate-900/90">
-                        <span className="text-slate-300 truncate max-w-[110px]">{photoName}</span>
-                        <div className="flex items-center gap-1">
-                          {photoUrl && !isMarkedDeleted && (
-                            <button
-                              type="button"
-                              onClick={() => setPreviewModalUrl(photoUrl)}
-                              title="Ampliar foto"
-                              className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800"
-                            >
-                              <ZoomIn className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          {isMarkedDeleted ? (
-                            <button
-                              type="button"
-                              onClick={() => handleUndoRemoveExistingPhoto(photoName)}
-                              className="text-[10px] text-amber-400 hover:underline"
-                            >
-                              Desfazer
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveExistingPhoto(photoName)}
-                              title="Excluir foto"
-                              className="p-1 text-rose-400 hover:text-rose-300 rounded hover:bg-rose-950/40"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )
-                })}
-
-                {newPhotos.map((item, idx) => (
-                  <div
-                    key={`new-${idx}`}
-                    className="relative group rounded-xl overflow-hidden border border-[#81C64D]/40 bg-slate-900"
-                  >
-                    <div className="aspect-video w-full overflow-hidden bg-slate-950 flex items-center justify-center">
-                      <img
-                        src={item.previewUrl}
-                        alt="Nova foto"
-                        className="w-full h-full object-cover"
-                      />
-                    </div>
-
-                    <div className="p-2 flex items-center justify-between gap-1 text-[11px] bg-slate-900/90">
-                      <span
-                        className="text-slate-300 truncate max-w-[110px]"
-                        title={item.originalName}
-                      >
-                        {item.originalName}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setPreviewModalUrl(item.previewUrl)}
-                          title="Ampliar foto"
-                          className="p-1 text-slate-400 hover:text-white rounded hover:bg-slate-800"
-                        >
-                          <ZoomIn className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveNewPhoto(idx)}
-                          title="Remover foto"
-                          className="p-1 text-rose-400 hover:text-rose-300 rounded hover:bg-rose-950/40"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
+      )}
 
       {/* 4. Assinatura do Cliente */}
       <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
@@ -1416,22 +1356,12 @@ export default function ExecuteService() {
           {(order.status === 'open' || order.status === 'delayed') && (
             <Button
               type="button"
-              onClick={async () => {
-                try {
-                  const updated = await serviceOrdersService.update(order.id, {
-                    status: 'in_progress',
-                  })
-                  setOrder(updated)
-                  toast.success('Serviço iniciado!')
-                } catch {
-                  toast.error('Erro ao iniciar serviço.')
-                }
-              }}
+              onClick={() => setPreparationModalOpen(true)}
               disabled={submitting || finishedLocked}
               className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-10 shadow-md px-4"
             >
               <PlayCircle className="w-4 h-4 mr-1.5" />
-              Iniciar
+              Iniciar OS
             </Button>
           )}
 

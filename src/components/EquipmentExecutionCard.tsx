@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import type { Equipment, StockItem, UsedItem, ServiceReport } from '@/types/database'
+import type { Equipment, StockItem, UsedItem, ServiceReport, ChecklistItem } from '@/types/database'
 import type { ProcessedImage } from '@/lib/imageCompressor'
 import { serviceReportsService } from '@/services/serviceReports'
 import { Button } from '@/components/ui/button'
@@ -16,6 +16,8 @@ import {
   ZoomIn,
   Image as ImageIcon,
   CheckCircle2,
+  ClipboardList,
+  AlertCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -28,6 +30,10 @@ interface EquipmentExecutionCardProps {
   onAddItem: (item: UsedItem) => void
   onRemoveItem: (index: number) => void
   onUpdateItemPrice?: (index: number, newPrice: number) => void
+  // Checklist e parecer específicos deste equipamento
+  checklist?: ChecklistItem[]
+  questionnaireName?: string
+  onChangeChecklist?: (items: ChecklistItem[]) => void
   technicalNotes?: string
   onChangeNotes?: (notes: string) => void
   // Fotos associadas a este equipamento
@@ -56,6 +62,9 @@ export function EquipmentExecutionCard({
   onAddItem,
   onRemoveItem,
   onUpdateItemPrice,
+  checklist = [],
+  questionnaireName,
+  onChangeChecklist,
   technicalNotes,
   onChangeNotes,
   existingPhotos,
@@ -161,6 +170,212 @@ export function EquipmentExecutionCard({
       </div>
 
       <div className="p-5 space-y-6">
+        {/* Bloco 1: Questionário / Checklist específico deste equipamento */}
+        {checklist && checklist.length > 0 && (
+          <div className="space-y-3 p-4 rounded-xl bg-slate-950/70 border border-slate-800/90">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-2">
+                <ClipboardList className="w-4 h-4 text-[#81C64D]" />
+                <span>Questionário técnico — {equipment.code || equipment.name}</span>
+              </Label>
+              {questionnaireName && (
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#314366] text-slate-200 font-semibold">
+                  {questionnaireName}
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              {checklist.map((item, qIdx) => (
+                <div
+                  key={qIdx}
+                  className="p-3 rounded-lg bg-slate-900 border border-slate-800 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="text-xs font-medium text-slate-200">
+                      {qIdx + 1}. {item.question}
+                      {item.required && <span className="text-rose-400 ml-1">*</span>}
+                    </span>
+
+                    {/* Resposta tipo CHECK (Conforme / Não conforme) */}
+                    {(!item.type || item.type === 'check') && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => {
+                            if (!onChangeChecklist) return
+                            const next = [...checklist]
+                            next[qIdx] = { ...item, isOk: true, answer: 'Conforme' }
+                            onChangeChecklist(next)
+                          }}
+                          className={`px-2.5 py-1 rounded text-xs font-semibold transition-all ${
+                            item.isOk === true
+                              ? 'bg-emerald-500 text-slate-950 font-bold'
+                              : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          Conforme
+                        </button>
+                        <button
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => {
+                            if (!onChangeChecklist) return
+                            const next = [...checklist]
+                            next[qIdx] = { ...item, isOk: false, answer: 'Irregular' }
+                            onChangeChecklist(next)
+                          }}
+                          className={`px-2.5 py-1 rounded text-xs font-semibold transition-all ${
+                            item.isOk === false
+                              ? 'bg-rose-500 text-white font-bold'
+                              : 'bg-slate-800 text-slate-400 hover:text-slate-200'
+                          }`}
+                        >
+                          Irregular
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Resposta tipo TEXT */}
+                  {item.type === 'text' && (
+                    <Input
+                      disabled={disabled}
+                      value={item.answer || ''}
+                      onChange={(e) => {
+                        if (!onChangeChecklist) return
+                        const next = [...checklist]
+                        next[qIdx] = { ...item, answer: e.target.value }
+                        onChangeChecklist(next)
+                      }}
+                      placeholder="Descreva a situação encontrada neste aparelho..."
+                      className="bg-slate-950 border-slate-700 text-xs text-white h-8"
+                    />
+                  )}
+
+                  {/* Resposta tipo NUMBER */}
+                  {item.type === 'number' && (
+                    <Input
+                      type="number"
+                      disabled={disabled}
+                      value={item.answer || ''}
+                      onChange={(e) => {
+                        if (!onChangeChecklist) return
+                        const next = [...checklist]
+                        next[qIdx] = { ...item, answer: e.target.value }
+                        onChangeChecklist(next)
+                      }}
+                      placeholder="Ex: 220 (V), 18000 (m³/h), 4.5 (A)..."
+                      className="bg-slate-950 border-slate-700 text-xs text-white h-8 font-mono"
+                    />
+                  )}
+
+                  {/* Resposta tipo SINGLE (radio) */}
+                  {item.type === 'single' && item.options && item.options.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {item.options.map((opt, optI) => (
+                        <button
+                          key={optI}
+                          type="button"
+                          disabled={disabled}
+                          onClick={() => {
+                            if (!onChangeChecklist) return
+                            const next = [...checklist]
+                            next[qIdx] = { ...item, answer: opt }
+                            onChangeChecklist(next)
+                          }}
+                          className={`px-2.5 py-1 rounded text-xs font-medium border transition-colors ${
+                            item.answer === opt
+                              ? 'bg-[#81C64D] text-[#121926] border-[#81C64D] font-bold'
+                              : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* Resposta tipo MULTIPLE (chips toggle) */}
+                  {item.type === 'multiple' && item.options && item.options.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {item.options.map((opt, optI) => {
+                        const currentArr = (item.answer || '')
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean)
+                        const isSelected = currentArr.includes(opt)
+                        return (
+                          <button
+                            key={optI}
+                            type="button"
+                            disabled={disabled}
+                            onClick={() => {
+                              if (!onChangeChecklist) return
+                              const updated = isSelected
+                                ? currentArr.filter((x) => x !== opt)
+                                : [...currentArr, opt]
+                              const next = [...checklist]
+                              next[qIdx] = { ...item, answer: updated.join(', ') }
+                              onChangeChecklist(next)
+                            }}
+                            className={`px-2.5 py-1 rounded text-xs font-medium border transition-colors ${
+                              isSelected
+                                ? 'bg-[#81C64D] text-[#121926] border-[#81C64D] font-bold'
+                                : 'bg-slate-950 text-slate-300 border-slate-800 hover:border-slate-700'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  {/* Observação rápida para não-conforme */}
+                  {item.isOk === false && (
+                    <Input
+                      disabled={disabled}
+                      value={item.notes || ''}
+                      onChange={(e) => {
+                        if (!onChangeChecklist) return
+                        const next = [...checklist]
+                        next[qIdx] = { ...item, notes: e.target.value }
+                        onChangeChecklist(next)
+                      }}
+                      placeholder="Descreva a não conformidade deste item..."
+                      className="bg-slate-950 border-rose-900/60 text-xs text-rose-200 placeholder:text-rose-400/50 h-7"
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Bloco 2: Parecer técnico específico deste climatizador */}
+        {onChangeNotes && (
+          <div className="space-y-1.5 p-4 rounded-xl bg-slate-950/70 border border-slate-800/90">
+            <Label className="text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center gap-2">
+              <Wrench className="w-4 h-4 text-[#81C64D]" />
+              Parecer técnico e diagnóstico ({equipment.code || equipment.name})
+            </Label>
+            <p className="text-[11px] text-slate-400">
+              Descreva detalhadamente o estado e os procedimentos executados exclusivamente neste
+              climatizador.
+            </p>
+            <Textarea
+              rows={3}
+              disabled={disabled}
+              placeholder={`Ex: Colmeia deste climatizador higienizada com desengraxante biodegradável; correia ajustada na tensão correta; purga regulada; teste de estanqueidade sem vazamentos.`}
+              value={technicalNotes || ''}
+              onChange={(e) => onChangeNotes(e.target.value)}
+              className="bg-slate-900 border-slate-700 text-xs text-slate-200 resize-none mt-1"
+            />
+          </div>
+        )}
+
         {/* Bloco A: Peças e Insumos vinculadas a este equipamento */}
         <div className="space-y-3">
           <div className="flex items-center justify-between">
@@ -513,24 +728,6 @@ export function EquipmentExecutionCard({
             </div>
           )}
         </div>
-
-        {/* Bloco C: Observações / Diagnóstico específico deste aparelho (opcional) */}
-        {onChangeNotes && (
-          <div className="space-y-1.5 pt-2 border-t border-slate-800/70">
-            <Label className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
-              <Wrench className="w-3.5 h-3.5 text-[#81C64D]" />
-              Parecer técnico específico deste aparelho (opcional)
-            </Label>
-            <Textarea
-              rows={2}
-              disabled={disabled}
-              placeholder={`Ex: Colmeia deste climatizador higienizada; correia com tensão nominal; purga regulada...`}
-              value={technicalNotes || ''}
-              onChange={(e) => onChangeNotes(e.target.value)}
-              className="bg-slate-950 border-slate-700 text-xs text-slate-200 resize-none"
-            />
-          </div>
-        )}
       </div>
     </div>
   )

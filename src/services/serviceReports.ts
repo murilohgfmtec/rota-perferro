@@ -6,6 +6,10 @@ export interface SaveReportOptions {
   newPhotos?: File[]
   /** Nomes de arquivos existentes no PocketBase que o usuário deseja remover ('photos-') */
   deletedPhotos?: string[]
+  /** Novos arquivos para fotos de preparação */
+  newPreparationPhotos?: File[]
+  /** Fotos de preparação a remover */
+  deletedPreparationPhotos?: string[]
 }
 
 export const serviceReportsService = {
@@ -51,6 +55,9 @@ export const serviceReportsService = {
     options?.newPhotos?.forEach((file) => {
       formData.append('photos', file)
     })
+    options?.newPreparationPhotos?.forEach((file) => {
+      formData.append('preparation_photos', file)
+    })
 
     return await pb.collection('service_reports').create<ServiceReport>(formData)
   },
@@ -60,8 +67,12 @@ export const serviceReportsService = {
     data: Partial<ServiceReport>,
     options?: SaveReportOptions,
   ): Promise<ServiceReport> {
-    const hasNewFiles = options?.newPhotos && options.newPhotos.length > 0
-    const hasDeletedFiles = options?.deletedPhotos && options.deletedPhotos.length > 0
+    const hasNewFiles =
+      (options?.newPhotos && options.newPhotos.length > 0) ||
+      (options?.newPreparationPhotos && options.newPreparationPhotos.length > 0)
+    const hasDeletedFiles =
+      (options?.deletedPhotos && options.deletedPhotos.length > 0) ||
+      (options?.deletedPreparationPhotos && options.deletedPreparationPhotos.length > 0)
 
     if (!hasNewFiles && !hasDeletedFiles) {
       return await pb.collection('service_reports').update<ServiceReport>(id, data)
@@ -70,7 +81,8 @@ export const serviceReportsService = {
     const formData = new FormData()
 
     Object.entries(data).forEach(([key, val]) => {
-      if (val === undefined || val === null || key === 'photos') return
+      if (val === undefined || val === null || key === 'photos' || key === 'preparation_photos')
+        return
       if (typeof val === 'object') {
         formData.append(key, JSON.stringify(val))
       } else {
@@ -78,7 +90,7 @@ export const serviceReportsService = {
       }
     })
 
-    // Adiciona cada novo arquivo
+    // Adiciona cada novo arquivo de execução
     options?.newPhotos?.forEach((file) => {
       formData.append('photos', file)
     })
@@ -86,6 +98,14 @@ export const serviceReportsService = {
     // PocketBase convention: 'photos-' remove arquivos existentes específicos
     options?.deletedPhotos?.forEach((filename) => {
       formData.append('photos-', filename)
+    })
+
+    // Arquivos de fotos de preparação
+    options?.newPreparationPhotos?.forEach((file) => {
+      formData.append('preparation_photos', file)
+    })
+    options?.deletedPreparationPhotos?.forEach((filename) => {
+      formData.append('preparation_photos-', filename)
     })
 
     return await pb.collection('service_reports').update<ServiceReport>(id, formData)

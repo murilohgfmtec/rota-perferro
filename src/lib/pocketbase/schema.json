@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-10T16:55:27.035Z",
+  "generatedAt": "2026-11-10T17:16:16.864Z",
   "collections": [
     {
       "name": "users",
@@ -640,6 +640,18 @@
           "type": "json",
           "required": false,
           "system": false
+        },
+        {
+          "name": "checklist_preparation",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "preparation_photos",
+          "type": "file",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": ["CREATE INDEX idx_report_so ON service_reports (service_order_id)"]
@@ -699,6 +711,18 @@
           "required": false,
           "system": false,
           "autodateTriggers": ["onCreate", "onUpdate"]
+        },
+        {
+          "name": "target",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "equipment_type",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": ["CREATE INDEX idx_qt_service_type ON questionnaire_templates (service_type)"]

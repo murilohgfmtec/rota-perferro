@@ -167,9 +167,13 @@ export default function ServiceDetail() {
     generateReportPrintWindow({
       order,
       report,
-      equipment: orderEquipments[0] || order.expand?.equipment_id,
-      equipments: orderEquipments.length > 0 ? orderEquipments : undefined,
-      client: order.expand?.client_id,
+      equipments:
+        orderEquipments.length > 0
+          ? orderEquipments
+          : order.expand?.equipment_id
+            ? [order.expand.equipment_id]
+            : [],
+      cliente: order.expand?.client_id,
     })
   }
 

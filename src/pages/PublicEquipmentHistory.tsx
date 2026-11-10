@@ -309,35 +309,82 @@ export default function PublicEquipmentHistory() {
                     )
                   })()}
 
-                  {/* Checklist summary */}
-                  {rep?.checklist_data && rep.checklist_data.length > 0 && (
-                    <div className="space-y-1.5 pt-1">
-                      <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                        Itens Conformes Inspecionados:
-                      </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                        {rep.checklist_data.map((c, i) => (
-                          <div
-                            key={i}
-                            className="flex items-center justify-between p-2 rounded-lg bg-slate-900/60 border border-slate-800"
-                          >
-                            <span className="text-slate-300 text-[11px] truncate mr-2">
-                              {c.question}
+                  {/* Questionário / Checklist Respondido do Equipamento */}
+                  {(() => {
+                    // Busca checklist específico deste equipamento nos equipment_sections
+                    const eqSec = Array.isArray(rep?.equipment_sections)
+                      ? rep.equipment_sections.find(
+                          (sec) =>
+                            sec.equipment_id === equipment.id ||
+                            sec.equipment_code === equipment.code,
+                        )
+                      : null
+
+                    const checklistToShow = eqSec?.checklist_data?.length
+                      ? eqSec.checklist_data
+                      : rep?.checklist_data || []
+
+                    if (!checklistToShow || checklistToShow.length === 0) return null
+
+                    return (
+                      <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
+                        <div className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider flex items-center justify-between">
+                          <span>
+                            Questionário Respondido deste Equipamento ({checklistToShow.length})
+                          </span>
+                          {eqSec && (
+                            <span className="text-[10px] text-[#81C64D] font-normal">
+                              Avaliação individual
                             </span>
-                            <span
-                              className={`text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0 ${
-                                c.isOk !== false
-                                  ? 'bg-emerald-500/20 text-emerald-400'
-                                  : 'bg-rose-500/20 text-rose-400'
-                              }`}
-                            >
-                              {c.isOk !== false ? 'OK' : 'IRREGULAR'}
-                            </span>
-                          </div>
-                        ))}
+                          )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                          {checklistToShow.map((c, i) => {
+                            const itemText = c.item || c.question || `Item ${i + 1}`
+                            const isConforme =
+                              c.status === 'conforme' ||
+                              c.isOk === true ||
+                              (!c.status && c.isOk !== false)
+                            const isNaoConforme = c.status === 'nao_conforme' || c.isOk === false
+                            const isNa = c.status === 'na'
+
+                            return (
+                              <div
+                                key={i}
+                                className="flex flex-col p-2 rounded-lg bg-slate-900/60 border border-slate-800 space-y-1"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-slate-300 text-[11px] truncate">
+                                    {itemText}
+                                  </span>
+                                  <span
+                                    className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                                      isConforme
+                                        ? 'bg-emerald-500/20 text-emerald-400'
+                                        : isNaoConforme
+                                          ? 'bg-rose-500/20 text-rose-400'
+                                          : 'bg-slate-800 text-slate-400'
+                                    }`}
+                                  >
+                                    {isConforme
+                                      ? 'CONFORME'
+                                      : isNaoConforme
+                                        ? 'NÃO CONFORME'
+                                        : 'N/A'}
+                                  </span>
+                                </div>
+                                {c.notes && (
+                                  <p className="text-[10px] text-slate-400 italic">
+                                    Obs: {c.notes}
+                                  </p>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )
+                  })()}
 
                   {/* Customer signature receipt */}
                   {rep?.customer_signature && (

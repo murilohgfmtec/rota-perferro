@@ -28,52 +28,33 @@ export function getErrorMessage(error: unknown): string {
   return msgs.length > 0 ? msgs.join(' ') : error.message || 'An unexpected error occurred.'
 }
 
-export function translateAuthError(
-  error: unknown,
-  context: 'login' | 'create_user' | 'update_user' = 'login',
-): string {
+export function translateAuthError(error: unknown, context?: string): string {
   if (!(error instanceof ClientResponseError)) {
-    if (error instanceof Error) return error.message
-    return 'Ocorreu um erro inesperado. Tente novamente.'
+    return error instanceof Error ? error.message : 'Ocorreu um erro inesperado.'
   }
-
   const status = error.status
-  const data = error.response?.data
-
   if (context === 'login') {
-    if (status === 400 || status === 404) {
+    if (status === 400) {
       return 'E-mail ou senha incorretos. Verifique suas credenciais.'
     }
-    if (status === 403) {
-      return 'Acesso não autorizado ou conta desativada. Entre em contato com o administrador.'
-    }
   }
-
   if (context === 'create_user' || context === 'update_user') {
-    if (data?.email?.message) {
-      const emailMsg = String(data.email.message).toLowerCase()
-      if (
-        emailMsg.includes('unique') ||
-        emailMsg.includes('already') ||
-        emailMsg.includes('exists')
-      ) {
-        return 'Este e-mail já está em uso por outro usuário.'
-      }
-      return `Erro no e-mail: ${data.email.message}`
+    const fieldErrs = extractFieldErrors(error)
+    if (fieldErrs.email) {
+      return `Erro no e-mail: ${fieldErrs.email}`
     }
-    if (data?.password?.message) {
-      return `Erro na senha: ${data.password.message}`
-    }
-    if (data?.passwordConfirm?.message) {
-      return 'A confirmação de senha não coincide com a senha digitada.'
+    if (fieldErrs.password) {
+      return `Erro na senha: ${fieldErrs.password}`
     }
   }
-
-  const fieldErrors = extractFieldErrors(error)
-  const msgs = Object.values(fieldErrors)
-  if (msgs.length > 0) {
-    return msgs.join('. ')
+  if (status === 400) {
+    return 'Dados inválidos. Verifique os campos e tente novamente.'
   }
-
-  return error.message || 'Ocorreu um erro ao processar a solicitação.'
+  if (status === 403) {
+    return 'Acesso negado ou conta inativa.'
+  }
+  if (status === 404) {
+    return 'Registro ou usuário não encontrado.'
+  }
+  return error.message || 'Falha na operação. Tente novamente.'
 }

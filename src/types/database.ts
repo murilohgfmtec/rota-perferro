@@ -168,11 +168,15 @@ export interface QuestionnaireQuestion {
   required?: boolean
 }
 
-// Template de questionário por tipo de serviço ('*' = padrão para todas as OS)
+export type QuestionnaireTarget = 'execution' | 'preparation'
+
+// Template de questionário por tipo de serviço e/ou equipamento ou preparação
 export interface QuestionnaireTemplate {
   id: string
   name: string
-  service_type?: string
+  target?: QuestionnaireTarget // 'execution' (padrão) ou 'preparation'
+  service_type?: string // '*' ou 'preventive' | 'corrective' | 'installation' | 'report'
+  equipment_type?: string // '*' ou 'Climatizador Portátil' | 'Climatizador de Parede' | 'Climatizador de Teto' | 'Exaustor'
   active?: boolean
   questions?: QuestionnaireQuestion[]
   created_by?: string
@@ -199,9 +203,14 @@ export interface EquipmentReportSection {
   equipment_id: string
   equipment_code?: string
   equipment_name?: string
+  equipment_type?: string
+  location_area?: string
   technical_summary?: string
+  observations?: string
   items_used?: UsedItem[]
   photos?: string[] // nomes dos arquivos salvos ou vinculados a este equipamento
+  checklist_data?: ChecklistItem[] // checklist/questionário respondido para este aparelho
+  questionnaire_name?: string // nome do template aplicado
 }
 
 export interface ServiceReport {
@@ -210,9 +219,12 @@ export interface ServiceReport {
   technician_id?: string
   started_at?: string
   completed_at?: string
-  checklist_data?: ChecklistItem[]
+  checklist_data?: ChecklistItem[] // legado/geral
+  checklist_preparation?: ChecklistItem[] // questionário de preparação
+  preparation_checklist?: ChecklistItem[] // alias de preparação
+  preparation_photos?: string[] // fotos do questionário de preparação
   items_used?: UsedItem[]
-  technical_summary?: string
+  technical_summary?: string // legado/geral
   customer_name?: string
   customer_document?: string
   customer_signature?: string

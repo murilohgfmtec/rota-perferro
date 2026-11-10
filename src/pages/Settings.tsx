@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react'
-import type { QuestionType, QuestionnaireQuestion, QuestionnaireTemplate } from '@/types/database'
+import type {
+  QuestionType,
+  QuestionnaireQuestion,
+  QuestionnaireTemplate,
+  QuestionnaireTarget,
+} from '@/types/database'
+import { ALLOWED_EQUIPMENT_TYPES } from '@/types/database'
 import {
   questionnaireService,
   SERVICE_TYPE_OPTIONS,
   QUESTION_TYPE_OPTIONS,
+  QUESTIONNAIRE_TARGET_OPTIONS,
 } from '@/services/questionnaire'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -26,15 +33,22 @@ import UserManagementSection from '@/components/UserManagementSection'
 const EMPTY_FORM = {
   id: '',
   name: '',
+  target: 'execution' as QuestionnaireTarget,
   service_type: '*',
+  equipment_type: '*',
   active: true,
   questions: [] as QuestionnaireQuestion[],
 }
 
 function serviceTypeLabel(value?: string): string {
   const found = SERVICE_TYPE_OPTIONS.find((o) => o.value === value)
-  if (value === '*') return 'Todas as OS (padrão)'
+  if (value === '*') return 'Todos os serviços'
   return found?.label || value || '—'
+}
+
+function equipmentTypeLabel(value?: string): string {
+  if (!value || value === '*') return 'Todos os equipamentos'
+  return value
 }
 
 function questionTypeLabel(type?: string): string {
@@ -70,7 +84,9 @@ export default function Settings() {
     setForm({
       id: t.id,
       name: t.name,
+      target: (t.target as QuestionnaireTarget) || 'execution',
       service_type: t.service_type || '*',
+      equipment_type: t.equipment_type || '*',
       active: t.active !== false,
       questions: (t.questions && t.questions.length > 0 ? t.questions : [newQuestion('check')]).map(
         (q) => ({ ...q, options: q.options ? [...q.options] : undefined }),
@@ -92,7 +108,9 @@ export default function Settings() {
     try {
       const payload = {
         name: form.name.trim(),
+        target: form.target,
         service_type: form.service_type,
+        equipment_type: form.target === 'preparation' ? '*' : form.equipment_type,
         active: form.active,
         questions: validQuestions.map((q) => ({
           ...q,
@@ -144,7 +162,9 @@ export default function Settings() {
     setForm({
       id: '',
       name: `${t.name} (cópia)`,
+      target: (t.target as QuestionnaireTarget) || 'execution',
       service_type: t.service_type || '*',
+      equipment_type: t.equipment_type || '*',
       active: t.active !== false,
       questions: (t.questions || []).map((q) => ({
         ...q,
@@ -230,18 +250,34 @@ export default function Settings() {
                 </Button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div className="space-y-1.5 sm:col-span-2">
                   <Label className="text-xs text-slate-300">Nome do questionário</Label>
                   <Input
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="Ex: Checklist de Manutenção Preventiva"
+                    placeholder="Ex: Preparação para Trabalho em Altura / Checklist Portátil"
                     className="bg-slate-900 border-slate-700 text-xs text-white h-9"
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs text-slate-300">Aplicar às OS de tipo</Label>
+                  <Label className="text-xs text-slate-300">Momento de aplicação</Label>
+                  <select
+                    value={form.target}
+                    onChange={(e) =>
+                      setForm({ ...form, target: e.target.value as QuestionnaireTarget })
+                    }
+                    className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 h-9 focus:outline-none focus:border-[#81C64D]"
+                  >
+                    {QUESTIONNAIRE_TARGET_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-slate-300">Tipo de serviço</Label>
                   <select
                     value={form.service_type}
                     onChange={(e) => setForm({ ...form, service_type: e.target.value })}
@@ -254,6 +290,38 @@ export default function Settings() {
                     ))}
                   </select>
                 </div>
+
+                {form.target === 'execution' && (
+                  <div className="space-y-1.5 sm:col-span-2">
+                    <Label className="text-xs text-slate-300">Tipo de equipamento</Label>
+                    <select
+                      value={form.equipment_type}
+                      onChange={(e) => setForm({ ...form, equipment_type: e.target.value })}
+                      className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 h-9 focus:outline-none focus:border-[#81C64D]"
+                    >
+                      <option value="*">Todos os tipos de equipamento</option>
+                      {ALLOWED_EQUIPMENT_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="text-[10px] text-slate-400">
+                      O técnico responderá este questionário específico no cartão de cada aparelho
+                      desse tipo.
+                    </p>
+                  </div>
+                )}
+                {form.target === 'preparation' && (
+                  <div className="sm:col-span-2 rounded-xl bg-amber-500/10 border border-amber-500/30 p-2.5 text-[11px] text-amber-200 flex items-center gap-2">
+                    <span className="font-bold text-amber-400">Atenção:</span>
+                    <span>
+                      Este questionário será exigido obrigatoriamente do técnico no momento de
+                      clicar em "Iniciar OS", junto com pelo menos uma foto comprobatória de
+                      preparação do local e EPIs.
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Questions */}
@@ -453,15 +521,33 @@ export default function Settings() {
                         >
                           {t.active !== false ? 'ATIVO' : 'INATIVO'}
                         </span>
+                        <span
+                          className={`text-[9px] font-semibold px-1.5 py-0.5 rounded-full ${
+                            t.target === 'preparation'
+                              ? 'bg-amber-500/20 text-amber-300'
+                              : 'bg-emerald-500/20 text-emerald-300'
+                          }`}
+                        >
+                          {t.target === 'preparation'
+                            ? 'PREPARAÇÃO (AO INICIAR)'
+                            : 'EXECUÇÃO (POR APARELHO)'}
+                        </span>
                         <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-[#314366] text-slate-200">
                           {serviceTypeLabel(t.service_type)}
                         </span>
+                        {t.target !== 'preparation' && (
+                          <span className="text-[9px] font-semibold px-1.5 py-0.5 rounded-full bg-slate-800 text-slate-300">
+                            {equipmentTypeLabel(t.equipment_type)}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[11px] text-slate-400 mt-1">
                         {(t.questions || []).length} pergunta(s) —{' '}
                         {(t.questions || [])
-                          .map((q) => questionTypeLabel(q.type).split(' (')[0])
-                          .join(', ')}
+                          .slice(0, 3)
+                          .map((q) => q.question)
+                          .join(' | ')}
+                        {(t.questions || []).length > 3 ? '...' : ''}
                       </div>
                     </div>
 
