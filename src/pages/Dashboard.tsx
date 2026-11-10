@@ -17,6 +17,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { STATUS_CONFIG, STATUS_LEGEND_ORDER, minutesToLabel } from '@/lib/schedule'
 import { DayHourGrid } from '@/components/DayHourGrid'
+import { MonthGrid } from '@/components/MonthGrid'
 import { MiniMonthCalendar, toIsoDate } from '@/components/MiniMonthCalendar'
 import { PendingActivities } from '@/components/PendingActivities'
 import { toast } from 'sonner'
@@ -33,7 +34,8 @@ export default function Dashboard() {
 
   const [filterStatus, setFilterStatus] = useState<string>('all')
   const [filterTech, setFilterTech] = useState<string>('all')
-  const [view, setView] = useState<'week' | 'day'>('week')
+  const [view, setView] = useState<'month' | 'week' | 'day'>('week')
+  const [currentMonthDate, setCurrentMonthDate] = useState<Date>(() => new Date())
   const [draggedOrderId, setDraggedOrderId] = useState<string | null>(null)
   const [selectedDayIso, setSelectedDayIso] = useState<string>(() => toIsoDate(new Date()))
 
@@ -65,6 +67,7 @@ export default function Dashboard() {
     setSelectedDayIso(iso)
     const d = new Date(iso + 'T12:00:00')
     setCurrentWeekStart(mondayOf(d))
+    setCurrentMonthDate(new Date(d.getFullYear(), d.getMonth(), 1))
   }
 
   // Compute 7 days of the currently viewed week (Monday through Sunday)
@@ -90,6 +93,12 @@ export default function Dashboard() {
     setCurrentWeekStart(next)
   }
 
+  const prevWeek = () => {
+    const prev = new Date(currentWeekStart)
+    prev.setDate(prev.getDate() - 7)
+    setCurrentWeekStart(prev)
+  }
+
   const nextDay = () => {
     const next = new Date(selectedDayIso + 'T12:00:00')
     next.setDate(next.getDate() + 1)
@@ -102,14 +111,17 @@ export default function Dashboard() {
     selectDay(toIsoDate(prev))
   }
 
-  const resetToCurrentPeriod = () => {
-    selectDay(todayIso)
+  const nextMonth = () => {
+    setCurrentMonthDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))
   }
 
-  const prevWeek = () => {
-    const prev = new Date(currentWeekStart)
-    prev.setDate(prev.getDate() - 7)
-    setCurrentWeekStart(prev)
+  const prevMonth = () => {
+    setCurrentMonthDate((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))
+  }
+
+  const resetToCurrentPeriod = () => {
+    selectDay(todayIso)
+    setCurrentMonthDate(new Date())
   }
 
   // Drag and Drop handlers to reschedule service (ADMIN ONLY)
@@ -345,7 +357,7 @@ export default function Dashboard() {
                 <Button
                   variant="ghost"
                   size="icon"
-                  onClick={view === 'week' ? prevWeek : prevDay}
+                  onClick={view === 'month' ? prevMonth : view === 'week' ? prevWeek : prevDay}
                   className="h-8 w-8 text-slate-300 hover:text-white"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -356,26 +368,41 @@ export default function Dashboard() {
                   onClick={resetToCurrentPeriod}
                   className="h-8 px-2.5 text-xs text-slate-300 hover:text-white"
                 >
-                  {view === 'week' ? 'Semana Atual' : 'Hoje'}
+                  {view === 'month' ? 'Mês Atual' : view === 'week' ? 'Semana Atual' : 'Hoje'}
                 </Button>
                 <Button
                   variant="ghost"
                   size="icon"
-                  onClick={view === 'week' ? nextWeek : nextDay}
+                  onClick={view === 'month' ? nextMonth : view === 'week' ? nextWeek : nextDay}
                   className="h-8 w-8 text-slate-300 hover:text-white"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </Button>
               </div>
 
-              <span className="text-xs font-semibold text-slate-300">
-                {view === 'week'
-                  ? `${weekDays[0].dayNumber} ${weekDays[0].monthName} — ${weekDays[6].dayNumber} ${weekDays[6].monthName} ${weekDays[6].date.getFullYear()}`
-                  : `${selectedDayLabel.dayName}, ${selectedDayLabel.dayNumber} de ${selectedDayLabel.monthName}`}
+              <span className="text-xs font-semibold text-slate-300 capitalize">
+                {view === 'month'
+                  ? currentMonthDate.toLocaleDateString('pt-BR', {
+                      month: 'long',
+                      year: 'numeric',
+                    })
+                  : view === 'week'
+                    ? `${weekDays[0].dayNumber} ${weekDays[0].monthName} — ${weekDays[6].dayNumber} ${weekDays[6].monthName} ${weekDays[6].date.getFullYear()}`
+                    : `${selectedDayLabel.dayName}, ${selectedDayLabel.dayNumber} de ${selectedDayLabel.monthName}`}
               </span>
 
-              {/* Semana / Dia toggle */}
+              {/* Mês / Semana / Dia toggle */}
               <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5 ml-1">
+                <button
+                  onClick={() => setView('month')}
+                  className={`px-3 py-1 text-xs rounded-md font-semibold transition-colors ${
+                    view === 'month'
+                      ? 'bg-[#81C64D] text-[#121926]'
+                      : 'text-slate-300 hover:text-white'
+                  }`}
+                >
+                  Mês
+                </button>
                 <button
                   onClick={() => setView('week')}
                   className={`px-3 py-1 text-xs rounded-md font-semibold transition-colors ${
@@ -410,31 +437,62 @@ export default function Dashboard() {
             )}
           </div>
 
-          {/* Drag Hint — dica de arrastar só faz sentido em desktop (mouse); no mobile, toque */}
-          <div className="flex sm:hidden items-center gap-2 text-[11px] text-slate-400 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-800">
-            <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#81C64D]" />
-            <span>
-              <strong>Dica:</strong> deslize a semana para o lado e toque em um dia para ver a grade
-              de horas.
-              {isAdmin ? ' No desktop, arraste uma ordem para reagendar.' : ''}
-            </span>
-          </div>
-          <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-400 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-800">
-            <Sparkles className="w-3.5 h-3.5 text-[#81C64D]" />
-            <span>
-              {isAdmin ? (
-                <>
-                  <strong>Dica:</strong> Arraste e solte qualquer ordem para outro dia ou horário
-                  para reagendar automaticamente. Clique em um dia para ver a grade de horas do dia.
-                </>
-              ) : (
-                <>
-                  <strong>Modo leitura:</strong> apenas administradores podem alterar o agendamento
-                  (arrastar ou trocar data/hora) das ordens de serviço.
-                </>
-              )}
-            </span>
-          </div>
+          {/* Dicas contextuais conforme a visão ativa */}
+          {view === 'month' && (
+            <div className="flex items-center gap-2 text-[11px] text-slate-400 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-800">
+              <Sparkles className="w-3.5 h-3.5 text-[#81C64D] shrink-0" />
+              <span>
+                <strong>Visão Mês:</strong> clique em qualquer dia para selecioná-lo ou clique
+                diretamente no chip de uma OS para abrir sua ficha.
+              </span>
+            </div>
+          )}
+
+          {view !== 'month' && (
+            <>
+              {/* Drag Hint — dica de arrastar só faz sentido em desktop (mouse); no mobile, toque */}
+              <div className="flex sm:hidden items-center gap-2 text-[11px] text-slate-400 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-800">
+                <Sparkles className="w-3.5 h-3.5 shrink-0 text-[#81C64D]" />
+                <span>
+                  <strong>Dica:</strong> deslize a semana para o lado e toque em um dia para ver a
+                  grade de horas.
+                  {isAdmin ? ' No desktop, arraste uma ordem para reagendar.' : ''}
+                </span>
+              </div>
+              <div className="hidden sm:flex items-center gap-2 text-[11px] text-slate-400 bg-slate-900/60 rounded-lg px-3 py-1.5 border border-slate-800">
+                <Sparkles className="w-3.5 h-3.5 text-[#81C64D]" />
+                <span>
+                  {isAdmin ? (
+                    <>
+                      <strong>Dica:</strong> Arraste e solte qualquer ordem para outro dia ou
+                      horário para reagendar automaticamente. Clique em um dia para ver a grade de
+                      horas do dia.
+                    </>
+                  ) : (
+                    <>
+                      <strong>Modo leitura:</strong> apenas administradores podem alterar o
+                      agendamento (arrastar ou trocar data/hora) das ordens de serviço.
+                    </>
+                  )}
+                </span>
+              </div>
+            </>
+          )}
+
+          {/* Content: monthly grid */}
+          {view === 'month' && (
+            <MonthGrid
+              currentMonthDate={currentMonthDate}
+              orders={filteredOrders}
+              todayIso={todayIso}
+              selectedDayIso={selectedDayIso}
+              onSelectDay={(iso) => {
+                selectDay(iso)
+                setView('day')
+              }}
+              onSelectOrder={(id) => navigate(`/servicos/${id}`)}
+            />
+          )}
 
           {/* Content: weekly grid or daily hour grid.
               Mobile: rolagem horizontal com snap por dia + botões de navegação de dia,

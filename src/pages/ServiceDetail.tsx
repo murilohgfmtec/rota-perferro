@@ -250,51 +250,110 @@ export default function ServiceDetail() {
             <h1 className="text-xl font-bold text-white">{order.title}</h1>
           </div>
 
-          <div className="flex items-center gap-2">
-            <Button
-              onClick={handlePauseResume}
-              disabled={saving || finishedLocked}
-              className="border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs h-9"
-            >
-              {order.status === 'paused' ? (
-                <>
-                  <PlayCircle className="w-3.5 h-3.5 mr-1.5" />
-                  Retomar
-                </>
-              ) : (
-                <>
-                  <PauseCircle className="w-3.5 h-3.5 mr-1.5" />
-                  Pausar
-                </>
-              )}
-            </Button>
-            <Button
-              onClick={handleSave}
-              disabled={saving || finishedLocked}
-              className="bg-[#314366] hover:bg-[#25344f] text-white text-xs h-9 border border-slate-700"
-            >
-              <Save className="w-3.5 h-3.5 mr-1.5" />
-              {saving ? 'Salvando...' : 'Salvar Alterações'}
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Ações por botão para o técnico / atalhos rápidos */}
+            {(order.status === 'open' || order.status === 'delayed') && (
+              <Button
+                onClick={async () => {
+                  try {
+                    const updated = await serviceOrdersService.update(order.id, {
+                      status: 'in_progress',
+                    })
+                    setOrder(updated)
+                    setStatus(updated.status)
+                    toast.success('Serviço iniciado!')
+                  } catch {
+                    toast.error('Erro ao iniciar o serviço.')
+                  }
+                }}
+                disabled={saving || finishedLocked}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-9 shadow-md"
+              >
+                <PlayCircle className="w-3.5 h-3.5 mr-1.5" />
+                Iniciar
+              </Button>
+            )}
+
+            {order.status === 'in_progress' && (
+              <Button
+                onClick={handlePauseResume}
+                disabled={saving || finishedLocked}
+                className="border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs h-9"
+              >
+                <PauseCircle className="w-3.5 h-3.5 mr-1.5" />
+                Pausar
+              </Button>
+            )}
+
+            {order.status === 'paused' && (
+              <Button
+                onClick={handlePauseResume}
+                disabled={saving || finishedLocked}
+                className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 text-xs h-9"
+              >
+                <PlayCircle className="w-3.5 h-3.5 mr-1.5" />
+                Retomar
+              </Button>
+            )}
+
+            {(order.status === 'in_progress' || order.status === 'paused') && (
+              <Button
+                onClick={async () => {
+                  if (finishedLocked) return
+                  // Redireciona para tela de execução para conferir checklist/assinatura
+                  navigate(`/servicos/${order.id}/executar`)
+                }}
+                disabled={saving || finishedLocked}
+                className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
+                Finalizar
+              </Button>
+            )}
+
+            {/* Administrador pode salvar alterações gerais */}
+            {isAdmin && (
+              <Button
+                onClick={handleSave}
+                disabled={saving || finishedLocked}
+                className="bg-[#314366] hover:bg-[#25344f] text-white text-xs h-9 border border-slate-700"
+              >
+                <Save className="w-3.5 h-3.5 mr-1.5" />
+                {saving ? 'Salvando...' : 'Salvar Alterações'}
+              </Button>
+            )}
           </div>
         </div>
 
         {/* Quick editable status & assignment grid */}
         <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-2">
           <div className="space-y-1.5">
-            <Label className="text-xs text-slate-400">Estado da OS</Label>
-            <select
-              value={status}
-              onChange={(e) => setStatus(e.target.value as ServiceOrderStatus)}
-              className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
-            >
-              <option value="open">Aberto</option>
-              <option value="in_progress">Executando</option>
-              <option value="paused">Pausado</option>
-              <option value="finished">Finalizado</option>
-              <option value="delayed">Atrasado</option>
-              <option value="canceled">Cancelado</option>
-            </select>
+            <Label className="text-xs text-slate-400">
+              Estado da OS{' '}
+              {!isAdmin && (
+                <span className="text-[10px] text-slate-500">(controle por botões)</span>
+              )}
+            </Label>
+            {isAdmin ? (
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value as ServiceOrderStatus)}
+                className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+              >
+                <option value="open">Aberto</option>
+                <option value="in_progress">Executando</option>
+                <option value="paused">Pausado</option>
+                <option value="finished">Finalizado</option>
+                <option value="delayed">Atrasado</option>
+                <option value="canceled">Cancelado</option>
+              </select>
+            ) : (
+              <div className="flex items-center h-9 px-3 rounded-lg bg-slate-900/60 border border-slate-800 text-xs text-slate-200 font-semibold">
+                <Badge className={`${getServiceStatusBadgeClass(status)} text-[10px] px-2 py-0.5`}>
+                  {getServiceStatusLabel(status).toUpperCase()}
+                </Badge>
+              </div>
+            )}
           </div>
 
           <div className="space-y-1.5">

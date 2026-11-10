@@ -21,6 +21,8 @@ import {
   Save,
   Trash2,
   Download,
+  Edit2,
+  AlertTriangle,
 } from 'lucide-react'
 import { generateQRCodeSvg, getPublicEquipmentUrl, downloadQRCodePng } from '@/lib/qrcode'
 import { getServiceStatusLabel } from '@/lib/labels'
@@ -30,9 +32,12 @@ import { toast } from 'sonner'
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { isAdmin, canCreate, canEdit } = useAuth()
+  const { isAdmin, canCreate, canEdit, canDelete } = useAuth()
   const canCreateEquipment = canCreate('equipments')
+  const canEditEquipment = canEdit('equipments')
+  const canDeleteEquipment = canDelete('equipments')
   const canEditClient = canEdit('clients')
+  const canDeleteClient = canDelete('clients')
 
   const [downloadingQrId, setDownloadingQrId] = useState<string | null>(null)
   const [client, setClient] = useState<Client | null>(null)
@@ -40,18 +45,28 @@ export default function ClientDetail() {
   const [orders, setOrders] = useState<ServiceOrder[]>([])
   const [loading, setLoading] = useState(true)
 
-  // New equipment modal
+  // Edit Client Modal & Delete Client state
+  const [showEditClientModal, setShowEditClientModal] = useState(false)
+  const [clientForm, setClientForm] = useState<Partial<Client>>({})
+  const [savingClient, setSavingClient] = useState(false)
+  const [showDeleteClientDialog, setShowDeleteClientDialog] = useState(false)
+  const [deletingClient, setDeletingClient] = useState(false)
+
+  // Equipment Modal (create & edit) & Delete Equipment state
   const [showEqModal, setShowEqModal] = useState(false)
+  const [editingEqId, setEditingEqId] = useState<string | null>(null)
   const [eqCode, setEqCode] = useState('')
   const [eqName, setEqName] = useState('')
-  const [eqType, setEqType] = useState('Split Hi-Wall')
+  const [eqType, setEqType] = useState('Climatizador Industrial')
   const [eqBrand, setEqBrand] = useState('')
   const [eqModel, setEqModel] = useState('')
   const [eqSerial, setEqSerial] = useState('')
-  const [eqBtu, setEqBtu] = useState('12.000 BTU/h')
+  const [eqBtu, setEqBtu] = useState('')
   const [eqArea, setEqArea] = useState('')
   const [eqDate, setEqDate] = useState('')
   const [savingEq, setSavingEq] = useState(false)
+  const [equipmentToDelete, setEquipmentToDelete] = useState<Equipment | null>(null)
+  const [deletingEq, setDeletingEq] = useState(false)
 
   const loadData = async () => {
     if (!id) return
@@ -88,34 +103,160 @@ export default function ClientDetail() {
     setSavingEq(true)
 
     try {
-      const generatedCode =
-        eqCode.trim() || `EQ-${Math.random().toString(36).substring(2, 7).toUpperCase()}`
+      if (editingEqId) {
+        await equipmentsService.update(editingEqId, {
+          code: eqCode.trim(),
+          name: eqName.trim(),
+          type: eqType,
+          brand: eqBrand.trim(),
+          model: eqModel.trim(),
+          serial_number: eqSerial.trim(),
+          capacity_btu: eqBtu.trim(),
+          location_area: eqArea.trim(),
+          installation_date: eqDate,
+        })
+        toast.success('Equipamento atualizado com sucesso!')
+      } else {
+        const generatedCode =
+          eqCode.trim() || `EQ-${Math.random().toString(36).substring(2, 7).toUpperCase()}`
 
-      await equipmentsService.create({
-        client_id: id,
-        code: generatedCode,
-        name: eqName,
-        type: eqType,
-        brand: eqBrand,
-        model: eqModel,
-        serial_number: eqSerial,
-        capacity_btu: eqBtu,
-        location_area: eqArea,
-        installation_date: eqDate,
-      })
-
-      toast.success('Equipamento cadastrado com sucesso!')
+        await equipmentsService.create({
+          client_id: id,
+          code: generatedCode,
+          name: eqName,
+          type: eqType,
+          brand: eqBrand,
+          model: eqModel,
+          serial_number: eqSerial,
+          capacity_btu: eqBtu,
+          location_area: eqArea,
+          installation_date: eqDate,
+        })
+        toast.success('Equipamento cadastrado com sucesso!')
+      }
       setShowEqModal(false)
+      setEditingEqId(null)
       setEqCode('')
       setEqName('')
       setEqBrand('')
       setEqModel('')
+      setEqSerial('')
+      setEqBtu('')
       setEqArea('')
+      setEqDate('')
       loadData()
     } catch (err) {
       toast.error('Erro ao salvar equipamento. O código de identificação deve ser único.')
     } finally {
       setSavingEq(false)
+    }
+  }
+
+  const handleOpenEditEquipment = (eq: Equipment) => {
+    setEditingEqId(eq.id)
+    setEqCode(eq.code || '')
+    setEqName(eq.name || '')
+    setEqType(eq.type || 'Climatizador Industrial')
+    setEqBrand(eq.brand || '')
+    setEqModel(eq.model || '')
+    setEqSerial(eq.serial_number || '')
+    setEqBtu(eq.capacity_btu || '')
+    setEqArea(eq.location_area || '')
+    setEqDate(eq.installation_date || '')
+    setShowEqModal(true)
+  }
+
+  const handleDeleteEquipment = async () => {
+    if (!equipmentToDelete) return
+    setDeletingEq(true)
+    try {
+      // Verifica se há OS vinculadas
+      const linkedOrders = orders.filter(
+        (o) =>
+          o.equipment_id === equipmentToDelete.id ||
+          (Array.isArray(o.equipment_ids) && o.equipment_ids.includes(equipmentToDelete.id)),
+      )
+      if (linkedOrders.length > 0) {
+        toast.error(
+          `Não é possível apagar: existem ${linkedOrders.length} ordens de serviço vinculadas a este equipamento.`,
+        )
+        setDeletingEq(false)
+        setEquipmentToDelete(null)
+        return
+      }
+
+      await equipmentsService.delete(equipmentToDelete.id)
+      toast.success('Equipamento excluído com sucesso!')
+      setEquipmentToDelete(null)
+      loadData()
+    } catch (err) {
+      toast.error('Erro ao excluir equipamento.')
+    } finally {
+      setDeletingEq(false)
+    }
+  }
+
+  const handleOpenEditClient = () => {
+    if (!client) return
+    setClientForm({
+      name: client.name || '',
+      company_name: client.company_name || '',
+      document: client.document || '',
+      phone: client.phone || '',
+      email: client.email || '',
+      address: client.address || '',
+      neighborhood: client.neighborhood || '',
+      city: client.city || '',
+      state: client.state || '',
+      postal_code: client.postal_code || '',
+      notes: client.notes || '',
+    })
+    setShowEditClientModal(true)
+  }
+
+  const handleSaveClient = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!client || !clientForm.name?.trim()) return
+    setSavingClient(true)
+    try {
+      const updated = await clientsService.update(client.id, clientForm)
+      setClient(updated)
+      toast.success('Dados do cliente atualizados!')
+      setShowEditClientModal(false)
+    } catch {
+      toast.error('Erro ao salvar dados do cliente.')
+    } finally {
+      setSavingClient(false)
+    }
+  }
+
+  const handleDeleteClient = async () => {
+    if (!client) return
+    setDeletingClient(true)
+    try {
+      if (orders.length > 0) {
+        toast.error(
+          `Não é possível excluir o cliente: existem ${orders.length} ordens de serviço com histórico vinculado a ele.`,
+        )
+        setDeletingClient(false)
+        setShowDeleteClientDialog(false)
+        return
+      }
+
+      // Se tiver equipamentos e nenhuma OS, remove os equipamentos primeiro
+      if (equipments.length > 0) {
+        for (const eq of equipments) {
+          await equipmentsService.delete(eq.id)
+        }
+      }
+
+      await clientsService.delete(client.id)
+      toast.success('Cliente excluído com sucesso!')
+      navigate('/clientes')
+    } catch {
+      toast.error('Erro ao excluir cliente.')
+    } finally {
+      setDeletingClient(false)
     }
   }
 
@@ -154,15 +295,53 @@ export default function ClientDetail() {
               <p className="text-xs text-slate-500 mt-1">CNPJ / CPF: {client.document}</p>
             )}
           </div>
-          {canCreateEquipment && (
-            <Button
-              onClick={() => setShowEqModal(true)}
-              className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-8 shadow-sm"
-            >
-              <Plus className="w-3.5 h-3.5 mr-1" />
-              Novo Equipamento
-            </Button>
-          )}{' '}
+          <div className="flex flex-wrap items-center gap-2">
+            {canEditClient && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleOpenEditClient}
+                className="border-slate-700 bg-slate-900 text-slate-200 hover:text-white text-xs h-8"
+              >
+                <Edit2 className="w-3.5 h-3.5 mr-1 text-[#81C64D]" />
+                Editar Cliente
+              </Button>
+            )}
+
+            {canDeleteClient && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowDeleteClientDialog(true)}
+                className="border-rose-900/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 text-xs h-8"
+              >
+                <Trash2 className="w-3.5 h-3.5 mr-1" />
+                Excluir Cliente
+              </Button>
+            )}
+
+            {canCreateEquipment && (
+              <Button
+                onClick={() => {
+                  setEditingEqId(null)
+                  setEqCode('')
+                  setEqName('')
+                  setEqType('Climatizador Industrial')
+                  setEqBrand('')
+                  setEqModel('')
+                  setEqSerial('')
+                  setEqBtu('')
+                  setEqArea('')
+                  setEqDate('')
+                  setShowEqModal(true)
+                }}
+                className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-8 shadow-sm"
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" />
+                Novo Equipamento
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-4 border-t border-slate-800 text-xs text-slate-300">
@@ -194,7 +373,9 @@ export default function ClientDetail() {
       {showEqModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
           <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-4">
-            <h2 className="text-base font-bold text-white">Novo Equipamento para este Cliente</h2>
+            <h2 className="text-base font-bold text-white">
+              {editingEqId ? 'Editar Equipamento' : 'Novo Equipamento para este Cliente'}
+            </h2>
 
             <form onSubmit={handleCreateEquipment} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
@@ -269,7 +450,7 @@ export default function ClientDetail() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs text-slate-300">Localização / Cômodo</Label>
+                  <Label className="text-xs text-slate-300">Localização / Cômodo / Setor</Label>
                   <Input
                     placeholder="Ex: 2º Andar - Sala TI"
                     value={eqArea}
@@ -279,11 +460,35 @@ export default function ClientDetail() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">Nº de Série</Label>
+                  <Input
+                    placeholder="Ex: SN-2024-001"
+                    value={eqSerial}
+                    onChange={(e) => setEqSerial(e.target.value)}
+                    className="bg-slate-900 border-slate-700 text-xs text-white font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">Data de Instalação</Label>
+                  <Input
+                    type="date"
+                    value={eqDate}
+                    onChange={(e) => setEqDate(e.target.value)}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+              </div>
+
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
                 <Button
                   type="button"
                   variant="ghost"
-                  onClick={() => setShowEqModal(false)}
+                  onClick={() => {
+                    setShowEqModal(false)
+                    setEditingEqId(null)
+                  }}
                   className="text-slate-400 hover:text-white text-xs"
                 >
                   Cancelar
@@ -293,7 +498,11 @@ export default function ClientDetail() {
                   disabled={savingEq}
                   className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 px-5"
                 >
-                  {savingEq ? 'Salvando...' : 'Salvar Equipamento'}
+                  {savingEq
+                    ? 'Salvando...'
+                    : editingEqId
+                      ? 'Atualizar Equipamento'
+                      : 'Salvar Equipamento'}
                 </Button>
               </div>
             </form>
@@ -358,7 +567,7 @@ export default function ClientDetail() {
                       Local: <strong className="text-slate-200">{eq.location_area || '-'}</strong>
                     </div>
 
-                    <div className="pt-2 flex items-center gap-2">
+                    <div className="pt-2 flex flex-wrap items-center gap-3">
                       <a
                         href={getPublicEquipmentUrl(eq.code || eq.id)}
                         target="_blank"
@@ -367,6 +576,26 @@ export default function ClientDetail() {
                       >
                         Abrir QR Histórico Público <ExternalLink className="w-3 h-3" />
                       </a>
+
+                      {canEditEquipment && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEditEquipment(eq)}
+                          className="text-[11px] text-slate-300 hover:text-white flex items-center gap-1 font-medium"
+                        >
+                          <Edit2 className="w-3 h-3 text-[#81C64D]" /> Editar
+                        </button>
+                      )}
+
+                      {canDeleteEquipment && (
+                        <button
+                          type="button"
+                          onClick={() => setEquipmentToDelete(eq)}
+                          className="text-[11px] text-rose-400 hover:text-rose-300 flex items-center gap-1 font-medium"
+                        >
+                          <Trash2 className="w-3 h-3" /> Excluir
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -417,6 +646,232 @@ export default function ClientDetail() {
           </div>
         )}
       </div>
+
+      {/* Edit Client Modal */}
+      {showEditClientModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+          <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 w-full max-w-lg shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <h2 className="text-base font-bold text-white">Editar Dados do Cliente</h2>
+
+            <form onSubmit={handleSaveClient} className="space-y-3">
+              <div className="space-y-1">
+                <Label className="text-xs text-slate-300">
+                  Nome do Cliente / Razão Social <span className="text-[#81C64D]">*</span>
+                </Label>
+                <Input
+                  required
+                  value={clientForm.name || ''}
+                  onChange={(e) => setClientForm({ ...clientForm, name: e.target.value })}
+                  className="bg-slate-900 border-slate-700 text-xs text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">Nome Fantasia</Label>
+                  <Input
+                    value={clientForm.company_name || ''}
+                    onChange={(e) => setClientForm({ ...clientForm, company_name: e.target.value })}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">CNPJ / CPF</Label>
+                  <Input
+                    value={clientForm.document || ''}
+                    onChange={(e) => setClientForm({ ...clientForm, document: e.target.value })}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">Telefone / WhatsApp</Label>
+                  <Input
+                    value={clientForm.phone || ''}
+                    onChange={(e) => setClientForm({ ...clientForm, phone: e.target.value })}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">E-mail</Label>
+                  <Input
+                    type="email"
+                    value={clientForm.email || ''}
+                    onChange={(e) => setClientForm({ ...clientForm, email: e.target.value })}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs text-slate-300">Endereço Completo</Label>
+                <Input
+                  value={clientForm.address || ''}
+                  onChange={(e) => setClientForm({ ...clientForm, address: e.target.value })}
+                  className="bg-slate-900 border-slate-700 text-xs text-white"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">Bairro</Label>
+                  <Input
+                    value={clientForm.neighborhood || ''}
+                    onChange={(e) => setClientForm({ ...clientForm, neighborhood: e.target.value })}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">Cidade</Label>
+                  <Input
+                    value={clientForm.city || ''}
+                    onChange={(e) => setClientForm({ ...clientForm, city: e.target.value })}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs text-slate-300">UF / Estado</Label>
+                  <Input
+                    value={clientForm.state || ''}
+                    onChange={(e) => setClientForm({ ...clientForm, state: e.target.value })}
+                    className="bg-slate-900 border-slate-700 text-xs text-white uppercase"
+                    maxLength={2}
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs text-slate-300">CEP</Label>
+                <Input
+                  value={clientForm.postal_code || ''}
+                  onChange={(e) => setClientForm({ ...clientForm, postal_code: e.target.value })}
+                  className="bg-slate-900 border-slate-700 text-xs text-white"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs text-slate-300">Observações de Acesso</Label>
+                <Textarea
+                  rows={2}
+                  value={clientForm.notes || ''}
+                  onChange={(e) => setClientForm({ ...clientForm, notes: e.target.value })}
+                  className="bg-slate-900 border-slate-700 text-xs text-white resize-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => setShowEditClientModal(false)}
+                  className="text-slate-400 hover:text-white text-xs"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={savingClient}
+                  className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 px-5"
+                >
+                  {savingClient ? 'Salvando...' : 'Salvar Alterações'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Client Confirmation Dialog */}
+      {showDeleteClientDialog && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+          <div className="bg-[#121926] border border-rose-900/50 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4">
+            <div className="flex items-center gap-3 text-rose-400">
+              <AlertTriangle className="w-6 h-6 shrink-0" />
+              <h3 className="text-base font-bold text-white">Excluir Cliente</h3>
+            </div>
+
+            <p className="text-xs text-slate-300">
+              Tem certeza que deseja excluir o cliente{' '}
+              <strong className="text-white">{client.name}</strong>?
+            </p>
+
+            {orders.length > 0 ? (
+              <div className="p-3 bg-rose-500/10 border border-rose-500/30 rounded-xl text-xs text-rose-300">
+                Atenção: Este cliente possui{' '}
+                <strong>{orders.length} ordens de serviço vinculadas</strong>. Para preservar o
+                histórico da empresa, clientes com ordens de serviço não podem ser apagados.
+              </div>
+            ) : equipments.length > 0 ? (
+              <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl text-xs text-amber-300">
+                Aviso: Este cliente possui{' '}
+                <strong>{equipments.length} equipamento(s) cadastrado(s)</strong> sem OS vinculadas.
+                Eles serão removidos juntamente com o cliente.
+              </div>
+            ) : null}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+              <Button
+                variant="ghost"
+                onClick={() => setShowDeleteClientDialog(false)}
+                className="text-slate-400 hover:text-white text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                onClick={handleDeleteClient}
+                disabled={deletingClient || orders.length > 0}
+                className="bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs h-9 px-4 disabled:opacity-50"
+              >
+                {deletingClient ? 'Excluindo...' : 'Confirmar Exclusão'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Equipment Confirmation Dialog */}
+      {equipmentToDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+          <div className="bg-[#121926] border border-rose-900/50 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4">
+            <div className="flex items-center gap-3 text-rose-400">
+              <AlertTriangle className="w-6 h-6 shrink-0" />
+              <h3 className="text-base font-bold text-white">Excluir Equipamento</h3>
+            </div>
+
+            <p className="text-xs text-slate-300">
+              Tem certeza que deseja apagar o climatizador{' '}
+              <strong className="text-white">
+                {equipmentToDelete.name} ({equipmentToDelete.code})
+              </strong>
+              ?
+            </p>
+
+            <p className="text-xs text-slate-400">
+              Esta ação removerá a tag QR e os dados cadastrais deste aparelho. Equipamentos com
+              ordens de serviço vinculadas não poderão ser excluídos para resguardar o histórico.
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
+              <Button
+                variant="ghost"
+                onClick={() => setEquipmentToDelete(null)}
+                className="text-slate-400 hover:text-white text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button
+                onClick={handleDeleteEquipment}
+                disabled={deletingEq}
+                className="bg-rose-600 hover:bg-rose-700 text-white font-semibold text-xs h-9 px-4"
+              >
+                {deletingEq ? 'Excluindo...' : 'Confirmar Exclusão'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Service Orders History for this client */}
       <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">

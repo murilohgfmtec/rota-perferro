@@ -616,26 +616,57 @@ export default function ExecuteService() {
           Voltar para a Ordem
         </Button>
 
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handlePauseResume}
-            disabled={submitting || finishedLocked}
-            className="border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs h-9"
-          >
-            {order.status === 'paused' ? (
-              <>
-                <PlayCircle className="w-4 h-4 mr-1.5" />
-                Retomar Serviço
-              </>
-            ) : (
-              <>
-                <PauseCircle className="w-4 h-4 mr-1.5" />
-                Pausar Serviço
-              </>
-            )}
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Botão Iniciar: visível quando Aberto (ou atrasado) */}
+          {(order.status === 'open' || order.status === 'delayed') && (
+            <Button
+              type="button"
+              onClick={async () => {
+                try {
+                  const updated = await serviceOrdersService.update(order.id, {
+                    status: 'in_progress',
+                  })
+                  setOrder(updated)
+                  toast.success('Serviço iniciado!')
+                } catch {
+                  toast.error('Erro ao iniciar serviço.')
+                }
+              }}
+              disabled={submitting || finishedLocked}
+              className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-9 shadow-md"
+            >
+              <PlayCircle className="w-4 h-4 mr-1.5" />
+              Iniciar
+            </Button>
+          )}
+
+          {/* Botão Pausar: visível quando Executando */}
+          {order.status === 'in_progress' && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handlePauseResume}
+              disabled={submitting || finishedLocked}
+              className="border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs h-9"
+            >
+              <PauseCircle className="w-4 h-4 mr-1.5" />
+              Pausar
+            </Button>
+          )}
+
+          {/* Botão Retomar: visível quando Pausado */}
+          {order.status === 'paused' && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handlePauseResume}
+              disabled={submitting || finishedLocked}
+              className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 text-xs h-9"
+            >
+              <PlayCircle className="w-4 h-4 mr-1.5" />
+              Retomar
+            </Button>
+          )}
 
           <Button
             type="button"
@@ -648,21 +679,24 @@ export default function ExecuteService() {
             Salvar Rascunho
           </Button>
 
-          <Button
-            type="button"
-            onClick={() => handleFinalizeReport(true)}
-            disabled={submitting || finishedLocked}
-            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
-          >
-            {submitting ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <>
-                <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                Concluir & Baixar Estoque
-              </>
-            )}
-          </Button>
+          {/* Finalizar serviço: permitido quando em andamento ou pausado (ou para admin em qualquer momento não finalizado) */}
+          {(order.status === 'in_progress' || order.status === 'paused' || isAdmin) && (
+            <Button
+              type="button"
+              onClick={() => handleFinalizeReport(true)}
+              disabled={submitting || finishedLocked}
+              className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
+            >
+              {submitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <>
+                  <CheckCircle2 className="w-4 h-4 mr-1.5" />
+                  Finalizar
+                </>
+              )}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -1340,25 +1374,53 @@ export default function ExecuteService() {
         </Button>
 
         <div className="flex items-center gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handlePauseResume}
-            disabled={submitting || finishedLocked}
-            className="border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs h-10"
-          >
-            {order.status === 'paused' ? (
-              <>
-                <PlayCircle className="w-4 h-4 mr-1.5" />
-                Retomar
-              </>
-            ) : (
-              <>
-                <PauseCircle className="w-4 h-4 mr-1.5" />
-                Pausar
-              </>
-            )}
-          </Button>
+          {(order.status === 'open' || order.status === 'delayed') && (
+            <Button
+              type="button"
+              onClick={async () => {
+                try {
+                  const updated = await serviceOrdersService.update(order.id, {
+                    status: 'in_progress',
+                  })
+                  setOrder(updated)
+                  toast.success('Serviço iniciado!')
+                } catch {
+                  toast.error('Erro ao iniciar serviço.')
+                }
+              }}
+              disabled={submitting || finishedLocked}
+              className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-10 shadow-md px-4"
+            >
+              <PlayCircle className="w-4 h-4 mr-1.5" />
+              Iniciar
+            </Button>
+          )}
+
+          {order.status === 'in_progress' && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handlePauseResume}
+              disabled={submitting || finishedLocked}
+              className="border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs h-10"
+            >
+              <PauseCircle className="w-4 h-4 mr-1.5" />
+              Pausar
+            </Button>
+          )}
+
+          {order.status === 'paused' && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handlePauseResume}
+              disabled={submitting || finishedLocked}
+              className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 text-xs h-10"
+            >
+              <PlayCircle className="w-4 h-4 mr-1.5" />
+              Retomar
+            </Button>
+          )}
 
           <Button
             type="button"
@@ -1371,21 +1433,23 @@ export default function ExecuteService() {
             Salvar Rascunho
           </Button>
 
-          <Button
-            type="button"
-            onClick={() => handleFinalizeReport(true)}
-            disabled={submitting || finishedLocked}
-            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-bold text-xs h-10 px-6 shadow-lg shadow-[#81C64D]/25"
-          >
-            {submitting ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <>
-                <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                Finalizar Serviço & Baixar Estoque
-              </>
-            )}
-          </Button>
+          {(order.status === 'in_progress' || order.status === 'paused' || isAdmin) && (
+            <Button
+              type="button"
+              onClick={() => handleFinalizeReport(true)}
+              disabled={submitting || finishedLocked}
+              className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-bold text-xs h-10 px-6 shadow-lg shadow-[#81C64D]/25"
+            >
+              {submitting ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <>
+                  <CheckCircle2 className="w-4 h-4 mr-1.5" />
+                  Finalizar Serviço & Baixar Estoque
+                </>
+              )}
+            </Button>
+          )}
         </div>
       </div>
     </div>
