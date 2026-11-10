@@ -444,6 +444,9 @@ export default function Dashboard() {
               <span>
                 <strong>Visão Mês:</strong> clique em qualquer dia para selecioná-lo ou clique
                 diretamente no chip de uma OS para abrir sua ficha.
+                {isAdmin
+                  ? ' No desktop, você pode arrastar qualquer OS para outro dia para reagendar.'
+                  : ''}
               </span>
             </div>
           )}
@@ -486,6 +489,10 @@ export default function Dashboard() {
               orders={filteredOrders}
               todayIso={todayIso}
               selectedDayIso={selectedDayIso}
+              isAdmin={isAdmin}
+              onDragStart={handleDragStart}
+              onDragOver={handleDragOver}
+              onDrop={handleDrop}
               onSelectDay={(iso) => {
                 selectDay(iso)
                 setView('day')

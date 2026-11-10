@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
+import { translateAuthError } from '@/lib/pocketbase/errors'
 
 export default function Login() {
   const { login } = useAuth()
@@ -15,16 +16,43 @@ export default function Login() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+    setFormError(null)
+
+    const trimmedEmail = email.trim()
+    // Validação de formato de e-mail no cliente
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+    if (!trimmedEmail) {
+      const msg = 'Informe seu e-mail de acesso.'
+      setFormError(msg)
+      toast.error(msg)
+      return
+    }
+    if (!emailRegex.test(trimmedEmail)) {
+      const msg = 'Formato de e-mail inválido. Exemplo: usuario@empresa.com.br'
+      setFormError(msg)
+      toast.error(msg)
+      return
+    }
+    if (!password) {
+      const msg = 'Informe sua senha.'
+      setFormError(msg)
+      toast.error(msg)
+      return
+    }
+
     setLoading(true)
     try {
-      await login(email, password)
+      await login(trimmedEmail, password)
       toast.success('Login realizado com sucesso!')
       navigate('/')
     } catch (err: unknown) {
-      toast.error('Credenciais inválidas. Verifique seu e-mail e senha.')
+      const friendlyMsg = translateAuthError(err, 'login')
+      setFormError(friendlyMsg)
+      toast.error(friendlyMsg)
     } finally {
       setLoading(false)
     }
@@ -54,16 +82,25 @@ export default function Login() {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
+              {formError && (
+                <div className="p-3 rounded-lg bg-red-950/70 border border-red-800 text-red-200 text-xs">
+                  {formError}
+                </div>
+              )}
+
               <div className="space-y-2">
                 <Label htmlFor="email" className="text-slate-300">
                   E-mail
                 </Label>
                 <Input
                   id="email"
-                  type="email"
+                  type="text"
                   placeholder="seu.email@empresa.com.br"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value)
+                    if (formError) setFormError(null)
+                  }}
                   required
                   autoComplete="email"
                   className="bg-slate-900/60 border-slate-700 text-white placeholder:text-slate-500"
@@ -79,7 +116,10 @@ export default function Login() {
                   type="password"
                   placeholder="••••••••"
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => {
+                    setPassword(e.target.value)
+                    if (formError) setFormError(null)
+                  }}
                   required
                   autoComplete="current-password"
                   className="bg-slate-900/60 border-slate-700 text-white placeholder:text-slate-500"

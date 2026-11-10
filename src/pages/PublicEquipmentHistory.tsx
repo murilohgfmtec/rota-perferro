@@ -16,6 +16,7 @@ import {
   Building2,
   FileCheck,
   UserCheck,
+  PackageCheck,
 } from 'lucide-react'
 
 export default function PublicEquipmentHistory() {
@@ -230,6 +231,83 @@ export default function PublicEquipmentHistory() {
                       {rep.technical_summary}
                     </div>
                   )}
+
+                  {/* Peças Trocadas no Equipamento neste serviço */}
+                  {(() => {
+                    if (!rep?.items_used || rep.items_used.length === 0) return null
+
+                    // Filtra peças deste equipamento específico (ou todas caso a OS seja exclusiva deste equipamento ou peça sem id específico)
+                    const relevantItems = rep.items_used.filter((it) => {
+                      if (!it.equipment_id && !it.equipment_code) return true
+                      return (
+                        it.equipment_id === equipment.id ||
+                        it.equipment_code === equipment.code ||
+                        it.equipment_code === equipment.name
+                      )
+                    })
+
+                    if (relevantItems.length === 0) return null
+
+                    // Procura descrição ou notas técnicas da seção do equipamento correspondente
+                    const eqSection = Array.isArray(rep.equipment_sections)
+                      ? rep.equipment_sections.find(
+                          (sec) =>
+                            sec.equipment_id === equipment.id ||
+                            sec.equipment_code === equipment.code,
+                        )
+                      : null
+
+                    const techDesc =
+                      eqSection?.observations ||
+                      rep.technical_summary ||
+                      'Substituição e manutenção preventiva/corretiva das peças'
+
+                    const serviceDateFormatted =
+                      rep.completed_at ||
+                      (order.scheduled_date
+                        ? order.scheduled_date.split('-').reverse().join('/')
+                        : '-')
+
+                    return (
+                      <div className="space-y-2 pt-1 border-t border-slate-800/80">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                            <PackageCheck className="w-3.5 h-3.5 text-[#81C64D]" />
+                            Peças Trocadas & Componentes ({relevantItems.length})
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            Data: {serviceDateFormatted}
+                          </span>
+                        </div>
+
+                        <div className="space-y-2">
+                          {relevantItems.map((item, idx) => (
+                            <div
+                              key={idx}
+                              className="bg-slate-900/70 border border-slate-800 rounded-xl p-3 text-xs space-y-1.5"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="font-semibold text-slate-200 flex items-center gap-2">
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#81C64D]" />
+                                  <span>{item.name}</span>
+                                </div>
+                                <span className="font-mono text-xs font-bold text-[#81C64D] bg-[#81C64D]/10 px-2 py-0.5 rounded">
+                                  {item.quantity} {item.unit || 'un'}
+                                </span>
+                              </div>
+
+                              <div className="text-[11px] text-slate-400 pl-3.5 border-l border-slate-800">
+                                <span className="text-slate-500 font-medium">
+                                  Descrição do Técnico:{' '}
+                                </span>
+                                <span className="text-slate-300">{techDesc}</span>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  })()}
 
                   {/* Checklist summary */}
                   {rep?.checklist_data && rep.checklist_data.length > 0 && (

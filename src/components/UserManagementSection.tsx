@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import type { User, UserRole, UserPermissions } from '@/types/database'
 import { usersService } from '@/services/users'
 import { useAuth } from '@/contexts/AuthContext'
+import { translateAuthError } from '@/lib/pocketbase/errors'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -240,13 +241,50 @@ export default function UserManagementSection() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!name.trim() || !email.trim()) {
-      toast.error('Preencha nome e e-mail do usuário.')
+    const trimmedEmail = email.trim()
+    const trimmedName = name.trim()
+    const trimmedPass = password.trim()
+
+    if (!trimmedName) {
+      toast.error('Informe o nome completo do usuário.')
+      return
+    }
+    if (!trimmedEmail) {
+      toast.error('Informe o e-mail de acesso do usuário.')
       return
     }
 
-    if (!editingUserId && (!password || password.length < 6)) {
-      toast.error('Informe uma senha com no mínimo 6 caracteres para o novo usuário.')
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+    if (!emailRegex.test(trimmedEmail)) {
+      toast.error(
+        'Formato de e-mail inválido. Utilize um endereço válido (ex: usuario@empresa.com.br).',
+      )
+      return
+    }
+
+    // Verificação de e-mail já existente entre os usuários carregados
+    const emailConflict = users.find(
+      (u) => u.email.toLowerCase() === trimmedEmail.toLowerCase() && u.id !== editingUserId,
+    )
+    if (emailConflict) {
+      toast.error(
+        `O e-mail "${trimmedEmail}" já está cadastrado para o usuário "${emailConflict.name}".`,
+      )
+      return
+    }
+
+    // Validação de senha: na criação ou se informada na edição
+    if (!editingUserId) {
+      if (!trimmedPass) {
+        toast.error('A senha de acesso é obrigatória para o novo usuário.')
+        return
+      }
+      if (trimmedPass.length < 8) {
+        toast.error('Senha fraca ou muito curta: a senha deve conter no mínimo 8 caracteres.')
+        return
+      }
+    } else if (trimmedPass && trimmedPass.length < 8) {
+      toast.error('Senha fraca ou muito curta: a nova senha deve conter no mínimo 8 caracteres.')
       return
     }
 
@@ -300,7 +338,8 @@ export default function UserManagementSection() {
       await loadUsers()
     } catch (err: any) {
       console.error(err)
-      toast.error(err?.message || 'Erro ao salvar usuário.')
+      const friendlyMsg = translateAuthError(err, editingUserId ? 'update_user' : 'create_user')
+      toast.error(friendlyMsg)
     } finally {
       setSaving(false)
     }
@@ -561,10 +600,15 @@ export default function UserManagementSection() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder={
-                      editingUserId ? 'Deixe em branco p/ manter' : 'Mínimo 6 caracteres'
+                      editingUserId ? 'Deixe em branco p/ manter' : 'Mínimo 8 caracteres'
                     }
                     className="bg-slate-900 border-slate-700 text-xs text-white h-9"
                   />
+                  <p className="text-[10px] text-slate-500">
+                    {editingUserId
+                      ? 'Preencha para redefinir (mín. 8 caracteres).'
+                      : 'Mínimo de 8 caracteres.'}
+                  </p>
                 </div>
 
                 <div className="space-y-1">

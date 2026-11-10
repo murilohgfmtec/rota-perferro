@@ -246,6 +246,20 @@ export default function ServiceDetail() {
               <Badge className={getServiceStatusBadgeClass(status)}>
                 {getServiceStatusLabel(status).toUpperCase()}
               </Badge>
+              {report?.items_used && report.items_used.length > 0 && (
+                <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#81C64D]/15 border border-[#81C64D]/30">
+                  <span className="text-[10px] text-slate-300">Total da OS:</span>
+                  <span className="font-mono text-xs font-bold text-[#81C64D]">
+                    R${' '}
+                    {report.items_used
+                      .reduce((acc, it) => acc + (it.price || 0) * (it.quantity || 0), 0)
+                      .toLocaleString('pt-BR', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                  </span>
+                </div>
+              )}
             </div>
             <h1 className="text-xl font-bold text-white">{order.title}</h1>
           </div>
@@ -597,13 +611,27 @@ export default function ServiceDetail() {
             </div>
 
             <div className="space-y-2">
-              <strong className="text-slate-300 block">Peças Utilizadas do Estoque:</strong>
+              <div className="flex items-center justify-between">
+                <strong className="text-slate-300 block">Peças Utilizadas do Estoque:</strong>
+                {report.items_used && report.items_used.length > 0 && (
+                  <span className="text-[11px] font-mono text-[#81C64D] font-bold">
+                    Total: R${' '}
+                    {report.items_used
+                      .reduce((acc, it) => acc + (it.price || 0) * (it.quantity || 0), 0)
+                      .toLocaleString('pt-BR', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}
+                  </span>
+                )}
+              </div>
               {report.items_used && report.items_used.length > 0 ? (
                 <div className="space-y-1.5">
                   {report.items_used.map((item, idx) => {
                     const equipTag = item.equipment_code
                       ? `${item.equipment_code} — ${item.equipment_name || ''}`
                       : item.equipment_name || ''
+                    const itemTotal = (item.price || 0) * (item.quantity || 0)
                     return (
                       <div
                         key={idx}
@@ -611,15 +639,25 @@ export default function ServiceDetail() {
                       >
                         <div>
                           <div className="text-slate-200 font-medium">{item.name}</div>
-                          {equipTag && (
-                            <div className="text-[10px] text-[#81C64D] font-semibold mt-0.5">
-                              No aparelho: {equipTag}
-                            </div>
-                          )}
+                          <div className="flex items-center gap-2 mt-0.5">
+                            {equipTag && (
+                              <span className="text-[10px] text-[#81C64D] font-semibold">
+                                No aparelho: {equipTag}
+                              </span>
+                            )}
+                            <span className="text-[10px] text-slate-400 font-mono">
+                              Unit.: R$ {(item.price || 0).toFixed(2)}
+                            </span>
+                          </div>
                         </div>
-                        <span className="text-slate-400 font-mono">
-                          {item.quantity} {item.unit || 'un'}
-                        </span>
+                        <div className="text-right">
+                          <span className="text-slate-300 font-mono block">
+                            {item.quantity} {item.unit || 'un'}
+                          </span>
+                          <span className="text-[#81C64D] font-mono font-semibold text-[11px]">
+                            R$ {itemTotal.toFixed(2)}
+                          </span>
+                        </div>
                       </div>
                     )
                   })}

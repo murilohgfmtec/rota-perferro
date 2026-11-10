@@ -27,6 +27,7 @@ interface EquipmentExecutionCardProps {
   itemsUsed: UsedItem[]
   onAddItem: (item: UsedItem) => void
   onRemoveItem: (index: number) => void
+  onUpdateItemPrice?: (index: number, newPrice: number) => void
   technicalNotes?: string
   onChangeNotes?: (notes: string) => void
   // Fotos associadas a este equipamento
@@ -54,6 +55,7 @@ export function EquipmentExecutionCard({
   itemsUsed,
   onAddItem,
   onRemoveItem,
+  onUpdateItemPrice,
   technicalNotes,
   onChangeNotes,
   existingPhotos,
@@ -73,6 +75,7 @@ export function EquipmentExecutionCard({
 }: EquipmentExecutionCardProps) {
   const [selectedStockId, setSelectedStockId] = useState('')
   const [stockQuantityToAdd, setStockQuantityToAdd] = useState(1)
+  const [customPriceToAdd, setCustomPriceToAdd] = useState<string>('')
 
   // Itens usados vinculados a este equipamento
   const equipItems = itemsUsed
@@ -95,12 +98,16 @@ export function EquipmentExecutionCard({
       )
     }
 
+    const basePrice = catalogItem.price || 0
+    const resolvedPrice =
+      customPriceToAdd !== '' ? Math.max(0, parseFloat(customPriceToAdd) || 0) : basePrice
+
     const newItem: UsedItem = {
       catalogItemId: catalogItem.id,
       name: catalogItem.name,
       quantity: stockQuantityToAdd,
       unit: catalogItem.unit || 'un',
-      price: catalogItem.price || 0,
+      price: resolvedPrice,
       deductedFromStock: true,
       equipment_id: equipment.id,
       equipment_name: equipment.name,
@@ -110,6 +117,7 @@ export function EquipmentExecutionCard({
     onAddItem(newItem)
     setSelectedStockId('')
     setStockQuantityToAdd(1)
+    setCustomPriceToAdd('')
     toast.success(
       `${catalogItem.name} vinculado ao equipamento ${equipment.code || equipment.name}!`,
     )
@@ -170,20 +178,31 @@ export function EquipmentExecutionCard({
                 <Label className="text-[11px] text-slate-400">Item no Veículo do Técnico</Label>
                 <select
                   value={selectedStockId}
-                  onChange={(e) => setSelectedStockId(e.target.value)}
+                  onChange={(e) => {
+                    const nextId = e.target.value
+                    setSelectedStockId(nextId)
+                    if (nextId) {
+                      const itemFound = techStock.find((s) => s.id === nextId)
+                      const defPrice = itemFound?.expand?.catalog_item_id?.price
+                      setCustomPriceToAdd(defPrice !== undefined ? String(defPrice) : '0')
+                    } else {
+                      setCustomPriceToAdd('')
+                    }
+                  }}
                   className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
                 >
                   <option value="">Selecione uma peça para este equipamento...</option>
                   {techStock.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.expand?.catalog_item_id?.name} — Saldo: {s.quantity}{' '}
-                      {s.expand?.catalog_item_id?.unit || 'un'}
+                      {s.expand?.catalog_item_id?.unit || 'un'} (Catálogo: R${' '}
+                      {(s.expand?.catalog_item_id?.price || 0).toFixed(2)})
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="w-24 space-y-1">
+              <div className="w-20 space-y-1">
                 <Label className="text-[11px] text-slate-400">Qtd.</Label>
                 <Input
                   type="number"
@@ -193,6 +212,20 @@ export function EquipmentExecutionCard({
                     setStockQuantityToAdd(Math.max(1, parseInt(e.target.value) || 1))
                   }
                   className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+                />
+              </div>
+
+              <div className="w-28 space-y-1">
+                <Label className="text-[11px] text-slate-400">Valor Unit. (R$)</Label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  value={customPriceToAdd}
+                  placeholder="0,00"
+                  onChange={(e) => setCustomPriceToAdd(e.target.value)}
+                  className="bg-slate-900 border-slate-700 text-xs text-white h-9 font-mono"
+                  title="Ajuste o valor unitário cobrado (aumento ou desconto)"
                 />
               </div>
 
@@ -218,9 +251,9 @@ export function EquipmentExecutionCard({
               {equipItems.map(({ item, originalIndex }) => (
                 <div
                   key={originalIndex}
-                  className="flex items-center justify-between p-3 rounded-xl bg-slate-900/90 border border-slate-800 text-xs"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-xl bg-slate-900/90 border border-slate-800 text-xs"
                 >
-                  <div>
+                  <div className="flex-1">
                     <div className="font-semibold text-white flex items-center gap-2">
                       <span>{item.name}</span>
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#81C64D]/15 text-[#81C64D] border border-[#81C64D]/30 font-mono">
@@ -228,27 +261,55 @@ export function EquipmentExecutionCard({
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-400 mt-0.5">
-                      {item.quantity} {item.unit || 'un'} • Preço unitário: R${' '}
-                      {(item.price || 0).toFixed(2)}
+                      {item.quantity} {item.unit || 'un'}
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3">
-                    <span className="font-bold text-[#81C64D]">
-                      R$ {((item.price || 0) * item.quantity).toFixed(2)}
-                    </span>
-                    {!disabled && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => onRemoveItem(originalIndex)}
-                        className="h-8 w-8 text-slate-400 hover:text-rose-400"
-                        title="Remover peça deste equipamento"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </Button>
-                    )}
+                  <div className="flex items-center justify-between sm:justify-end gap-3">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] text-slate-400">Unit.: R$</span>
+                      {!disabled && onUpdateItemPrice ? (
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          value={item.price ?? 0}
+                          onChange={(e) => {
+                            const val = parseFloat(e.target.value)
+                            onUpdateItemPrice(originalIndex, isNaN(val) ? 0 : Math.max(0, val))
+                          }}
+                          className="w-20 px-2 py-1 text-xs bg-slate-950 border border-slate-700 rounded text-white font-mono text-right focus:border-[#81C64D] focus:outline-none"
+                          title="Alterar valor unitário cobrado no relatório (com desconto ou acréscimo)"
+                        />
+                      ) : (
+                        <span className="font-mono text-slate-300">
+                          {(item.price || 0).toFixed(2)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-3">
+                      <div className="text-right">
+                        <span className="text-[10px] text-slate-400 block sm:hidden">
+                          Total item
+                        </span>
+                        <span className="font-bold text-[#81C64D] font-mono">
+                          R$ {((item.price || 0) * item.quantity).toFixed(2)}
+                        </span>
+                      </div>
+                      {!disabled && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => onRemoveItem(originalIndex)}
+                          className="h-8 w-8 text-slate-400 hover:text-rose-400"
+                          title="Remover peça deste equipamento"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}

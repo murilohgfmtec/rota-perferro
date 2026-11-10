@@ -280,6 +280,12 @@ export default function ExecuteService() {
     setUsedItems((prev) => prev.filter((_, idx) => idx !== index))
   }
 
+  const handleUpdateItemPrice = (index: number, newPrice: number) => {
+    setUsedItems((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, price: newPrice } : item)),
+    )
+  }
+
   const handleAddEquipmentItem = (item: UsedItem) => {
     setUsedItems((prev) => [...prev, item])
   }
@@ -739,14 +745,26 @@ export default function ExecuteService() {
             <h1 className="text-lg font-bold text-white mt-1">{order.title}</h1>
           </div>
 
-          <div className="text-left md:text-right text-xs text-slate-400">
-            <div>
-              Técnico:{' '}
-              <strong className="text-white">
-                {order.expand?.technician_id?.name || 'Técnico'}
-              </strong>
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+            <div className="px-3.5 py-2 rounded-xl bg-slate-900 border border-[#81C64D]/40 text-left sm:text-right">
+              <span className="text-[11px] text-slate-400 block">Valor Total da OS:</span>
+              <span className="text-base font-extrabold text-[#81C64D] font-mono">
+                R${' '}
+                {totalOrderValue.toLocaleString('pt-BR', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </span>
             </div>
-            <div>Data Agendada: {order.scheduled_date}</div>
+            <div className="text-left md:text-right text-xs text-slate-400">
+              <div>
+                Técnico:{' '}
+                <strong className="text-white">
+                  {order.expand?.technician_id?.name || 'Técnico'}
+                </strong>
+              </div>
+              <div>Data Agendada: {order.scheduled_date}</div>
+            </div>
           </div>
         </div>
 
@@ -980,6 +998,7 @@ export default function ExecuteService() {
                   itemsUsed={usedItems}
                   onAddItem={handleAddEquipmentItem}
                   onRemoveItem={handleRemoveUsedItem}
+                  onUpdateItemPrice={handleUpdateItemPrice}
                   technicalNotes={equipmentNotes[eq.id] || ''}
                   onChangeNotes={(notes) =>
                     setEquipmentNotes((prev) => ({ ...prev, [eq.id]: notes }))
@@ -1078,13 +1097,27 @@ export default function ExecuteService() {
                   <div>
                     <div className="font-semibold text-white">{item.name}</div>
                     <div className="text-[11px] text-slate-400">
-                      {item.quantity} {item.unit || 'un'} • Preço unitário: R${' '}
-                      {(item.price || 0).toFixed(2)}
+                      {item.quantity} {item.unit || 'un'}
                     </div>
                   </div>
 
                   <div className="flex items-center gap-3">
-                    <span className="font-bold text-[#81C64D]">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-slate-400">Unit.: R$</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        value={item.price ?? 0}
+                        onChange={(e) => {
+                          const val = parseFloat(e.target.value)
+                          handleUpdateItemPrice(idx, isNaN(val) ? 0 : Math.max(0, val))
+                        }}
+                        className="w-20 px-2 py-1 text-xs bg-slate-950 border border-slate-700 rounded text-white font-mono text-right focus:border-[#81C64D] focus:outline-none"
+                        title="Ajustar valor unitário cobrado"
+                      />
+                    </div>
+                    <span className="font-bold text-[#81C64D] font-mono">
                       R$ {((item.price || 0) * item.quantity).toFixed(2)}
                     </span>
                     <Button

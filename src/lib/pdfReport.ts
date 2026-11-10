@@ -84,6 +84,11 @@ export function generateReportPrintWindow(data: ServiceReportData) {
     })
   }
 
+  const totalItemsCost = (report?.items_used || []).reduce(
+    (acc, it) => acc + (it.price ? it.price * it.quantity : 0),
+    0,
+  )
+
   const itemsHtml = report?.items_used?.length
     ? report.items_used
         .map((item) => {
@@ -100,6 +105,9 @@ export function generateReportPrintWindow(data: ServiceReportData) {
             equipTag = `${allEquipments[0].code || ''} — ${allEquipments[0].name}`
           }
 
+          const unitPrice = item.price || 0
+          const itemTotal = unitPrice * item.quantity
+
           return `
       <tr style="border-bottom: 1px solid #e2e8f0;">
         <td style="padding: 8px 12px; color: #334155; font-weight: 500;">
@@ -113,12 +121,23 @@ export function generateReportPrintWindow(data: ServiceReportData) {
           }
         </td>
         <td style="padding: 8px 12px; text-align: center; color: #64748b;">${item.quantity} ${esc(item.unit || 'un')}</td>
-        <td style="padding: 8px 12px; text-align: right; color: #334155;">R$ ${(item.price ? item.price * item.quantity : 0).toFixed(2)}</td>
+        <td style="padding: 8px 12px; text-align: right; color: #64748b; font-size: 11px;">R$ ${unitPrice.toFixed(2)}</td>
+        <td style="padding: 8px 12px; text-align: right; color: #334155; font-weight: 600;">R$ ${itemTotal.toFixed(2)}</td>
       </tr>
     `
         })
-        .join('')
-    : '<tr><td colspan="3" style="padding: 12px; text-align: center; color: #94a3b8;">Nenhuma peça utilizada</td></tr>'
+        .join('') +
+      `
+      <tr style="background: #f8fafc; font-weight: bold; border-top: 2px solid #cbd5e1;">
+        <td colspan="3" style="padding: 10px 12px; text-align: right; color: #314366; text-transform: uppercase; font-size: 11px;">
+          Valor Total da Ordem de Serviço:
+        </td>
+        <td style="padding: 10px 12px; text-align: right; color: #166534; font-size: 14px;">
+          R$ ${totalItemsCost.toFixed(2)}
+        </td>
+      </tr>
+    `
+    : '<tr><td colspan="4" style="padding: 12px; text-align: center; color: #94a3b8;">Nenhuma peça utilizada</td></tr>'
 
   // Extrai lista de fotos salvas no PocketBase
   const photosList: string[] = report?.photos
@@ -410,7 +429,8 @@ export function generateReportPrintWindow(data: ServiceReportData) {
           <thead>
             <tr>
               <th>Descrição do Item</th>
-              <th style="width: 120px; text-align: center;">Quantidade</th>
+              <th style="width: 110px; text-align: center;">Quantidade</th>
+              <th style="width: 110px; text-align: right;">Valor Unit.</th>
               <th style="width: 120px; text-align: right;">Total</th>
             </tr>
           </thead>

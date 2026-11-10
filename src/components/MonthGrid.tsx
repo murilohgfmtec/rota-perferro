@@ -10,6 +10,10 @@ interface MonthGridProps {
   selectedDayIso: string
   onSelectDay: (iso: string) => void
   onSelectOrder: (orderId: string) => void
+  isAdmin?: boolean
+  onDragStart?: (e: React.DragEvent, orderId: string) => void
+  onDragOver?: (e: React.DragEvent) => void
+  onDrop?: (e: React.DragEvent, targetDateIso: string) => void
 }
 
 /** Formata Date como YYYY-MM-DD */
@@ -27,6 +31,10 @@ export function MonthGrid({
   selectedDayIso,
   onSelectDay,
   onSelectOrder,
+  isAdmin = false,
+  onDragStart,
+  onDragOver,
+  onDrop,
 }: MonthGridProps) {
   const year = currentMonthDate.getFullYear()
   const month = currentMonthDate.getMonth()
@@ -88,6 +96,15 @@ export function MonthGrid({
             <div
               key={day.iso}
               onClick={() => onSelectDay(day.iso)}
+              onDragOver={(e) => {
+                if (isAdmin && onDragOver) onDragOver(e)
+              }}
+              onDrop={(e) => {
+                if (isAdmin && onDrop) {
+                  e.stopPropagation()
+                  onDrop(e, day.iso)
+                }
+              }}
               className={`min-h-[90px] sm:min-h-[120px] rounded-xl border p-1.5 sm:p-2 flex flex-col justify-between transition-all cursor-pointer ${
                 day.isToday
                   ? 'bg-[#1b263b]/70 border-[#81C64D]/60 shadow-sm shadow-[#81C64D]/15'
@@ -126,11 +143,19 @@ export function MonthGrid({
                   return (
                     <div
                       key={order.id}
+                      draggable={isAdmin}
+                      onDragStart={(e) => {
+                        if (isAdmin && onDragStart) {
+                          onDragStart(e, order.id)
+                        }
+                      }}
                       onClick={(e) => {
                         e.stopPropagation()
                         onSelectOrder(order.id)
                       }}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium border truncate transition-transform hover:scale-[1.02] flex items-center gap-1 ${cfg.bg} ${cfg.border} ${cfg.color}`}
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium border truncate transition-transform hover:scale-[1.02] flex items-center gap-1 ${cfg.bg} ${cfg.border} ${cfg.color} ${
+                        isAdmin ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
+                      }`}
                       title={`${order.order_number}: ${order.title} (${cfg.label})`}
                     >
                       <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${cfg.dot}`} />
