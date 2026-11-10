@@ -513,16 +513,20 @@ export function generateReportPrintWindow(data: ServiceReportData) {
         .logo-box {
           display: flex;
           align-items: center;
-          justify-content: flex-start;
+          justify-content: center;
           flex-shrink: 0;
+          background: #ffffff;
+          padding: 8px 14px;
+          border-radius: 8px;
+          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
         }
         .logo-box img {
           display: block;
           height: auto;
-          max-height: 64px;
-          max-width: 190px;
+          max-height: 54px;
+          max-width: 180px;
           object-fit: contain;
-          object-position: left center;
+          object-position: center;
         }
         .accent-pill {
           background: #81C64D;
