@@ -57,10 +57,12 @@ import { toast } from 'sonner'
 export default function ServiceDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { isAdmin, canEdit, canDelete } = useAuth()
+  const { isAdmin, isTechnician, canEdit, canDelete } = useAuth()
 
-  const canEditOS = isAdmin || canEdit('service_orders')
-  const canDeleteOS = isAdmin || canDelete('service_orders')
+  // Edição e exclusão de OS são restritas ao administrador e perfis customizados com permissão em service_orders.
+  // Técnicos NUNCA podem editar dados cadastrais ou excluir a OS.
+  const canEditOS = !isTechnician && (isAdmin || canEdit('service_orders'))
+  const canDeleteOS = !isTechnician && (isAdmin || canDelete('service_orders'))
 
   const [order, setOrder] = useState<ServiceOrder | null>(null)
   const [report, setReport] = useState<ServiceReport | null>(null)
