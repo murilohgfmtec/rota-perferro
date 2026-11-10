@@ -22,39 +22,53 @@ export function extractFieldErrors(error: unknown): FieldErrors {
 
 export function getErrorMessage(error: unknown): string {
   if (!(error instanceof ClientResponseError)) {
-    return error instanceof Error ? error.message : 'An unexpected error occurred.'
-  }
-  const msgs = Object.values(extractFieldErrors(error))
-  return msgs.length > 0 ? msgs.join(' ') : error.message || 'An unexpected error occurred.'
-}
-
-export function translateAuthError(error: unknown, context?: string): string {
-  if (!(error instanceof ClientResponseError)) {
     return error instanceof Error ? error.message : 'Ocorreu um erro inesperado.'
   }
+  const msgs = Object.values(extractFieldErrors(error))
+  return msgs.length > 0 ? msgs.join(' ') : error.message || 'Ocorreu um erro inesperado.'
+}
+
+export function translateAuthError(
+  error: unknown,
+  context: 'login' | 'create_user' | 'update_user' = 'login',
+): string {
+  if (!(error instanceof ClientResponseError)) {
+    return error instanceof Error ? error.message : 'Erro ao processar autenticação.'
+  }
+
   const status = error.status
+  const fieldErrors = extractFieldErrors(error)
+
+  if (fieldErrors.email) {
+    if (
+      fieldErrors.email.toLowerCase().includes('unique') ||
+      fieldErrors.email.toLowerCase().includes('already')
+    ) {
+      return 'Este e-mail já está em uso por outro usuário.'
+    }
+    return `E-mail inválido: ${fieldErrors.email}`
+  }
+
+  if (fieldErrors.password) {
+    return `Senha inválida: ${fieldErrors.password}`
+  }
+
+  if (fieldErrors.passwordConfirm) {
+    return 'A confirmação de senha não confere.'
+  }
+
   if (context === 'login') {
-    if (status === 400) {
-      return 'E-mail ou senha incorretos. Verifique suas credenciais.'
+    if (status === 400 || status === 404) {
+      return 'E-mail ou senha incorretos. Verifique suas credenciais e tente novamente.'
+    }
+    if (status === 403) {
+      return 'Acesso não autorizado ou usuário inativo.'
     }
   }
-  if (context === 'create_user' || context === 'update_user') {
-    const fieldErrs = extractFieldErrors(error)
-    if (fieldErrs.email) {
-      return `Erro no e-mail: ${fieldErrs.email}`
-    }
-    if (fieldErrs.password) {
-      return `Erro na senha: ${fieldErrs.password}`
-    }
+
+  if (error.message?.includes('Failed to authenticate')) {
+    return 'E-mail ou senha incorretos.'
   }
-  if (status === 400) {
-    return 'Dados inválidos. Verifique os campos e tente novamente.'
-  }
-  if (status === 403) {
-    return 'Acesso negado ou conta inativa.'
-  }
-  if (status === 404) {
-    return 'Registro ou usuário não encontrado.'
-  }
-  return error.message || 'Falha na operação. Tente novamente.'
+
+  return getErrorMessage(error)
 }

@@ -32,6 +32,10 @@ export const serviceReportsService = {
     }
   },
 
+  async delete(id: string): Promise<boolean> {
+    return await pb.collection('service_reports').delete(id)
+  },
+
   async create(data: Partial<ServiceReport>, options?: SaveReportOptions): Promise<ServiceReport> {
     const hasFiles = options?.newPhotos && options.newPhotos.length > 0
 

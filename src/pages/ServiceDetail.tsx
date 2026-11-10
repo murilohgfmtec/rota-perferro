@@ -33,7 +33,17 @@ import {
   Save,
   Camera,
   ZoomIn,
+  Edit2,
+  Trash2,
+  AlertTriangle,
+  Search,
+  X,
+  Check,
+  Wrench,
+  Loader2,
 } from 'lucide-react'
+import { Textarea } from '@/components/ui/textarea'
+import type { ServiceType, ServicePriority } from '@/types/database'
 import { generateReportPrintWindow } from '@/lib/pdfReport'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
 import {
@@ -47,15 +57,20 @@ import { toast } from 'sonner'
 export default function ServiceDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { isAdmin } = useAuth()
+  const { isAdmin, canEdit, canDelete } = useAuth()
+
+  const canEditOS = isAdmin || canEdit('service_orders')
+  const canDeleteOS = isAdmin || canDelete('service_orders')
 
   const [order, setOrder] = useState<ServiceOrder | null>(null)
   const [report, setReport] = useState<ServiceReport | null>(null)
   const [technicians, setTechnicians] = useState<User[]>([])
+  const [clients, setClients] = useState<Client[]>([])
+  const [allEquipments, setAllEquipments] = useState<Equipment[]>([])
   const [orderEquipments, setOrderEquipments] = useState<Equipment[]>([])
   const [loading, setLoading] = useState(true)
 
-  // Editable fields
+  // Quick editable fields (inline header)
   const [status, setStatus] = useState<ServiceOrderStatus>('open')
   const [technicianId, setTechnicianId] = useState<string>('')
   const [scheduledDate, setScheduledDate] = useState<string>('')
@@ -64,14 +79,39 @@ export default function ServiceDetail() {
   const [saving, setSaving] = useState(false)
   const [previewPhotoModal, setPreviewPhotoModal] = useState<string | null>(null)
 
+  // Modal de Edição Completa da OS (Apenas Admin / Permissão)
+  const [showEditModal, setShowEditModal] = useState(false)
+  const [editOrderNumber, setEditOrderNumber] = useState('')
+  const [isCheckingOrderNumber, setIsCheckingOrderNumber] = useState(false)
+  const [orderNumberError, setOrderNumberError] = useState<string | null>(null)
+  const [editTitle, setEditTitle] = useState('')
+  const [editClientId, setEditClientId] = useState('')
+  const [editEquipmentIds, setEditEquipmentIds] = useState<string[]>([])
+  const [editEquipmentSearch, setEditEquipmentSearch] = useState('')
+  const [editTechnicianId, setEditTechnicianId] = useState('')
+  const [editServiceType, setEditServiceType] = useState<ServiceType>('preventive')
+  const [editPriority, setEditPriority] = useState<ServicePriority>('medium')
+  const [editStatus, setEditStatus] = useState<ServiceOrderStatus>('open')
+  const [editScheduledDate, setEditScheduledDate] = useState('')
+  const [editScheduledTime, setEditScheduledTime] = useState('')
+  const [editDescription, setEditDescription] = useState('')
+  const [editNotes, setEditNotes] = useState('')
+  const [savingEdit, setSavingEdit] = useState(false)
+
+  // Diálogo de Exclusão da OS
+  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
+  const [deletingOrder, setDeletingOrder] = useState(false)
+
   useEffect(() => {
     async function load() {
       if (!id) return
       try {
         setLoading(true)
-        const [ord, allTechs] = await Promise.all([
+        const [ord, allTechs, allClients, allEqs] = await Promise.all([
           serviceOrdersService.getById(id),
           usersService.getTechnicians(),
+          clientsService.getAll().catch(() => [] as Client[]),
+          equipmentsService.getAll().catch(() => [] as Equipment[]),
         ])
         setOrder(ord)
         setStatus(ord.status)
@@ -80,6 +120,8 @@ export default function ServiceDetail() {
         setScheduledTime(ord.scheduled_time || '')
         setNotes(ord.notes || '')
         setTechnicians(allTechs)
+        setClients(allClients)
+        setAllEquipments(allEqs)
 
         // Resolve all equipments (via expand or explicit fetch)
         let resolvedEquips: Equipment[] = []
@@ -115,8 +157,167 @@ export default function ServiceDetail() {
     load()
   }, [id])
 
-  // Serviço finalizado é imutável para técnicos: só o administrador pode alterar
-  const finishedLocked = order?.status === 'finished' && !isAdmin
+  // Serviço finalizado é imutável para técnicos: só o administrador ou quem tem permissão pode alterar
+  const finishedLocked = order?.status === 'finished' && !canEditOS
+
+  // Abrir Modal de Edição Completa
+  const handleOpenEditModal = () => {
+    if (!order) return
+    setEditOrderNumber(order.order_number || '')
+    setOrderNumberError(null)
+    setEditTitle(order.title || '')
+    setEditClientId(order.client_id || '')
+
+    // Inicializa IDs dos equipamentos selecionados
+    const initialEqIds =
+      Array.isArray(order.equipment_ids) && order.equipment_ids.length > 0
+        ? order.equipment_ids
+        : order.equipment_id
+          ? [order.equipment_id]
+          : []
+    setEditEquipmentIds(initialEqIds)
+    setEditEquipmentSearch('')
+    setEditTechnicianId(order.technician_id || '')
+    setEditServiceType(order.service_type || 'preventive')
+    setEditPriority(order.priority || 'medium')
+    setEditStatus(order.status || 'open')
+    setEditScheduledDate(order.scheduled_date || '')
+    setEditScheduledTime(order.scheduled_time || '')
+    setEditDescription(order.description || '')
+    setEditNotes(order.notes || '')
+    setShowEditModal(true)
+  }
+
+  // Submeter Edição Completa da OS
+  const handleSaveEditModal = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!order || !id) return
+    if (!canEditOS) {
+      toast.error('Você não tem permissão para editar ordens de serviço.')
+      return
+    }
+    if (!editClientId) {
+      toast.error('Selecione um cliente para a ordem de serviço.')
+      return
+    }
+    if (!editTitle.trim()) {
+      toast.error('O título da ordem de serviço é obrigatório.')
+      return
+    }
+
+    const cleanOrderNumber = editOrderNumber.trim()
+    if (!cleanOrderNumber) {
+      toast.error('O código da ordem de serviço não pode ser vazio.')
+      return
+    }
+
+    // Se o código foi alterado, checar duplicidade
+    if (cleanOrderNumber !== order.order_number) {
+      setSavingEdit(true)
+      try {
+        const isTaken = await serviceOrdersService.isOrderNumberTaken(cleanOrderNumber)
+        if (isTaken) {
+          setOrderNumberError(`O código "${cleanOrderNumber}" já está em uso por outra OS.`)
+          toast.error(`O código "${cleanOrderNumber}" já está em uso por outra OS.`)
+          setSavingEdit(false)
+          return
+        }
+      } catch {
+        toast.error('Erro ao verificar disponibilidade do código da OS.')
+        setSavingEdit(false)
+        return
+      }
+    }
+
+    setSavingEdit(true)
+    try {
+      const primaryEquipmentId = editEquipmentIds.length > 0 ? editEquipmentIds[0] : ''
+
+      await serviceOrdersService.update(id, {
+        order_number: cleanOrderNumber,
+        title: editTitle.trim(),
+        client_id: editClientId,
+        equipment_id: primaryEquipmentId,
+        equipment_ids: editEquipmentIds,
+        technician_id: editTechnicianId || '',
+        service_type: editServiceType,
+        priority: editPriority,
+        status: editStatus,
+        scheduled_date: editScheduledDate,
+        scheduled_time: editScheduledTime,
+        description: editDescription.trim(),
+        notes: editNotes.trim(),
+      })
+
+      // Recarrega a OS com expand completo
+      const freshOrder = await serviceOrdersService.getById(id)
+      setOrder(freshOrder)
+      setStatus(freshOrder.status)
+      setTechnicianId(freshOrder.technician_id || '')
+      setScheduledDate(freshOrder.scheduled_date || '')
+      setScheduledTime(freshOrder.scheduled_time || '')
+      setNotes(freshOrder.notes || '')
+
+      // Re-resolve equipamentos
+      let resolvedEquips: Equipment[] = []
+      if (
+        Array.isArray(freshOrder.expand?.equipment_ids) &&
+        freshOrder.expand.equipment_ids.length > 0
+      ) {
+        resolvedEquips = freshOrder.expand.equipment_ids
+      } else if (Array.isArray(freshOrder.equipment_ids) && freshOrder.equipment_ids.length > 0) {
+        const fetched = await Promise.all(
+          freshOrder.equipment_ids.map((eqId) => equipmentsService.getById(eqId).catch(() => null)),
+        )
+        resolvedEquips = fetched.filter(Boolean) as Equipment[]
+      } else if (freshOrder.expand?.equipment_id) {
+        resolvedEquips = [freshOrder.expand.equipment_id]
+      } else if (freshOrder.equipment_id) {
+        try {
+          const single = await equipmentsService.getById(freshOrder.equipment_id)
+          if (single) resolvedEquips = [single]
+        } catch {
+          /* ignore */
+        }
+      }
+      setOrderEquipments(resolvedEquips)
+
+      toast.success('Ordem de serviço atualizada com sucesso!')
+      setShowEditModal(false)
+    } catch (err) {
+      console.error(err)
+      toast.error('Erro ao salvar as alterações da ordem de serviço.')
+    } finally {
+      setSavingEdit(false)
+    }
+  }
+
+  // Excluir Ordem de Serviço
+  const handleDeleteOrder = async () => {
+    if (!order || !id) return
+    if (!canDeleteOS) {
+      toast.error('Você não tem permissão para excluir ordens de serviço.')
+      return
+    }
+
+    setDeletingOrder(true)
+    try {
+      // Se houver relatório vinculado, apagar o relatório primeiro para integridade
+      if (report) {
+        await serviceReportsService.delete(report.id)
+      }
+
+      await serviceOrdersService.delete(id)
+      toast.success(`Ordem de serviço ${order.order_number} excluída com sucesso!`)
+      navigate('/servicos')
+    } catch (err) {
+      console.error(err)
+      toast.error('Erro ao excluir a ordem de serviço.')
+    } finally {
+      setDeletingOrder(false)
+      setShowDeleteDialog(false)
+    }
+  }
 
   // Pausar / Retomar: técnico pausa quando não consegue terminar no dia
   const handlePauseResume = async () => {
@@ -233,6 +434,30 @@ export default function ServiceDetail() {
             <Printer className="w-4 h-4 mr-1.5" />
             Imprimir / Gerar PDF
           </Button>
+
+          {/* Editar OS (Administrador / Permissão de OS) */}
+          {canEditOS && (
+            <Button
+              variant="outline"
+              onClick={handleOpenEditModal}
+              className="border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white text-xs h-9"
+            >
+              <Edit2 className="w-3.5 h-3.5 mr-1.5 text-[#81C64D]" />
+              Editar OS
+            </Button>
+          )}
+
+          {/* Excluir OS (Administrador / Permissão de exclusão de OS) */}
+          {canDeleteOS && (
+            <Button
+              variant="outline"
+              onClick={() => setShowDeleteDialog(true)}
+              className="border-rose-900/50 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20 hover:text-rose-200 text-xs h-9"
+            >
+              <Trash2 className="w-3.5 h-3.5 mr-1.5" />
+              Excluir OS
+            </Button>
+          )}
         </div>
       </div>
 
@@ -781,6 +1006,531 @@ export default function ServiceDetail() {
               className="max-h-[85vh] max-w-full rounded-lg object-contain shadow-2xl"
               onClick={(e) => e.stopPropagation()}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Edição Completa da OS (Admin / Permissão) */}
+      {showEditModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto"
+          onClick={() => !savingEdit && setShowEditModal(false)}
+        >
+          <div
+            className="bg-[#121926] border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[92vh] flex flex-col shadow-2xl my-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between p-5 border-b border-slate-800 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-[#81C64D]/15 flex items-center justify-center border border-[#81C64D]/30">
+                  <Edit2 className="w-4 h-4 text-[#81C64D]" />
+                </div>
+                <div>
+                  <h2 className="text-base font-bold text-white">Editar Ordem de Serviço</h2>
+                  <p className="text-xs text-slate-400">
+                    Altere os dados cadastrais, equipamentos, agendamento e atribuição.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowEditModal(false)}
+                disabled={savingEdit}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditModal} className="flex-1 overflow-y-auto p-5 space-y-4">
+              {/* Código da OS */}
+              <div className="space-y-1.5">
+                <Label className="text-xs text-slate-300">
+                  Código da OS <span className="text-[#81C64D]">*</span>
+                </Label>
+                <div className="relative">
+                  <Input
+                    required
+                    value={editOrderNumber}
+                    onChange={(e) => {
+                      setEditOrderNumber(e.target.value)
+                      setOrderNumberError(null)
+                    }}
+                    onBlur={async () => {
+                      const clean = editOrderNumber.trim()
+                      if (!clean || clean === order?.order_number) return
+                      setIsCheckingOrderNumber(true)
+                      try {
+                        const isTaken = await serviceOrdersService.isOrderNumberTaken(clean)
+                        if (isTaken) {
+                          setOrderNumberError(`O código "${clean}" já está em uso por outra OS.`)
+                        } else {
+                          setOrderNumberError(null)
+                        }
+                      } catch {
+                        /* ignore */
+                      } finally {
+                        setIsCheckingOrderNumber(false)
+                      }
+                    }}
+                    placeholder="Ex: OS-2026-0001"
+                    className={`bg-slate-900 font-mono text-xs text-white ${
+                      orderNumberError
+                        ? 'border-rose-500 focus-visible:ring-rose-500'
+                        : 'border-slate-700 focus-visible:border-[#81C64D]'
+                    }`}
+                  />
+                  {isCheckingOrderNumber && (
+                    <div className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    </div>
+                  )}
+                </div>
+                {orderNumberError && (
+                  <p className="text-[11px] font-medium text-rose-400 flex items-center gap-1">
+                    <span>⚠️</span>
+                    <span>{orderNumberError}</span>
+                  </p>
+                )}
+              </div>
+
+              {/* Título da OS */}
+              <div className="space-y-1.5">
+                <Label className="text-xs text-slate-300">
+                  Título da Ordem / Atividade <span className="text-[#81C64D]">*</span>
+                </Label>
+                <Input
+                  required
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  placeholder="Ex: Manutenção Preventiva e Higienização"
+                  className="bg-slate-900 border-slate-700 text-xs text-white"
+                />
+              </div>
+
+              {/* Cliente */}
+              <div className="space-y-1.5">
+                <Label className="text-xs text-slate-300">
+                  Cliente <span className="text-[#81C64D]">*</span>
+                </Label>
+                <select
+                  required
+                  value={editClientId}
+                  onChange={(e) => {
+                    const newCid = e.target.value
+                    setEditClientId(newCid)
+                    // Se mudou o cliente, limpa equipamentos que não pertencem ao novo cliente
+                    setEditEquipmentIds((prev) =>
+                      prev.filter((eqId) => {
+                        const eq = allEquipments.find((e) => e.id === eqId)
+                        return eq && eq.client_id === newCid
+                      }),
+                    )
+                    setEditEquipmentSearch('')
+                  }}
+                  className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+                >
+                  <option value="">Selecione um cliente...</option>
+                  {clients.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} {c.company_name ? `(${c.company_name})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Equipamentos Vinculados */}
+              {(() => {
+                const clientEquips = allEquipments.filter((e) => e.client_id === editClientId)
+                const filteredClientEquips = clientEquips.filter((e) => {
+                  if (!editEquipmentSearch.trim()) return true
+                  const q = editEquipmentSearch.toLowerCase()
+                  return (
+                    e.code?.toLowerCase().includes(q) ||
+                    e.name?.toLowerCase().includes(q) ||
+                    e.model?.toLowerCase().includes(q) ||
+                    e.location_area?.toLowerCase().includes(q) ||
+                    e.brand?.toLowerCase().includes(q)
+                  )
+                })
+
+                return (
+                  <div className="space-y-2 p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Wrench className="w-4 h-4 text-[#81C64D]" />
+                        <Label className="text-xs font-semibold text-slate-200">
+                          Equipamentos Vinculados
+                        </Label>
+                        <Badge
+                          variant="outline"
+                          className={`text-[11px] font-bold ${
+                            editEquipmentIds.length > 0
+                              ? 'bg-[#81C64D]/15 text-[#81C64D] border-[#81C64D]/40'
+                              : 'text-slate-400 border-slate-700'
+                          }`}
+                        >
+                          {editEquipmentIds.length}{' '}
+                          {editEquipmentIds.length === 1 ? 'selecionado' : 'selecionados'}
+                        </Badge>
+                      </div>
+
+                      {clientEquips.length > 0 && (
+                        <div className="flex items-center gap-2 text-xs">
+                          {editEquipmentIds.length < clientEquips.length ? (
+                            <button
+                              type="button"
+                              onClick={() => setEditEquipmentIds(clientEquips.map((e) => e.id))}
+                              className="text-[11px] text-[#81C64D] hover:underline"
+                            >
+                              Selecionar todos ({clientEquips.length})
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setEditEquipmentIds([])}
+                              className="text-[11px] text-slate-400 hover:text-rose-400 hover:underline"
+                            >
+                              Limpar seleção
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Chips selecionados */}
+                    {editEquipmentIds.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {editEquipmentIds.map((eqId) => {
+                          const eq = allEquipments.find((e) => e.id === eqId)
+                          if (!eq) return null
+                          return (
+                            <span
+                              key={eq.id}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-[#81C64D]/15 border border-[#81C64D]/40 text-slate-100 font-medium"
+                            >
+                              <strong className="text-[#81C64D] font-mono text-[11px]">
+                                {eq.code}
+                              </strong>
+                              <span className="truncate max-w-[200px]">{eq.name}</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditEquipmentIds((prev) => prev.filter((id) => id !== eq.id))
+                                }
+                                className="text-slate-400 hover:text-white p-0.5 rounded-full hover:bg-slate-800 ml-0.5"
+                                title="Remover"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          )
+                        })}
+                      </div>
+                    )}
+
+                    {/* Lista pesquisável */}
+                    {!editClientId ? (
+                      <div className="text-xs text-slate-500 py-2 italic">
+                        Selecione um cliente acima para listar e vincular equipamentos.
+                      </div>
+                    ) : clientEquips.length === 0 ? (
+                      <div className="text-xs text-slate-500 py-2 italic">
+                        Nenhum equipamento cadastrado para este cliente.
+                      </div>
+                    ) : (
+                      <div className="space-y-2 pt-1">
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                          <Input
+                            type="text"
+                            placeholder="Pesquisar por tag, nome, modelo ou local..."
+                            value={editEquipmentSearch}
+                            onChange={(e) => setEditEquipmentSearch(e.target.value)}
+                            className="pl-8 bg-slate-950 border-slate-700 text-xs text-white h-8"
+                          />
+                          {editEquipmentSearch && (
+                            <button
+                              type="button"
+                              onClick={() => setEditEquipmentSearch('')}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="max-h-40 overflow-y-auto space-y-1 pr-1 rounded-lg border border-slate-800 bg-slate-950/60 p-1">
+                          {filteredClientEquips.length === 0 ? (
+                            <div className="text-xs text-slate-500 p-2 text-center">
+                              Nenhum equipamento encontrado com &ldquo;{editEquipmentSearch}&rdquo;.
+                            </div>
+                          ) : (
+                            filteredClientEquips.map((eq) => {
+                              const isSelected = editEquipmentIds.includes(eq.id)
+                              return (
+                                <div
+                                  key={eq.id}
+                                  onClick={() => {
+                                    setEditEquipmentIds((prev) =>
+                                      isSelected
+                                        ? prev.filter((id) => id !== eq.id)
+                                        : [...prev, eq.id],
+                                    )
+                                  }}
+                                  className={`flex items-center justify-between p-2 rounded-md text-xs cursor-pointer transition-colors ${
+                                    isSelected
+                                      ? 'bg-[#81C64D]/20 border border-[#81C64D]/40 text-white'
+                                      : 'hover:bg-slate-800/80 text-slate-300 border border-transparent'
+                                  }`}
+                                >
+                                  <div className="flex items-center gap-2.5 min-w-0">
+                                    <div
+                                      className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                                        isSelected
+                                          ? 'bg-[#81C64D] border-[#81C64D] text-[#121926]'
+                                          : 'border-slate-600 bg-slate-900'
+                                      }`}
+                                    >
+                                      {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                                    </div>
+                                    <div className="truncate">
+                                      <span className="font-mono font-bold text-[#81C64D] mr-2">
+                                        {eq.code}
+                                      </span>
+                                      <span className="font-medium text-slate-100">{eq.name}</span>
+                                      {eq.location_area && (
+                                        <span className="text-[11px] text-slate-400 ml-2">
+                                          • {eq.location_area}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <span className="text-[10px] text-slate-400 shrink-0 ml-2">
+                                    {eq.brand || eq.type || ''}
+                                  </span>
+                                </div>
+                              )
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
+
+              {/* Grid: Tipo, Prioridade, Estado, Técnico */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-slate-300">Tipo de Serviço</Label>
+                  <select
+                    value={editServiceType}
+                    onChange={(e) => setEditServiceType(e.target.value as ServiceType)}
+                    className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+                  >
+                    <option value="preventive">Manutenção Preventiva</option>
+                    <option value="corrective">Manutenção Corretiva</option>
+                    <option value="installation">Instalação</option>
+                    <option value="inspection">Vistoria Técnica</option>
+                    <option value="emergency">Emergencial / Plantão</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-slate-300">Prioridade</Label>
+                  <select
+                    value={editPriority}
+                    onChange={(e) => setEditPriority(e.target.value as ServicePriority)}
+                    className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+                  >
+                    <option value="low">Baixa</option>
+                    <option value="medium">Média</option>
+                    <option value="high">Alta</option>
+                    <option value="urgent">Urgente</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-slate-300">Estado da OS</Label>
+                  <select
+                    value={editStatus}
+                    onChange={(e) => setEditStatus(e.target.value as ServiceOrderStatus)}
+                    className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+                  >
+                    <option value="open">Aberto</option>
+                    <option value="in_progress">Executando</option>
+                    <option value="paused">Pausado</option>
+                    <option value="finished">Finalizado</option>
+                    <option value="delayed">Atrasado</option>
+                    <option value="canceled">Cancelado</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-slate-300">Técnico Responsável</Label>
+                  <select
+                    value={editTechnicianId}
+                    onChange={(e) => setEditTechnicianId(e.target.value)}
+                    className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+                  >
+                    <option value="">Não atribuído</option>
+                    {technicians.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name} {t.vehicle ? `(${t.vehicle})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Grid: Data e Hora */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-slate-300">Data Agendada</Label>
+                  <Input
+                    type="date"
+                    value={editScheduledDate}
+                    onChange={(e) => setEditScheduledDate(e.target.value)}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-slate-300">Horário Previsto</Label>
+                  <Input
+                    type="time"
+                    value={editScheduledTime}
+                    onChange={(e) => setEditScheduledTime(e.target.value)}
+                    className="bg-slate-900 border-slate-700 text-xs text-white"
+                  />
+                </div>
+              </div>
+
+              {/* Descrição e Observações */}
+              <div className="space-y-1.5">
+                <Label className="text-xs text-slate-300">Descrição do Serviço / Instruções</Label>
+                <Textarea
+                  rows={2}
+                  value={editDescription}
+                  onChange={(e) => setEditDescription(e.target.value)}
+                  placeholder="Descreva detalhes, orientações ou problema relatado pelo cliente..."
+                  className="bg-slate-900 border-slate-700 text-xs text-white resize-none"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs text-slate-300">Observações Internas (Equipe)</Label>
+                <Textarea
+                  rows={2}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder="Instruções para a equipe de campo, acesso ao local..."
+                  className="bg-slate-900 border-slate-700 text-xs text-white resize-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowEditModal(false)}
+                  disabled={savingEdit}
+                  className="text-slate-400 hover:text-white"
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={savingEdit || Boolean(orderNumberError)}
+                  className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold"
+                >
+                  {savingEdit ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                      Salvando...
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-3.5 h-3.5 mr-1.5" />
+                      Salvar Alterações
+                    </>
+                  )}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Diálogo de Confirmação para Excluir OS */}
+      {showDeleteDialog && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => !deletingOrder && setShowDeleteDialog(false)}
+        >
+          <div
+            className="bg-[#121926] border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-12 h-12 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400 mx-auto">
+              <AlertTriangle className="w-6 h-6" />
+            </div>
+
+            <div className="text-center space-y-1.5">
+              <h3 className="text-base font-bold text-white">Excluir Ordem de Serviço?</h3>
+              <p className="text-xs text-slate-300">
+                Tem certeza de que deseja apagar a ordem{' '}
+                <strong className="text-white font-mono">{order?.order_number}</strong> (
+                {order?.title})?
+              </p>
+            </div>
+
+            {report && (
+              <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs space-y-1">
+                <div className="font-semibold flex items-center gap-1.5">
+                  <span>⚠️</span>
+                  <span>Esta OS já possui um relatório de execução salvo</span>
+                </div>
+                <p className="text-[11px] text-amber-200/80">
+                  Ao confirmar, os dados do relatório e fotos vinculadas a esta OS também serão
+                  removidos do sistema.
+                </p>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowDeleteDialog(false)}
+                disabled={deletingOrder}
+                className="text-slate-400 hover:text-white"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleDeleteOrder}
+                disabled={deletingOrder}
+                className="bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+              >
+                {deletingOrder ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                    Excluindo...
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-3.5 h-3.5 mr-1.5" />
+                    Sim, Excluir OS
+                  </>
+                )}
+              </Button>
+            </div>
           </div>
         </div>
       )}
