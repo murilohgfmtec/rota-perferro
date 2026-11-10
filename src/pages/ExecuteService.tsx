@@ -29,6 +29,8 @@ import {
   buildPreparationTemplate,
   initPreparationChecklist,
   validatePreparation,
+  PREPARATION_CHECKLIST_FIELD,
+  readPreparationChecklist,
 } from '@/lib/preparation'
 import { EquipmentExecutionCard } from '@/components/EquipmentExecutionCard'
 import {
@@ -219,9 +221,10 @@ export default function ExecuteService() {
           setCustomerDocument(rep.customer_document || '')
           setCustomerSignature(rep.customer_signature || '')
 
-          // Carrega dados de preparação se já salvos
-          if (Array.isArray(rep.preparation_checklist) && rep.preparation_checklist.length > 0) {
-            setPreparationChecklist(rep.preparation_checklist)
+          // Carrega dados de preparação se já salvos (campo real + alias legado)
+          const savedPrep = readPreparationChecklist(rep)
+          if (savedPrep.length > 0) {
+            setPreparationChecklist(savedPrep)
           }
           if (Array.isArray(rep.preparation_photos) && rep.preparation_photos.length > 0) {
             setPreparationExistingPhotos(rep.preparation_photos)
@@ -462,7 +465,7 @@ export default function ExecuteService() {
         service_order_id: id,
         technician_id: order.technician_id || user?.id,
         started_at: startedAt || nowStr,
-        preparation_checklist: preparationChecklist,
+        [PREPARATION_CHECKLIST_FIELD]: preparationChecklist,
       }
 
       const saveOptions = {
@@ -563,7 +566,7 @@ export default function ExecuteService() {
         started_at: startedAt || nowStr,
         completed_at: compTime,
         checklist_data: checklist,
-        preparation_checklist: preparationChecklist,
+        [PREPARATION_CHECKLIST_FIELD]: preparationChecklist,
         items_used: usedItems,
         equipment_sections: equipmentSections,
         technical_summary: technicalSummary,

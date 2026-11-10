@@ -52,6 +52,8 @@ import {
   buildPreparationTemplate,
   initPreparationChecklist,
   validatePreparation,
+  PREPARATION_CHECKLIST_FIELD,
+  readPreparationChecklist,
 } from '@/lib/preparation'
 import type { ProcessedImage } from '@/lib/imageCompressor'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
@@ -418,11 +420,9 @@ export default function ServiceDetail() {
         setPrepExistingPhotos(
           Array.isArray(savedRep.preparation_photos) ? savedRep.preparation_photos : [],
         )
-        if (
-          Array.isArray(savedRep.preparation_checklist) &&
-          savedRep.preparation_checklist.length > 0
-        ) {
-          setPrepChecklist(savedRep.preparation_checklist)
+        const savedPrep = readPreparationChecklist(savedRep)
+        if (savedPrep.length > 0) {
+          setPrepChecklist(savedPrep)
         }
       } else {
         setPrepExistingPhotos([])
@@ -457,7 +457,7 @@ export default function ServiceDetail() {
         service_order_id: id,
         technician_id: order.technician_id || undefined,
         started_at: savedRep?.started_at || nowStr,
-        preparation_checklist: prepChecklist,
+        [PREPARATION_CHECKLIST_FIELD]: prepChecklist,
       }
       const saveOptions = {
         newPreparationPhotos: prepNewPhotos.map((p) => p.file),

@@ -2,6 +2,7 @@ import { ServiceOrder, Client, ServiceReport, Equipment, ChecklistItem } from '@
 import { getServiceStatusLabel, getServiceTypeLabel, equipmentKindNoun } from './labels'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from './qrcode'
 import { serviceReportsService } from '@/services/serviceReports'
+import { readPreparationChecklist } from './preparation'
 import logoPerferroAsset from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
 
 export interface ServiceReportData {
@@ -54,22 +55,8 @@ export function generateReportPrintWindow(data: ServiceReportData) {
   // Sessões por equipamento registradas no relatório
   const equipmentSections = report?.equipment_sections || []
 
-  // Questionário e fotos de Preparação (compatível com checklist_preparation e preparation_checklist)
-  let preparationChecklist: ChecklistItem[] = []
-  const rawPrepChecklist =
-    report?.preparation_checklist ||
-    report?.checklist_preparation ||
-    (report as any)?.checklist_preparation
-  if (Array.isArray(rawPrepChecklist)) {
-    preparationChecklist = rawPrepChecklist
-  } else if (typeof rawPrepChecklist === 'string' && rawPrepChecklist.trim()) {
-    try {
-      const parsed = JSON.parse(rawPrepChecklist)
-      if (Array.isArray(parsed)) preparationChecklist = parsed
-    } catch {
-      // ignore
-    }
-  }
+  // Questionário e fotos de Preparação (campo real checklist_preparation + alias legado)
+  const preparationChecklist: ChecklistItem[] = readPreparationChecklist(report)
 
   let preparationPhotos: string[] = []
   const rawPrepPhotos = report?.preparation_photos

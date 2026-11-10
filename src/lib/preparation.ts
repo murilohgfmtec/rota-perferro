@@ -58,6 +58,37 @@ export function buildPreparationTemplate(
   } as QuestionnaireTemplate
 }
 
+/**
+ * Nome REAL do campo JSON na collection service_reports (PocketBase).
+ * O alias 'preparation_checklist' existe apenas no TypeScript e é descartado
+ * pelo PocketBase — nunca envie as respostas por ele.
+ */
+export const PREPARATION_CHECKLIST_FIELD = 'checklist_preparation'
+
+/** Lê o checklist de Preparação salvo no relatório (campo real + alias legado) */
+export function readPreparationChecklist(
+  report:
+    | {
+        checklist_preparation?: ChecklistItem[] | string
+        preparation_checklist?: ChecklistItem[] | string
+      }
+    | null
+    | undefined,
+): ChecklistItem[] {
+  if (!report) return []
+  const raw = report.checklist_preparation ?? report.preparation_checklist
+  if (Array.isArray(raw)) return raw
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw)
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+  return []
+}
+
 /** Inicializa os itens do checklist de Preparação a partir das perguntas do template */
 export function initPreparationChecklist(template: QuestionnaireTemplate): ChecklistItem[] {
   return (template.questions || []).map((q) => ({

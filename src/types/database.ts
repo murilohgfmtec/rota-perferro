@@ -225,8 +225,10 @@ export interface ServiceReport {
   started_at?: string
   completed_at?: string
   checklist_data?: ChecklistItem[] // legado/geral
-  checklist_preparation?: ChecklistItem[] // questionário de preparação
-  preparation_checklist?: ChecklistItem[] // alias de preparação
+  /** Campo REAL da collection service_reports (PocketBase) — use sempre este ao salvar */
+  checklist_preparation?: ChecklistItem[]
+  /** alias legado no TS (não existe na collection, PocketBase descarta) */
+  preparation_checklist?: ChecklistItem[]
   preparation_photos?: string[] // fotos do questionário de preparação
   items_used?: UsedItem[]
   technical_summary?: string // legado/geral
