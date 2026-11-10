@@ -1,4 +1,4 @@
-import { ServiceOrder, Client, ServiceReport, Equipment } from '@/types/database'
+import { ServiceOrder, Client, ServiceReport, Equipment, ChecklistItem } from '@/types/database'
 import { getServiceStatusLabel, getServiceTypeLabel } from './labels'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from './qrcode'
 import { serviceReportsService } from '@/services/serviceReports'
@@ -53,8 +53,33 @@ export function generateReportPrintWindow(data: ServiceReportData) {
 
   // Sessões por equipamento registradas no relatório
   const equipmentSections = report?.equipment_sections || []
-  const preparationChecklist = report?.preparation_checklist || []
-  const preparationPhotos = report?.preparation_photos || []
+
+  // Questionário e fotos de Preparação (compatível com checklist_preparation e preparation_checklist)
+  let preparationChecklist: ChecklistItem[] = []
+  const rawPrepChecklist =
+    report?.preparation_checklist ||
+    report?.checklist_preparation ||
+    (report as any)?.checklist_preparation
+  if (Array.isArray(rawPrepChecklist)) {
+    preparationChecklist = rawPrepChecklist
+  } else if (typeof rawPrepChecklist === 'string' && rawPrepChecklist.trim()) {
+    try {
+      const parsed = JSON.parse(rawPrepChecklist)
+      if (Array.isArray(parsed)) preparationChecklist = parsed
+    } catch {
+      // ignore
+    }
+  }
+
+  let preparationPhotos: string[] = []
+  const rawPrepPhotos = report?.preparation_photos
+  if (Array.isArray(rawPrepPhotos)) {
+    preparationPhotos = rawPrepPhotos.filter(
+      (p): p is string => typeof p === 'string' && p.trim().length > 0,
+    )
+  } else if (typeof rawPrepPhotos === 'string' && (rawPrepPhotos as string).trim()) {
+    preparationPhotos = [(rawPrepPhotos as string).trim()]
+  }
 
   // HTML da Seção de Preparação Inicial (EPIs, isolamento etc.)
   let preparationHtml = ''
@@ -63,9 +88,20 @@ export function generateReportPrintWindow(data: ServiceReportData) {
       .map((item) => {
         const itemLabel = item.question || item.item || 'Item'
         let statusBadge = ''
-        if (item.status === 'conforme' || item.isOk === true) {
+        if (
+          item.status === 'conforme' ||
+          item.isOk === true ||
+          item.answer === 'Conforme' ||
+          item.answer === 'Sim'
+        ) {
           statusBadge = '<span class="status-badge status-conforme">✓ Conforme</span>'
-        } else if (item.status === 'nao_conforme' || item.isOk === false) {
+        } else if (
+          item.status === 'nao_conforme' ||
+          item.isOk === false ||
+          item.answer === 'Não Conforme' ||
+          item.answer === 'Irregular' ||
+          item.answer === 'Não'
+        ) {
           statusBadge = '<span class="status-badge status-nao-conforme">✗ Não Conforme</span>'
         } else if (item.answer) {
           statusBadge = `<span class="status-badge status-conforme">${esc(item.answer)}</span>`
@@ -74,7 +110,12 @@ export function generateReportPrintWindow(data: ServiceReportData) {
         }
         const noteText =
           item.notes ||
-          (item.answer && item.answer !== 'Conforme' && item.answer !== 'Irregular'
+          (item.answer &&
+          item.answer !== 'Conforme' &&
+          item.answer !== 'Não Conforme' &&
+          item.answer !== 'Irregular' &&
+          item.answer !== 'Sim' &&
+          item.answer !== 'Não'
             ? item.answer
             : '-')
         return `
@@ -90,17 +131,22 @@ export function generateReportPrintWindow(data: ServiceReportData) {
     const prepPhotosHtml =
       report && preparationPhotos.length > 0
         ? `
-        <div style="margin-top: 10px;">
+        <div style="margin-top: 12px;">
           <div style="font-size: 11px; font-weight: 700; color: #475569; margin-bottom: 6px; text-transform: uppercase;">
-            Fotos Comprobatórias de Preparação / Segurança:
+            Fotos Comprobatórias de Preparação / Segurança (${preparationPhotos.length}):
           </div>
           <div style="display: flex; flex-wrap: wrap; gap: 8px;">
             ${preparationPhotos
-              .map((photoName) => {
+              .map((photoName, pIdx) => {
                 const photoUrl = serviceReportsService.getFileUrl(report, photoName)
                 return `
-                  <div style="border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #0f172a; width: 140px; height: 100px; display: flex; align-items: center; justify-content: center;">
-                    <img src="${photoUrl}" alt="Foto Preparação" style="max-width: 100%; max-height: 100%; object-fit: contain;" />
+                  <div style="border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #ffffff; width: 140px;">
+                    <div style="height: 100px; background: #0f172a; display: flex; align-items: center; justify-content: center;">
+                      <img src="${photoUrl}" alt="Foto Preparação ${pIdx + 1}" style="max-width: 100%; max-height: 100%; object-fit: contain;" />
+                    </div>
+                    <div style="padding: 3px 6px; font-size: 9px; text-align: center; color: #64748b; background: #f8fafc; border-top: 1px solid #e2e8f0;">
+                      Comprovação ${pIdx + 1}
+                    </div>
                   </div>
                 `
               })
@@ -111,8 +157,8 @@ export function generateReportPrintWindow(data: ServiceReportData) {
         : ''
 
     preparationHtml = `
-      <div class="box" style="page-break-inside: avoid; border-left: 4px solid #81C64D;">
-        <div class="section-title">1. Preparação Obrigatória do Local e Segurança (EPIs / Pré-Serviço)</div>
+      <div class="box" style="page-break-inside: avoid; border-left: 4px solid #81C64D; margin-bottom: 18px;">
+        <div class="section-title">Preparação Obrigatória do Local e Segurança (EPIs / Pré-Serviço)</div>
         ${
           preparationChecklist.length > 0
             ? `

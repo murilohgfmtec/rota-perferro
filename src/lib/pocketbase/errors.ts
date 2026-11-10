@@ -32,38 +32,43 @@ export function translateAuthError(
   error: unknown,
   context?: 'login' | 'create_user' | 'update_user' | string,
 ): string {
-  if (!(error instanceof ClientResponseError)) {
-    return error instanceof Error ? error.message : 'Ocorreu um erro inesperado.'
+  if (error instanceof ClientResponseError) {
+    const data = error.response?.data
+    if (data && typeof data === 'object') {
+      if (data.email?.message) {
+        const emailMsg = String(data.email.message).toLowerCase()
+        if (emailMsg.includes('unique') || emailMsg.includes('already exists')) {
+          return 'Este e-mail já está em uso por outro usuário.'
+        }
+        if (emailMsg.includes('valid') || emailMsg.includes('invalid')) {
+          return 'Informe um e-mail válido.'
+        }
+        return String(data.email.message)
+      }
+      if (data.password?.message) {
+        return `Senha inválida: ${data.password.message}`
+      }
+    }
+
+    if (error.status === 400 || error.status === 401) {
+      if (context === 'login') {
+        return 'E-mail ou senha incorretos. Verifique suas credenciais.'
+      }
+      return error.message || 'Dados inválidos. Verifique os campos informados.'
+    }
+
+    if (error.status === 403) {
+      return 'Você não tem permissão para realizar esta operação.'
+    }
+
+    if (error.status === 404) {
+      return 'Registro não encontrado.'
+    }
   }
 
-  const status = error.status
-  const data = error.response?.data
-
-  if (context === 'login') {
-    if (status === 400 || status === 404) {
-      return 'E-mail ou senha incorretos. Verifique suas credenciais.'
-    }
-    if (status === 403) {
-      return 'Acesso não autorizado. Sua conta pode estar inativa.'
-    }
+  if (error instanceof Error && error.message) {
+    return error.message
   }
 
-  // Erros de campos específicos
-  if (data && typeof data === 'object') {
-    if (data.email) {
-      return 'O e-mail informado é inválido ou já está cadastrado no sistema.'
-    }
-    if (data.password) {
-      return 'A senha não atende aos requisitos mínimos de segurança.'
-    }
-    if (data.passwordConfirm) {
-      return 'A confirmação de senha não confere.'
-    }
-  }
-
-  if (status === 400) {
-    return 'Dados inválidos. Verifique as informações preenchidas.'
-  }
-
-  return getErrorMessage(error)
+  return 'Ocorreu um erro inesperado ao processar a solicitação.'
 }
