@@ -20,44 +20,28 @@ export function extractFieldErrors(error: unknown): FieldErrors {
   return errors
 }
 
+const AUTH_ERROR_TRANSLATIONS: Record<string, string> = {
+  'failed to authenticate.': 'E-mail ou senha incorretos.',
+  'invalid login credentials.': 'E-mail ou senha incorretos.',
+  'The request is valid, but the record could not be created.':
+    'Não foi possível criar o registro.',
+  'validation not null constraint failure': 'Preencha todos os campos obrigatórios.',
+  'validation unique constraint failure': 'Já existe um registro com esses dados.',
+  'user already exists': 'Já existe um usuário com este e-mail.',
+  'password must be at least 8 character(s)': 'A senha deve ter pelo menos 8 caracteres.',
+}
+
 /**
- * Traduz erros de autenticação do PocketBase para mensagens amigáveis em
- * português, conforme o contexto da operação (login, criar/editar usuário).
+ * Traduz erros comuns de autenticação/gestão de usuários para mensagens amigáveis
+ * em português, conforme a ação realizada ('login', 'create_user', 'update_user').
  */
-export function translateAuthError(
-  error: unknown,
-  context: 'login' | 'create_user' | 'update_user',
-): string {
-  if (error instanceof ClientResponseError) {
-    const status = error.status
-    const raw = (error.response?.message as string | undefined) || ''
-
-    if (status === 400 && /failed to authenticate|invalid.*credentials|login/i.test(raw)) {
-      return 'E-mail ou senha incorretos.'
-    }
-    if (status === 400 && /email|username/i.test(raw) && context !== 'login') {
-      const fieldErrors = extractFieldErrors(error)
-      if (fieldErrors.email) return `E-mail: ${fieldErrors.email}`
-      if (fieldErrors.username) return `Usuário: ${fieldErrors.username}`
-      return 'Verifique os dados informados (e-mail já pode estar em uso).'
-    }
-    if (status === 403) {
-      return 'Você não tem permissão para executar esta operação.'
-    }
-    if (status === 404 && context === 'login') {
-      return 'E-mail ou senha incorretos.'
-    }
-
-    const fieldErrors = extractFieldErrors(error)
-    const firstField = Object.values(fieldErrors)[0]
-    if (firstField) return firstField
-    if (raw) return raw
+export function translateAuthError(error: unknown, action?: string): string {
+  const raw = error instanceof Error ? error.message : ''
+  const normalized = raw.toLowerCase()
+  for (const [needle, friendly] of Object.entries(AUTH_ERROR_TRANSLATIONS)) {
+    if (normalized.includes(needle)) return friendly
   }
-  if (error instanceof Error && error.message) return error.message
-
-  if (context === 'login') return 'Não foi possível entrar. Tente novamente.'
-  if (context === 'create_user') return 'Erro ao cadastrar o usuário.'
-  return 'Erro ao atualizar o usuário.'
+  return raw || 'Ocorreu um erro inesperado. Tente novamente.'
 }
 
 export function getErrorMessage(error: unknown): string {

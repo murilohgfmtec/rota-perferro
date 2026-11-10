@@ -100,19 +100,21 @@ export const serviceReportsService = {
       }
     })
 
-    // Adiciona cada novo arquivo de execução
+    // PocketBase convention: em um UPDATE, enviar arquivos pela chave simples
+    // ('photos') SUBSTITUI toda a lista — apagando as fotos já salvas dos
+    // demais equipamentos. A chave 'photos+' ANEXA preservando as existentes.
     options?.newPhotos?.forEach((file) => {
-      formData.append('photos', file)
+      formData.append('photos+', file)
     })
 
-    // PocketBase convention: 'photos-' remove arquivos existentes específicos
+    // 'photos-' remove apenas os arquivos existentes nomeados
     options?.deletedPhotos?.forEach((filename) => {
       formData.append('photos-', filename)
     })
 
-    // Arquivos de fotos de preparação
+    // Fotos de preparação: mesmo tratamento (anexar com '+' para preservar)
     options?.newPreparationPhotos?.forEach((file) => {
-      formData.append('preparation_photos', file)
+      formData.append('preparation_photos+', file)
     })
     options?.deletedPreparationPhotos?.forEach((filename) => {
       formData.append('preparation_photos-', filename)
