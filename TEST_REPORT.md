@@ -2,7 +2,7 @@
 
 > **REGRA PERMANENTE DO PROJETO:** antes de QUALQUER alteração futura, este relatório deve ser lido como contexto (última base de regressão conhecida). Após cada alteração, os testes devem ser REEXECUTADOS (run_qa: lint + typecheck + build) e este arquivo atualizado com o resultado.
 >
-> Última execução: 2026-11-13 (rodada de avaliação completa, sem refatorações).
+> Última execução: 2026-11-13 (rodada 4 — correção dos bugs de catálogo e estoque + remoção do autologin).
 
 ---
 
@@ -94,6 +94,19 @@
 
 ## 7. Estoque
 
+> 🔧 **CORRIGIDO em 2026-11-13 (rodada 4).** Esta seção dizia "OK" mas os achados abaixo eram 🐞. Ver "Correção dos bugs 3 e 4" ao final da seção.
+
+| Funcionalidade nova / corrigida                          | Status | Evidência                                                                                                                                                                                       |
+| -------------------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Entrada de estoque SOMA o saldo em vez de duplicar linha | ✅ OK  | `Stock.tsx` `handleCreateStock` busca por `stockService.findEntry(catalog_item_id, stock_type, technician_id)` e faz `update(quantity: atual + entrada)`; aviso com o saldo resultante no modal |
+| Índice único por destino                                 | ✅ OK  | migration `0018`: `idx_stock_unique_team (catalog_item_id) WHERE stock_type="team"` e `idx_stock_unique_tech (catalog_item_id, technician_id) WHERE stock_type="technician"`                    |
+| Duplicados antigos consolidados                          | ✅ OK  | migration `0018` soma as linhas repetidas (mantém a mais antiga, soma `quantity`, maior `min_quantity`) antes de criar os índices                                                               |
+| Editar saldo (quantidade, mínimo, local)                 | ✅ OK  | botão "Editar" no card → `stockService.update`; validado no preview (10 → 12, mín. 3 → 4)                                                                                                       |
+| Excluir linha de estoque com confirmação                 | ✅ OK  | botão "Excluir" → modal de confirmação → `stockService.delete`; validado no preview                                                                                                             |
+| Teste 8 un + 2 un no estoque geral                       | ✅ OK  | preview: saldo 8 → entrada de 2 → **10 un em uma única linha**                                                                                                                                  |
+
+=======
+
 | Funcionalidade                                     | Status | Evidência                                                                                        |
 | -------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------ |
 | Baixa ao salvar peças/produtos (delta idempotente) | ✅ OK  | `stockMovements.ts`: `applyStockDeltas` compara estado SALVO anterior vs novo — nunca por clique |
@@ -143,6 +156,18 @@
 
 ## 11. Catálogo
 
+> 🔧 **CORRIGIDO em 2026-11-13 (rodada 4).** Esta seção dizia "OK", mas editar e excluir não existiam na UI (bug 1 e 2).
+
+| Funcionalidade                                                  | Status | Evidência                                                                                                                                                                          |
+| --------------------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Criar item                                                      | ✅ OK  | `Catalog.tsx` modal de criação                                                                                                                                                     |
+| EDITAR item (nome, tipo, SKU, unidade, preço, custo, descrição) | ✅ OK  | botão "Editar" → mesmo modal pré-preenchido → `catalogService.update`; validado no preview (preço 150 → 160)                                                                       |
+| EXCLUIR com confirmação e checagem de vínculos                  | ✅ OK  | `catalogService.getUsage` consulta `stock_items` e `service_reports` (items_used/equipment_sections) antes; com vínculo a exclusão é BLOQUEADA e a UI oferece "Desativar item"     |
+| DESATIVAR / reativar (`active`)                                 | ✅ OK  | campo `active` criado na migration `0018`; filtro Ativos/Inativos/Todos na lista; `catalogService.getParts/getActive` filtram `active = true` nos seletores de estoque e orçamento |
+| Permissões                                                      | ✅ OK  | `canEdit`/`canDelete('catalog')` do `AuthContext` condicionam os botões; API rules já cobriam                                                                                      |
+
+=======
+
 | Funcionalidade                         | Status | Evidência                       |
 | -------------------------------------- | ------ | ------------------------------- |
 | CRUD produtos/peças/serviços com preço | ✅ OK  | `Catalog.tsx`, `catalogService` |
@@ -186,6 +211,7 @@ Nenhum texto em inglês encontrado nas telas ou no PDF. Achados registrados para
 
 ## 15. Histórico de execuções de QA
 
-| Data       | Rodada                                | Resultado                                                                                                                                                                                                                                                                                                                                                      |
-| ---------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-11-13 | Avaliação completa (sem refatorações) | 1º run_qa: FALHOU — `translateAuthError` ausente em `src/lib/pocketbase/errors.ts` (Login e UserManagementSection importavam-na; regressão pré-existente do build). Corrigido com a reintrodução do export. 2º run_qa: OK (lint, typecheck e build limpos). Plataforma não executa suíte de testes automatizados — validação foi por análise estática + build. |
+| Data       | Rodada                                              | Resultado                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-13 | Rodada 4 — bugs catálogo/estoque (bugs 1-4 + extra) | QA OK (lint, typecheck, build limpos) na versão 0.0.44. Migration 0018 aplicada (campo `active` + índices únicos + consolidação de duplicados). Removeu o autologin com credenciais do `AuthContext`. Testado no preview: login manual OK, editar catálogo OK, exclusão bloqueada por vínculo OK, 8+2=10 em uma linha OK, editar saldo OK, excluir linha OK. ⚠️ Não publicado — aguarda aprovação do Murilo. ⚠️ A senha de admin que estava no bundle público deve ser trocada (ela ficou exposta em versões anteriores). |
+| 2026-11-13 | Avaliação completa (sem refatorações)               | 1º run_qa: FALHOU — `translateAuthError` ausente em `src/lib/pocketbase/errors.ts` (Login e UserManagementSection importavam-na; regressão pré-existente do build). Corrigido com a reintrodução do export. 2º run_qa: OK (lint, typecheck e build limpos). Plataforma não executa suíte de testes automatizados — validação foi por análise estática + build.                                                                                                                                                            |
