@@ -5,21 +5,26 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
-import { Plus, Search, Box, Wrench, Sparkles, Trash2, DollarSign, Tag, Edit } from 'lucide-react'
+import { Plus, Search, Trash2, Edit, Power, PowerOff, AlertTriangle, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAuth } from '@/contexts/AuthContext'
 
 export default function Catalog() {
-  const { canCreate } = useAuth()
+  const { canCreate, canEdit, canDelete } = useAuth()
   const canCreateCatalog = canCreate('catalog')
+  const canEditCatalog = canEdit('catalog')
+  const canDeleteCatalog = canDelete('catalog')
+
   const [items, setItems] = useState<CatalogItem[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
   const [typeFilter, setTypeFilter] = useState('all')
+  const [statusFilter, setStatusFilter] = useState('active')
 
-  // Modal create
+  // Modal criar/editar (mesmo formulário; editingId null = criação)
   const [showModal, setShowModal] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
   const [name, setName] = useState('')
   const [type, setType] = useState<CatalogItemType>('part')
   const [code, setCode] = useState('')
@@ -28,6 +33,12 @@ export default function Catalog() {
   const [costPrice, setCostPrice] = useState<number>(0)
   const [description, setDescription] = useState('')
   const [saving, setSaving] = useState(false)
+
+  // Confirmações (excluir / desativar)
+  const [confirmDelete, setConfirmDelete] = useState<CatalogItem | null>(null)
+  const [usage, setUsage] = useState<{ stock: number; reports: number; total: number } | null>(null)
+  const [checkingUsage, setCheckingUsage] = useState(false)
+  const [working, setWorking] = useState(false)
 
   const loadData = async () => {
     try {
@@ -45,42 +56,140 @@ export default function Catalog() {
     loadData()
   }, [])
 
-  const handleCreateItem = async (e: React.FormEvent) => {
+  const resetForm = () => {
+    setEditingId(null)
+    setName('')
+    setType('part')
+    setCode('')
+    setUnit('un')
+    setPrice(0)
+    setCostPrice(0)
+    setDescription('')
+  }
+
+  const openCreate = () => {
+    resetForm()
+    setShowModal(true)
+  }
+
+  const openEdit = (item: CatalogItem) => {
+    if (!canEditCatalog) {
+      toast.error('Você não tem permissão para editar o catálogo.')
+      return
+    }
+    setEditingId(item.id)
+    setName(item.name || '')
+    setType(item.type || 'part')
+    setCode(item.code || '')
+    setUnit(item.unit || 'un')
+    setPrice(Number(item.price) || 0)
+    setCostPrice(Number(item.cost_price) || 0)
+    setDescription(item.description || '')
+    setShowModal(true)
+  }
+
+  const handleSubmitItem = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!canCreateCatalog) {
+    if (!editingId && !canCreateCatalog) {
       toast.error(
         'Apenas administradores ou usuários com permissão de cadastro podem adicionar itens ao catálogo.',
       )
       return
     }
+    if (editingId && !canEditCatalog) {
+      toast.error('Você não tem permissão para editar o catálogo.')
+      return
+    }
     if (!name.trim()) return
+
     setSaving(true)
     try {
-      await catalogService.create({
-        name,
+      const payload = {
+        name: name.trim(),
         type,
-        code,
-        unit,
+        code: code.trim(),
+        unit: unit.trim() || 'un',
         price: Number(price) || 0,
         cost_price: Number(costPrice) || 0,
-        description,
-      })
-      toast.success('Item cadastrado no catálogo com sucesso!')
+        description: description.trim(),
+      }
+
+      if (editingId) {
+        await catalogService.update(editingId, payload)
+        toast.success('Item atualizado com sucesso!')
+      } else {
+        await catalogService.create({ ...payload, active: true })
+        toast.success('Item cadastrado no catálogo com sucesso!')
+      }
+
       setShowModal(false)
-      setName('')
-      setCode('')
-      setPrice(0)
-      setCostPrice(0)
-      setDescription('')
+      resetForm()
       loadData()
     } catch (err) {
-      toast.error('Erro ao salvar item.')
+      toast.error(editingId ? 'Erro ao atualizar item.' : 'Erro ao salvar item.')
     } finally {
       setSaving(false)
     }
   }
 
+  /** Abre a confirmação de exclusão e consulta os vínculos antes */
+  const openDelete = async (item: CatalogItem) => {
+    if (!canDeleteCatalog) {
+      toast.error('Você não tem permissão para excluir itens do catálogo.')
+      return
+    }
+    setConfirmDelete(item)
+    setUsage(null)
+    setCheckingUsage(true)
+    try {
+      const result = await catalogService.getUsage(item.id)
+      setUsage(result)
+    } catch (err) {
+      setUsage({ stock: 0, reports: 0, total: 0 })
+    } finally {
+      setCheckingUsage(false)
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!confirmDelete) return
+    setWorking(true)
+    try {
+      await catalogService.delete(confirmDelete.id)
+      toast.success('Item excluído do catálogo.')
+      setConfirmDelete(null)
+      setUsage(null)
+      loadData()
+    } catch (err) {
+      toast.error('Erro ao excluir item. Use "Desativar" para manter o histórico.')
+    } finally {
+      setWorking(false)
+    }
+  }
+
+  const handleToggleActive = async (item: CatalogItem) => {
+    if (!canEditCatalog) {
+      toast.error('Você não tem permissão para alterar o catálogo.')
+      return
+    }
+    setWorking(true)
+    try {
+      const nextActive = item.active === false
+      await catalogService.setActive(item.id, nextActive)
+      toast.success(nextActive ? 'Item reativado.' : 'Item desativado.')
+      setConfirmDelete(null)
+      loadData()
+    } catch (err) {
+      toast.error('Erro ao alterar situação do item.')
+    } finally {
+      setWorking(false)
+    }
+  }
+
   const filtered = items.filter((item) => {
+    const isActive = item.active !== false
+    if (statusFilter === 'active' && !isActive) return false
+    if (statusFilter === 'inactive' && isActive) return false
     if (typeFilter !== 'all' && item.type !== typeFilter) return false
     if (search.trim()) {
       const q = search.toLowerCase()
@@ -93,6 +202,9 @@ export default function Catalog() {
     return true
   })
 
+  const typeLabel = (t: CatalogItemType) =>
+    t === 'service' ? 'Serviço' : t === 'part' ? 'Peça' : 'Produto'
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -104,7 +216,7 @@ export default function Catalog() {
 
         {canCreateCatalog && (
           <Button
-            onClick={() => setShowModal(true)}
+            onClick={openCreate}
             className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
           >
             <Plus className="w-4 h-4 mr-1.5" />
@@ -127,6 +239,15 @@ export default function Catalog() {
 
         <div className="flex items-center gap-2 w-full md:w-auto">
           <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+          >
+            <option value="active">Ativos</option>
+            <option value="inactive">Inativos</option>
+            <option value="all">Todos</option>
+          </select>
+          <select
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value)}
             className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
@@ -139,13 +260,15 @@ export default function Catalog() {
         </div>
       </div>
 
-      {/* Modal */}
+      {/* Modal criar/editar */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
-          <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4">
-            <h2 className="text-base font-bold text-white">Cadastrar Item no Catálogo</h2>
+          <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <h2 className="text-base font-bold text-white">
+              {editingId ? 'Editar Item do Catálogo' : 'Cadastrar Item no Catálogo'}
+            </h2>
 
-            <form onSubmit={handleCreateItem} className="space-y-3">
+            <form onSubmit={handleSubmitItem} className="space-y-3">
               <div className="space-y-1">
                 <Label className="text-xs text-slate-300">
                   Nome do Item <span className="text-[#81C64D]">*</span>
@@ -229,7 +352,10 @@ export default function Catalog() {
                 <Button
                   type="button"
                   variant="ghost"
-                  onClick={() => setShowModal(false)}
+                  onClick={() => {
+                    setShowModal(false)
+                    resetForm()
+                  }}
                   className="text-slate-400 hover:text-white text-xs"
                 >
                   Cancelar
@@ -239,10 +365,90 @@ export default function Catalog() {
                   disabled={saving}
                   className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 px-5"
                 >
-                  {saving ? 'Salvando...' : 'Salvar Item'}
+                  {saving ? 'Salvando...' : editingId ? 'Salvar Alterações' : 'Salvar Item'}
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmação de exclusão */}
+      {confirmDelete && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+          <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4">
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-amber-400" />
+              Excluir item do catálogo
+            </h2>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Item: <strong className="text-white">{confirmDelete.name}</strong>
+              {confirmDelete.code ? (
+                <span className="text-slate-400"> ({confirmDelete.code})</span>
+              ) : null}
+            </p>
+
+            {checkingUsage ? (
+              <div className="flex items-center gap-2 text-xs text-slate-400">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Verificando vínculos em estoque e relatórios...
+              </div>
+            ) : usage && usage.total > 0 ? (
+              <div className="space-y-3">
+                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-1">
+                  <p className="font-semibold">Este item está em uso e não pode ser excluído.</p>
+                  <p>
+                    {usage.stock} registro(s) de estoque e {usage.reports} relatório(s) de serviço
+                    usam este item. Excluir apagaria o estoque e perderia o histórico das OS.
+                  </p>
+                </div>
+                <p className="text-xs text-slate-400">
+                  Desative o item: ele deixa de aparecer nos seletores de estoque e orçamento, mas o
+                  histórico continua intacto.
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-400 leading-relaxed">
+                Nenhum vínculo encontrado. A exclusão é definitiva e não pode ser desfeita.
+              </p>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  setConfirmDelete(null)
+                  setUsage(null)
+                }}
+                className="text-slate-400 hover:text-white text-xs"
+              >
+                Cancelar
+              </Button>
+
+              {usage && usage.total > 0 ? (
+                <Button
+                  type="button"
+                  disabled={working || !canEditCatalog}
+                  onClick={() => handleToggleActive(confirmDelete)}
+                  className="bg-amber-500 hover:bg-amber-600 text-[#111827] font-semibold text-xs h-9 px-4"
+                >
+                  <PowerOff className="w-4 h-4 mr-1.5" />
+                  Desativar item
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  disabled={working || checkingUsage}
+                  onClick={handleDelete}
+                  className="bg-red-600 hover:bg-red-700 text-white font-semibold text-xs h-9 px-4"
+                >
+                  <Trash2 className="w-4 h-4 mr-1.5" />
+                  {working ? 'Excluindo...' : 'Excluir definitivamente'}
+                </Button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -258,64 +464,121 @@ export default function Catalog() {
             Nenhum item encontrado no catálogo.
           </div>
         ) : (
-          filtered.map((item) => (
-            <div
-              key={item.id}
-              className="bg-[#121926] border border-slate-800 rounded-2xl p-4 flex flex-col justify-between space-y-3"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[10px] font-bold text-[#81C64D] bg-[#81C64D]/10 px-2 py-0.5 rounded">
-                    {item.code || 'SEM SKU'}
-                  </span>
-                  <Badge
-                    className={
-                      item.type === 'service'
-                        ? 'bg-purple-500/15 text-purple-400 border-purple-500/30'
-                        : item.type === 'part'
-                          ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
-                          : 'bg-sky-500/15 text-sky-400 border-sky-500/30'
-                    }
-                  >
-                    {item.type === 'service'
-                      ? 'Serviço'
-                      : item.type === 'part'
-                        ? 'Peça'
-                        : 'Produto'}
-                  </Badge>
-                </div>
-
-                <h3 className="text-sm font-bold text-white mt-2 leading-tight">{item.name}</h3>
-                {item.description && (
-                  <p className="text-xs text-slate-400 mt-1 line-clamp-2">{item.description}</p>
-                )}
-              </div>
-
-              <div className="pt-3 border-t border-slate-800/80 flex items-baseline justify-between">
+          filtered.map((item) => {
+            const isActive = item.active !== false
+            return (
+              <div
+                key={item.id}
+                className={`bg-[#121926] border rounded-2xl p-4 flex flex-col justify-between space-y-3 ${
+                  isActive ? 'border-slate-800' : 'border-slate-800/60 opacity-70'
+                }`}
+              >
                 <div>
-                  <span className="text-[10px] text-slate-500 uppercase font-semibold">Preço</span>
-                  <div className="text-base font-extrabold text-[#81C64D]">
-                    R$ {(item.price || 0).toFixed(2)}
-                    <span className="text-xs text-slate-400 font-normal">
-                      {' '}
-                      / {item.unit || 'un'}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[10px] font-bold text-[#81C64D] bg-[#81C64D]/10 px-2 py-0.5 rounded">
+                      {item.code || 'SEM SKU'}
                     </span>
-                  </div>
-                </div>
-
-                {item.cost_price ? (
-                  <div className="text-right">
-                    <span className="text-[10px] text-slate-500 uppercase font-semibold">
-                      Custo
-                    </span>
-                    <div className="text-xs text-slate-400 font-mono">
-                      R$ {item.cost_price.toFixed(2)}
+                    <div className="flex items-center gap-1.5">
+                      {!isActive && (
+                        <Badge className="bg-slate-500/15 text-slate-300 border-slate-500/30">
+                          Inativo
+                        </Badge>
+                      )}
+                      <Badge
+                        className={
+                          item.type === 'service'
+                            ? 'bg-purple-500/15 text-purple-400 border-purple-500/30'
+                            : item.type === 'part'
+                              ? 'bg-amber-500/15 text-amber-400 border-amber-500/30'
+                              : 'bg-sky-500/15 text-sky-400 border-sky-500/30'
+                        }
+                      >
+                        {typeLabel(item.type)}
+                      </Badge>
                     </div>
                   </div>
-                ) : null}
+
+                  <h3 className="text-sm font-bold text-white mt-2 leading-tight">{item.name}</h3>
+                  {item.description && (
+                    <p className="text-xs text-slate-400 mt-1 line-clamp-2">{item.description}</p>
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-slate-800/80 space-y-3">
+                  <div className="flex items-baseline justify-between">
+                    <div>
+                      <span className="text-[10px] text-slate-500 uppercase font-semibold">
+                        Preço
+                      </span>
+                      <div className="text-base font-extrabold text-[#81C64D]">
+                        R$ {(item.price || 0).toFixed(2)}
+                        <span className="text-xs text-slate-400 font-normal">
+                          {' '}
+                          / {item.unit || 'un'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {item.cost_price ? (
+                      <div className="text-right">
+                        <span className="text-[10px] text-slate-500 uppercase font-semibold">
+                          Custo
+                        </span>
+                        <div className="text-xs text-slate-400 font-mono">
+                          R$ {item.cost_price.toFixed(2)}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {(canEditCatalog || canDeleteCatalog) && (
+                    <div className="flex items-center justify-end gap-1.5">
+                      {canEditCatalog && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => openEdit(item)}
+                          className="h-8 px-2 text-slate-300 hover:text-white hover:bg-slate-800 text-xs"
+                          title="Editar item"
+                        >
+                          <Edit className="w-3.5 h-3.5 mr-1" />
+                          Editar
+                        </Button>
+                      )}
+                      {canEditCatalog && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => handleToggleActive(item)}
+                          className="h-8 px-2 text-slate-300 hover:text-white hover:bg-slate-800 text-xs"
+                          title={isActive ? 'Desativar item' : 'Reativar item'}
+                        >
+                          {isActive ? (
+                            <PowerOff className="w-3.5 h-3.5 mr-1" />
+                          ) : (
+                            <Power className="w-3.5 h-3.5 mr-1" />
+                          )}
+                          {isActive ? 'Desativar' : 'Reativar'}
+                        </Button>
+                      )}
+                      {canDeleteCatalog && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          onClick={() => openDelete(item)}
+                          className="h-8 px-2 text-red-400 hover:text-red-300 hover:bg-red-500/10 text-xs"
+                          title="Excluir item"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 mr-1" />
+                          Excluir
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          ))
+            )
+          })
         )}
       </div>
     </div>

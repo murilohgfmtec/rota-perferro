@@ -59,6 +59,8 @@ export interface CatalogItem {
   cost_price?: number
   code?: string
   description?: string
+  /** Item disponível para uso em estoque e orçamento. Desativado fica só no histórico. */
+  active?: boolean
   created?: string
   updated?: string
 }

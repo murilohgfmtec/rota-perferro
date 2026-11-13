@@ -37,25 +37,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {
-    // Check initial auth state
+    // Sessão persistida no authStore (sem credenciais embutidas no bundle).
+    // Sem sessão válida, o usuário passa pela tela de login.
     if (pb.authStore.isValid && pb.authStore.record) {
       setUser(pb.authStore.record as unknown as User)
-      setIsLoading(false)
     } else {
-      // Auto login as admin initially if credentials exist
-      pb.collection('users')
-        .authWithPassword('perferromanutencao@gmail.com', 'jv3562507')
-        .then((res) => {
-          setUser(res.record as unknown as User)
-        })
-        .catch(() => {
-          // If auto login fails, user can log in manually via the login screen
-          setUser(null)
-        })
-        .finally(() => {
-          setIsLoading(false)
-        })
+      setUser(null)
     }
+    setIsLoading(false)
 
     const unsubscribe = pb.authStore.onChange((token, model) => {
       setUser((model as unknown as User) || null)

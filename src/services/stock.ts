@@ -1,5 +1,5 @@
 import pb from '@/lib/pocketbase/client'
-import type { StockItem } from '@/types/database'
+import type { StockItem, StockType } from '@/types/database'
 
 export const stockService = {
   async getAll(): Promise<StockItem[]> {
@@ -35,6 +35,37 @@ export const stockService = {
     return await pb.collection('stock_items').update<StockItem>(id, data, {
       expand: 'catalog_item_id,technician_id',
     })
+  },
+
+  /**
+   * Busca o registro de estoque de um item no mesmo destino
+   * (estoque geral OU estoque de um técnico específico).
+   * Usado para SOMAR a entrada em vez de duplicar a linha.
+   */
+  async findEntry(
+    catalogItemId: string,
+    stockType: StockType,
+    technicianId?: string,
+  ): Promise<StockItem | null> {
+    const destination = stockType === 'technician' ? `technician_id = "${technicianId || ''}"` : ''
+    const filter = [
+      `catalog_item_id = "${catalogItemId}"`,
+      `stock_type = "${stockType}"`,
+      destination,
+    ]
+      .filter(Boolean)
+      .join(' && ')
+
+    try {
+      const records = await pb.collection('stock_items').getFullList<StockItem>({
+        filter,
+        expand: 'catalog_item_id,technician_id',
+        sort: 'created',
+      })
+      return records[0] || null
+    } catch {
+      return null
+    }
   },
 
   async deductTechnicianStock(
