@@ -25,6 +25,7 @@ import { equipmentsService } from '@/services/equipments'
 import { getServiceTypeLabel, getServiceStatusLabel, equipmentKindNoun } from '@/lib/labels'
 import { validateImageFile, compressImage, type ProcessedImage } from '@/lib/imageCompressor'
 import { PreparationChecklistModal } from '@/components/PreparationChecklistModal'
+import { applyStockDeltas } from '@/lib/stockMovements'
 import {
   buildPreparationTemplate,
   initPreparationChecklist,
@@ -341,6 +342,9 @@ export default function ExecuteService() {
   const handleAddEquipmentItem = (item: UsedItem) => {
     setUsedItems((prev) => [...prev, item])
   }
+
+  // Remoção no formulário é apenas local: o estoque é ajustado pelo DELTA
+  // quando o relatório é salvo (applyStockDeltas), não a cada clique.
 
   // Manipulação de fotos do relatório (captura, compressão e exclusão) vinculando ao equipamento
   const handlePhotoSelect = async (
@@ -659,16 +663,17 @@ export default function ExecuteService() {
       setDeletedPhotos([])
       setNewPhotos([])
 
-      // Deduct items from technician stock automatically
+      // Estoque do técnico: baixa/devolução consciente de DELTA entre o estado
+      // ANTERIOR do relatório e o novo — só peças/produtos, nunca serviços.
+      // Salvar rascunho várias vezes ou reabrir a OS não baixa duas vezes.
       if (order.technician_id) {
-        for (const item of usedItems) {
-          if (item.catalogItemId && item.deductedFromStock) {
-            await stockService.deductTechnicianStock(
-              order.technician_id,
-              item.catalogItemId,
-              item.quantity,
-            )
-          }
+        await applyStockDeltas(order.technician_id, existingReport, usedItems, techStock)
+        // Atualiza o saldo local exibido na tela
+        try {
+          const fresh = await stockService.getByTechnician(order.technician_id)
+          setTechStock(fresh)
+        } catch {
+          /* ignore */
         }
       }
 

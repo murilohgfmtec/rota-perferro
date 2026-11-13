@@ -67,6 +67,8 @@ import {
 } from '@/lib/labels'
 import { useAuth } from '@/contexts/AuthContext'
 import { toast } from 'sonner'
+import { stockService } from '@/services/stock'
+import { returnStockForReport } from '@/lib/stockMovements'
 
 export default function ServiceDetail() {
   const { id } = useParams<{ id: string }>()
@@ -286,6 +288,16 @@ export default function ServiceDetail() {
         total_value: parsedValue,
       })
 
+      // Cancelamento pelo modal de edição também devolve peças ao estoque
+      if (editStatus === 'canceled' && order.status !== 'canceled' && report) {
+        try {
+          const techStock = await stockService.getByTechnician(order.technician_id || '')
+          await returnStockForReport(order.technician_id, report, techStock)
+        } catch (err) {
+          console.error('Erro ao devolver peças ao estoque do técnico:', err)
+        }
+      }
+
       // Recarrega a OS com expand completo
       const freshOrder = await serviceOrdersService.getById(id)
       setOrder(freshOrder)
@@ -329,6 +341,21 @@ export default function ServiceDetail() {
     }
   }
 
+  // Cancelar OS: devolve ao estoque do técnico todas as peças/produtos baixadas
+  // pelo relatório desta OS (só quando entra em "cancelado").
+  const handleCancelOrder = async (newStatus: ServiceOrderStatus) => {
+    if (!order) return { id: order.id, status: newStatus } as ServiceOrder
+    if (newStatus === 'canceled' && order.status !== 'canceled' && report) {
+      try {
+        const techStock = await stockService.getByTechnician(order.technician_id || '')
+        await returnStockForReport(order.technician_id, report, techStock)
+      } catch (err) {
+        console.error('Erro ao devolver peças ao estoque do técnico:', err)
+      }
+    }
+    return serviceOrdersService.update(order.id, { status: newStatus })
+  }
+
   // Excluir Ordem de Serviço
   const handleDeleteOrder = async () => {
     if (!order || !id) return
@@ -339,6 +366,16 @@ export default function ServiceDetail() {
 
     setDeletingOrder(true)
     try {
+      // Devolve ao estoque do técnico as peças/produtos baixadas por esta OS
+      if (order.technician_id && report) {
+        try {
+          const techStock = await stockService.getByTechnician(order.technician_id)
+          await returnStockForReport(order.technician_id, report, techStock)
+        } catch (err) {
+          console.error('Erro ao devolver peças ao estoque do técnico:', err)
+        }
+      }
+
       // Se houver relatório vinculado, apagar o relatório primeiro para integridade
       if (report) {
         await serviceReportsService.delete(report.id)
@@ -382,6 +419,15 @@ export default function ServiceDetail() {
     }
     setSaving(true)
     try {
+      // Cancelamento pela barra de ações também devolve peças ao estoque
+      if (status === 'canceled' && order.status !== 'canceled' && report) {
+        try {
+          const techStock = await stockService.getByTechnician(order.technician_id || '')
+          await returnStockForReport(order.technician_id, report, techStock)
+        } catch (err) {
+          console.error('Erro ao devolver peças ao estoque do técnico:', err)
+        }
+      }
       const updated = await serviceOrdersService.update(id, {
         status,
         technician_id: technicianId || undefined,
