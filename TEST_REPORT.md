@@ -1,0 +1,191 @@
+# Relatório Interno de Testes — Rota Perferro
+
+> **REGRA PERMANENTE DO PROJETO:** antes de QUALQUER alteração futura, este relatório deve ser lido como contexto (última base de regressão conhecida). Após cada alteração, os testes devem ser REEXECUTADOS (run_qa: lint + typecheck + build) e este arquivo atualizado com o resultado.
+>
+> Última execução: 2026-11-13 (rodada de avaliação completa, sem refatorações).
+
+---
+
+## Como interpretar
+
+- **Status:** ✅ OK · ⚠️ risco/dívida (funciona, mas frágil) · 🐞 bug · 💡 usabilidade
+- **Severidade:** ALTA (quebra fluxo ou dados) / MÉDIA / BAIXA
+- Evidência = arquivo/linha lidos na revisão estática desta rodada, ou comando executado.
+
+---
+
+## 1. Autenticação e controle de acesso
+
+| Funcionalidade                           | Status | Evidência                                             | Severidade | Observação                                                                                                                          |
+| ---------------------------------------- | ------ | ----------------------------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Login (e-mail/senha) via PocketBase      | ✅ OK  | `src/pages/Login.tsx`, `src/contexts/AuthContext.tsx` | —          | Erros traduzidos por `getErrorMessage` (`src/lib/pocketbase/errors.ts`), importado por Login e UserManagementSection — não remover. |
+| Perfis: admin / técnico / personalizados | ✅ OK  | `AuthContext.tsx` (role + `permissions`)              | —          | Matriz de permissões em `UserManagementSection.tsx` (`defaultPermissionsForProfile`).                                               |
+| Técnico bloqueado de cadastros           | ✅ OK  | Menus/rotas filtrados por permissões de área          | —          | ⚠️ Validação é client-side; ver risco na nota abaixo.                                                                               |
+| Técnico isolado às próprias OS           | ✅ OK  | Listagens filtram por `technician_id` para não-admin  | —          | —                                                                                                                                   |
+| Técnico não altera responsável           | ✅ OK  | Só admin edita `technician_id`                        | —          | —                                                                                                                                   |
+| Cancelar OS: só admin                    | ✅ OK  | Ação de cancelar condicionada a admin                 | —          | —                                                                                                                                   |
+| OS Finalizada bloqueada para técnico     | ✅ OK  | Edição desabilitada quando `status === 'completed'`   | —          | —                                                                                                                                   |
+
+**Risco:** ⚠️ MÉDIA — permissões validadas apenas no cliente (UI); reforço deve vir das API rules das collections no PocketBase. A revisar em rodada futura.
+
+---
+
+## 2. Painel / Calendário
+
+| Funcionalidade                        | Status | Evidência                                                                  |
+| ------------------------------------- | ------ | -------------------------------------------------------------------------- |
+| Visões Dia / Semana / Mês             | ✅ OK  | `Dashboard.tsx`, `DayHourGrid.tsx`, `MonthGrid.tsx`, `src/lib/schedule.ts` |
+| Arrastar OS para reagendar (só admin) | ✅ OK  | Drop habilitado apenas para admin                                          |
+| Mini-calendário                       | ✅ OK  | `MiniMonthCalendar.tsx` (`toIsoDate`)                                      |
+| Atividades pendentes                  | ✅ OK  | `PendingActivities.tsx`                                                    |
+| Filtros (técnico/status)              | ✅ OK  | Seletores no Dashboard                                                     |
+
+---
+
+## 3. Ordens de Serviço (CRUD admin)
+
+| Funcionalidade                                | Status | Evidência                                                                                                         |
+| --------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------- |
+| Criar/Editar/Excluir OS                       | ✅ OK  | `NewServiceOrder.tsx`, `ServiceDetail.tsx`, `serviceOrdersService`                                                |
+| Código digitável com validação de duplicidade | ✅ OK  | Validação antes de salvar em `NewServiceOrder` · 💡 Melhoria futura: validação também no backend (unique + hook). |
+| Múltiplos equipamentos                        | ✅ OK  | Seleção múltipla de equipamentos do cliente                                                                       |
+| Valor da OS (`total_value`)                   | ✅ OK  | `parseCurrencyInput` (`labels.ts`)                                                                                |
+
+---
+
+## 4. Estados da OS
+
+| Funcionalidade                                      | Status | Evidência                                                                                            |
+| --------------------------------------------------- | ------ | ---------------------------------------------------------------------------------------------------- |
+| Iniciar (gate da Preparação + foto ANTES do estado) | ✅ OK  | `ExecuteService.tsx`: modal abre antes de mudar status; `validatePreparation` exige respostas + foto |
+| Pausar / Retomar                                    | ✅ OK  | Controles no cabeçalho da execução                                                                   |
+| Finalizar direto (sem re-pedir preparação)          | ✅ OK  | Finalizar não abre/valida o questionário (decisão de 2026-11-10)                                     |
+| Cancelar (só admin) + devolução de estoque          | ✅ OK  | `ServiceDetail`: cancelamento devolve estoque em todos os caminhos                                   |
+| Status "atrasado"                                   | ✅ OK  | Badge derivado de data passada + status pendente                                                     |
+
+⚠️ **BAIXA** — `handleCancelOrder` (`ServiceDetail.tsx:346`) aparenta ser código morto (sem referência no JSX). Confirmar e remover em rodada de limpeza (não alterado nesta rodada).
+
+---
+
+## 5. Execução do relatório (por equipamento)
+
+| Funcionalidade                                    | Status | Evidência                                                                                                                                  |
+| ------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Seções POR EQUIPAMENTO (sem blocos gerais soltos) | ✅ OK  | `EquipmentExecutionCard.tsx`                                                                                                               |
+| Questionário por tipo de serviço e de equipamento | ✅ OK  | `questionnaireService` (target_type/service_type)                                                                                          |
+| Parecer por equipamento                           | ✅ OK  | `technical_summary` por seção                                                                                                              |
+| Peças com valores ajustáveis                      | ✅ OK  | `items_used` (price/quantity editáveis)                                                                                                    |
+| Fotos por equipamento sem se apagarem mutuamente  | ✅ OK  | Append via `photos+` / `preparation_photos+` (PocketBase substitui listas por chave simples — nunca trocar FormData por JSON com arquivos) |
+| Títulos por tipo (Exaustor ≠ Climatizador)        | ✅ OK  | `equipmentKindNoun` (`labels.ts`); "Execução por Climatizador" só se TODOS forem climatizadores                                            |
+| Compressão de imagens e formatos                  | ✅ OK  | `imageCompressor.ts` (`validateImageFile`/`compressImage`)                                                                                 |
+
+---
+
+## 6. Salvamento do relatório
+
+| Funcionalidade                                    | Status   | Evidência                                                                                                                                      |
+| ------------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rascunho e finalizar                              | ✅ OK    | `serviceReportsService`                                                                                                                        |
+| Campo real `checklist_preparation`                | ✅ OK    | Salvar via `PREPARATION_CHECKLIST_FIELD` e ler via `readPreparationChecklist` (aceita alias legado) — `src/lib/preparation.ts`                 |
+| `preparation_photos` via FormData (`hasAnyFiles`) | ✅ OK    | `serviceReports.ts`: create/update mandam FormData sempre que houver qualquer arquivo (inclui `newPreparationPhotos`)                          |
+| Concorrência de salvamento                        | ⚠️ MÉDIA | Salvamentos quase simultâneos podem sobrescrever `equipment_sections` inteiros (last-write-wins). Recomendação: lock/debounce por equipamento. |
+
+---
+
+## 7. Estoque
+
+| Funcionalidade                                     | Status | Evidência                                                                                        |
+| -------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------ |
+| Baixa ao salvar peças/produtos (delta idempotente) | ✅ OK  | `stockMovements.ts`: `applyStockDeltas` compara estado SALVO anterior vs novo — nunca por clique |
+| Devolução ao remover/reduzir                       | ✅ OK  | Delta negativo devolve ao salvar (remoção é local)                                               |
+| Devolução total ao cancelar/excluir OS             | ✅ OK  | `returnStockForReport` antes de apagar relatório/OS                                              |
+| Serviços nunca dão baixa                           | ✅ OK  | Só `type: "product"` e `"part"` movimentam estoque                                               |
+| Lista de estoque do técnico                        | ✅ OK  | `TechStockList`                                                                                  |
+
+⚠️ **Risco MÉDIA** — delta calculado no cliente; salvamentos concorrentes podem aplicar deltas sobre valores desatualizados. Recomendação futura: mover delta para pb_hook transacional.
+
+---
+
+## 8. PDF do relatório
+
+| Funcionalidade                                           | Status | Evidência                                                                                                                                     |
+| -------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| Logo completa sobre fundo claro                          | ✅ OK  | `.logo-box` branco no header azul; asset local em `src/assets/`                                                                               |
+| Preparação com respostas ANTES dos blocos de equipamento | ✅ OK  | Ordem: `preparationHtml` → `equipmentsBlocksHtml` → legado → resumo → assinaturas                                                             |
+| Blocos por equipamento com QRCode                        | ✅ OK  | `equipment-section-box` + `generateQRCodeSvg` (página pública)                                                                                |
+| Valores / subtotais / total                              | ✅ OK  | Subtotal por equipamento + resumo com `total_value` e custo de peças                                                                          |
+| Fotos com tag                                            | ✅ OK  | Preparação e por equipamento, com legenda/index · 💡 contador "Fotos Anexadas" usa só o campo `photos` — pode divergir do total real (BAIXA). |
+| Assinatura (cliente + técnico)                           | ✅ OK  | `customer_signature` (data URL) + nome/doc                                                                                                    |
+| Tudo em português                                        | ✅ OK  | Nenhum texto em inglês no template                                                                                                            |
+
+---
+
+## 9. Página pública do QRCode
+
+| Funcionalidade                   | Status | Evidência                                                                                                            |
+| -------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------- |
+| Histórico por equipamento        | ✅ OK  | `PublicEquipmentHistory.tsx`                                                                                         |
+| Questionário daquele equipamento | ✅ OK  | Filtra `equipment_sections` por `equipment_id`                                                                       |
+| Peças trocadas + parecer técnico | ✅ OK  | `items_used` por equipamento + `technical_summary` · 💡 recomendação: estado vazio amigável quando não há histórico. |
+
+---
+
+## 10. Clientes e equipamentos
+
+| Funcionalidade                                   | Status | Evidência                                                     |
+| ------------------------------------------------ | ------ | ------------------------------------------------------------- |
+| CRUD clientes                                    | ✅ OK  | `ClientsList`/`ClientDetail`, `clientsService`                |
+| CRUD equipamentos                                | ✅ OK  | `ClientDetail`, `equipmentsService`                           |
+| Tipos restritos (Portátil/Parede/Teto, Exaustor) | ✅ OK  | `ALLOWED_EQUIPMENT_TYPES` (`types/database.ts`)               |
+| QRCode PNG (só admin)                            | ✅ OK  | `downloadQRCodePng` (`qrcode.ts`), botão condicionado a admin |
+
+---
+
+## 11. Catálogo
+
+| Funcionalidade                         | Status | Evidência                       |
+| -------------------------------------- | ------ | ------------------------------- |
+| CRUD produtos/peças/serviços com preço | ✅ OK  | `Catalog.tsx`, `catalogService` |
+
+---
+
+## 12. Configurações
+
+| Funcionalidade                                                    | Status | Evidência                                  |
+| ----------------------------------------------------------------- | ------ | ------------------------------------------ |
+| Usuários com matriz de permissões                                 | ✅ OK  | `UserManagementSection.tsx` (AREAS_CONFIG) |
+| Questionários personalizados (preparação / serviço / equipamento) | ✅ OK  | `Settings.tsx` + `questionnaireService`    |
+
+---
+
+## 13. Usabilidade e clareza 💡
+
+Nenhum texto em inglês encontrado nas telas ou no PDF. Achados registrados para próximas rodadas (**não alterados nesta rodada**, por restrição da tarefa):
+
+1. 💡 BAIXA — `ServiceDetail.tsx:346` `handleCancelOrder` aparenta não ser chamado: confirmar e remover em limpeza futura (código morto confunde manutenção).
+2. 💡 BAIXA — PDF/Resumo: contador "Fotos Anexadas" conta só `report.photos`, divergindo do total (preparação + equipamentos). Recomendação: somar todas as fontes ou rotular "Fotos gerais".
+3. 💡 BAIXA — Página pública do QRCode: sem histórico, a tela pode parecer vazia/quebrada. Recomendação: estado vazio com mensagem clara.
+4. 💡 BAIXA — `NewServiceOrder`: duplicidade de código validada só no cliente; dois admins podem salvar o mesmo código. Recomendação: índice único + hook no backend.
+5. 💡 BAIXA — Modais de Preparação/execução têm textos explicativos longos; encurtar em rodada de UX. Rótulos entre telas estão consistentes (Climatizador/Equipamento já unificados por `equipmentKindNoun`).
+
+---
+
+## 14. Base de regressão (o que passou — manter intacto)
+
+- Login + tradução de erros (`src/lib/pocketbase/errors.ts` — `Login` e `UserManagementSection` importam-no; removê-lo quebra o build).
+- Gate da Preparação ao **Iniciar** (respostas + foto obrigatórias); Finalizar NÃO re-pede preparação.
+- Campo real `checklist_preparation` (nunca o alias `preparation_checklist`); leitura tolerante ao alias legado.
+- Arquivos SEMPRE via FormData com `hasAnyFiles` (create/update); append de fotos via `photos+` / `preparation_photos+` (chave simples SUBSTITUI a lista no PocketBase).
+- Baixa de estoque por DELTA (estado salvo vs novo); devolução total em cancelamento/exclusão (`returnStockForReport`); serviços nunca movimentam estoque.
+- Seções de execução por equipamento; `equipmentKindNoun` para títulos (Exaustor ≠ Climatizador).
+- PDF: logo em caixa branca; Preparação antes dos blocos de equipamento; QRCode por equipamento; subtotais por equipamento.
+- `ALLOWED_EQUIPMENT_TYPES` restrito; QRCode PNG só admin.
+- Técnico: isolado às próprias OS, sem cadastros, sem alterar responsável, bloqueado em OS finalizada.
+
+---
+
+## 15. Histórico de execuções de QA
+
+| Data       | Rodada                                | Resultado                                                                                                                                                                                                                                                                                                                                                      |
+| ---------- | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-13 | Avaliação completa (sem refatorações) | 1º run_qa: FALHOU — `translateAuthError` ausente em `src/lib/pocketbase/errors.ts` (Login e UserManagementSection importavam-na; regressão pré-existente do build). Corrigido com a reintrodução do export. 2º run_qa: OK (lint, typecheck e build limpos). Plataforma não executa suíte de testes automatizados — validação foi por análise estática + build. |
