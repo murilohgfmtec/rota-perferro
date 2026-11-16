@@ -10,7 +10,9 @@
  * - NUNCA cacheia requisição de outro domínio (o backend fica fora deste worker).
  * - Navegação: rede primeiro; cache apenas quando está offline.
  */
-const CACHE = 'rota-perferro-v2'
+// Trocar o nome a cada publicação: o app instalado descarta o cache antigo no próximo acesso,
+// senão o celular pode abrir com os arquivos da versão anterior.
+const CACHE = 'rota-perferro-v3'
 const SHELL = ['/', '/manifest.json', '/icons/app-icon.svg']
 
 // PNG do aplicativo (base64 -> bytes na entrega)
