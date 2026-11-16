@@ -8,6 +8,7 @@ import Layout from './components/Layout'
 import Dashboard from './pages/Dashboard'
 import ServicesList from './pages/ServicesList'
 import ServiceDetail from './pages/ServiceDetail'
+import ServiceReportPrint from './pages/ServiceReportPrint'
 import NewServiceOrder from './pages/NewServiceOrder'
 import ExecuteService from './pages/ExecuteService'
 import ClientsList from './pages/ClientsList'
@@ -54,6 +55,17 @@ const App = () => (
           {/* Public Routes without layout */}
           <Route path="/login" element={<Login />} />
           <Route path="/public/equipamento/:codeOrId" element={<PublicEquipmentHistory />} />
+
+          {/* Relatório da OS em tela cheia: autenticado, sem o Layout.
+              Fica fora do bloco do Layout para a impressão não pegar menu/sidebar. */}
+          <Route
+            path="/servicos/:id/relatorio"
+            element={
+              <ProtectedRoute requiredArea="service_orders">
+                <ServiceReportPrint />
+              </ProtectedRoute>
+            }
+          />
 
           {/* Protected App Routes wrapped with main layout */}
           <Route

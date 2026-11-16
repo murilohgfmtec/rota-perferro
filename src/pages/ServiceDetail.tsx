@@ -46,7 +46,7 @@ import {
 } from 'lucide-react'
 import { Textarea } from '@/components/ui/textarea'
 import type { ServiceType, ServicePriority, ChecklistItem } from '@/types/database'
-import { generateReportPrintWindow } from '@/lib/pdfReport'
+
 import { PreparationChecklistModal } from '@/components/PreparationChecklistModal'
 import {
   buildPreparationTemplate,
@@ -537,19 +537,16 @@ export default function ServiceDetail() {
     }
   }
 
+  /**
+   * Abre o relatório como rota do app (/servicos/:id/relatorio).
+   *
+   * Antes isto abria uma janela `window.open('', '_blank')`: no celular ela
+   * ficava sem histórico e sem botão de fechar (e sem barra, no app instalado),
+   * prendendo o técnico. Como rota, o voltar é navegação normal.
+   */
   const handlePrintPdf = () => {
     if (!order) return
-    generateReportPrintWindow({
-      order,
-      report,
-      equipments:
-        orderEquipments.length > 0
-          ? orderEquipments
-          : order.expand?.equipment_id
-            ? [order.expand.equipment_id]
-            : [],
-      cliente: order.expand?.client_id,
-    })
+    navigate(`/servicos/${order.id}/relatorio`)
   }
 
   if (loading) {

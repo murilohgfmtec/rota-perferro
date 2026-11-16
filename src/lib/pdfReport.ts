@@ -21,7 +21,20 @@ function escapeHtml(str: string): string {
     .replace(/'/g, '&#039;')
 }
 
-export function generateReportPrintWindow(data: ServiceReportData) {
+/**
+ * Monta o documento HTML completo do relatório (head + estilo + corpo).
+ *
+ * Antes esta função abria uma janela `window.open('', '_blank')` e escrevia
+ * nela. No computador funcionava; no celular a janela nasce sem histórico e
+ * sem botão de fechar — e com o app instalado (PWA) sem barra nenhuma —,
+ * deixando o técnico preso. Agora o HTML é só o conteúdo: quem exibe é a rota
+ * /servicos/:id/relatorio (src/lib/reportDocument.ts escopa o CSS e extrai o
+ * miolo para dentro do app).
+ *
+ * A folha de estilo daqui é a ÚNICA fonte da aparência do relatório (tela e
+ * PDF): alterar aqui muda os dois.
+ */
+export function buildReportDocumentHtml(data: ServiceReportData): string {
   const { order, cliente, report, equipments = [] } = data
 
   const allEquipments: Equipment[] =
@@ -643,12 +656,6 @@ export function generateReportPrintWindow(data: ServiceReportData) {
       </style>
     </head>
     <body>
-      <div class="no-print" style="margin-bottom: 16px; text-align: right;">
-        <button onclick="window.print()" style="background: #81C64D; color: #0f172a; border: none; padding: 10px 20px; font-weight: bold; border-radius: 6px; cursor: pointer; font-size: 14px;">
-          🖨️ Imprimir / Salvar como PDF
-        </button>
-      </div>
-
       <div class="header-bar">
         <div class="logo-box">
           <img src="${logoPerferro}" alt="Perferro Climatizadores" />
@@ -736,9 +743,19 @@ export function generateReportPrintWindow(data: ServiceReportData) {
     </html>
   `
 
-  const printWindow = window.open('', '_blank')
-  if (printWindow) {
-    printWindow.document.write(printContent)
-    printWindow.document.close()
-  }
+  return printContent
+}
+
+/**
+ * Miolo do relatório (conteúdo de <body>, sem head/estilo).
+ *
+ * A rota /servicos/:id/relatorio injeta este HTML na própria página com
+ * dangerouslySetInnerHTML e aplica REPORT_PRINT_CSS (src/lib/reportStyles.ts).
+ * Assim a estrutura do relatório continua tendo UMA fonte — o documento
+ * montado acima — e a tela não reinventa o markup.
+ */
+export function buildReportBodyHtml(data: ServiceReportData): string {
+  const documentHtml = buildReportDocumentHtml(data)
+  const match = documentHtml.match(/<body[^>]*>([\s\S]*)<\/body>/i)
+  return match ? match[1].trim() : documentHtml
 }
