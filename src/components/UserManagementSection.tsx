@@ -2,7 +2,40 @@ import React, { useEffect, useState } from 'react'
 import type { User, UserRole, UserPermissions } from '@/types/database'
 import { usersService } from '@/services/users'
 import { useAuth } from '@/contexts/AuthContext'
-import { translateAuthError } from '@/lib/pocketbase/errors'
+import { extractFieldErrors, translateAuthError } from '@/lib/pocketbase/errors'
+
+// Nome do campo em português — o erro precisa dizer o que corrigir, não "Cannot be blank".
+const FIELD_LABELS: Record<string, string> = {
+  name: 'Nome completo',
+  email: 'E-mail de login',
+  password: 'Senha',
+  passwordConfirm: 'Confirmação de senha',
+  role: 'Nível de acesso',
+  phone: 'Telefone',
+  vehicle: 'Veículo',
+  active: 'Acesso ativo',
+  permissions: 'Permissões',
+}
+
+// Traduz as mensagens de validação do servidor.
+function translateFieldMessage(message: string): string {
+  const msg = message.toLowerCase()
+  if (msg.includes('blank') || msg.includes('required')) return 'não pode ficar em branco'
+  if (msg.includes("don't match") || msg.includes('mismatch')) return 'não confere'
+  if (msg.includes('at least') || msg.includes('min')) return 'é curto demais'
+  if (msg.includes('already') || msg.includes('unique')) return 'já está em uso'
+  if (msg.includes('invalid')) return 'está inválido'
+  return message
+}
+
+// Monta a mensagem do erro dizendo qual campo trouxe problema.
+function describeSaveError(error: unknown): string {
+  const fieldErrors = extractFieldErrors(error)
+  const parts = Object.entries(fieldErrors).map(
+    ([field, message]) => `${FIELD_LABELS[field] ?? field}: ${translateFieldMessage(message)}`,
+  )
+  return parts.join(' · ')
+}
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -303,21 +336,23 @@ export default function UserManagementSection() {
     setSaving(true)
     try {
       if (editingUserId) {
-        // Update
-        const payload: Partial<User> & { password?: string; passwordConfirm?: string } = {
-          name: name.trim(),
-          email: email.trim(),
+        // Envia só o que tem valor: o servidor recusa senha em branco
+        // ("Cannot be blank") e campo vazio apagaria dado bom do usuário.
+        const payload: Record<string, unknown> = {
+          name: trimmedName,
+          email: trimmedEmail,
           role,
-          phone: phone.trim() || undefined,
-          vehicle: vehicle.trim() || undefined,
           active,
           permissions: role === 'admin' ? defaultPermissionsForProfile('admin') : permissions,
         }
-        if (password.trim()) {
-          payload.password = password.trim()
-          payload.passwordConfirm = password.trim()
+        // Telefone e veículo aceitam vazio (serve para apagar o dado), então vão sempre.
+        payload.phone = phone.trim()
+        payload.vehicle = vehicle.trim()
+        if (trimmedPass) {
+          payload.password = trimmedPass
+          payload.passwordConfirm = trimmedPass
         }
-        await usersService.update(editingUserId, payload)
+        await usersService.update(editingUserId, payload as Partial<User>)
         toast.success(`Usuário ${name} atualizado com sucesso!`)
       } else {
         // Create
@@ -338,8 +373,9 @@ export default function UserManagementSection() {
       await loadUsers()
     } catch (err: any) {
       console.error(err)
+      const detail = describeSaveError(err)
       const friendlyMsg = translateAuthError(err, editingUserId ? 'update_user' : 'create_user')
-      toast.error(friendlyMsg)
+      toast.error(detail ? `${friendlyMsg.split(':')[0]}: ${detail}` : friendlyMsg)
     } finally {
       setSaving(false)
     }

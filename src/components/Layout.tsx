@@ -58,7 +58,7 @@ export default function Layout() {
   ]
 
   return (
-    <div className="flex h-screen w-full bg-[#0d131f] text-slate-100 overflow-hidden font-sans">
+    <div className="flex h-[100dvh] w-full bg-[#0d131f] text-slate-100 overflow-hidden font-sans">
       {/* Sidebar Desktop - Spotify modern aesthetic */}
       <aside className="hidden md:flex flex-col w-64 border-r border-slate-800/80 bg-[#121926] p-4 justify-between select-none">
         <div className="space-y-6">
@@ -148,7 +148,10 @@ export default function Layout() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden bg-[#0d131f]">
         {/* Top Header Mobile */}
-        <header className="md:hidden flex items-center justify-between px-4 py-3 bg-[#121926] border-b border-slate-800 z-20">
+        <header
+          className="md:hidden flex items-center justify-between gap-3 px-4 pb-3 bg-[#121926] border-b border-slate-800 z-20 shrink-0"
+          style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)' }}
+        >
           <div className="flex items-center gap-2">
             <img
               src={logoPerferro}
@@ -205,7 +208,10 @@ export default function Layout() {
         )}
 
         {/* Page Content scrollable */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+        <main
+          className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8"
+          style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 1rem)' }}
+        >
           <Outlet />
         </main>
       </div>
