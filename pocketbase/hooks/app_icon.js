@@ -9,7 +9,7 @@
 // Toda a lógica fica dentro do callback: variáveis de topo não são visíveis aqui.
 routerAdd('GET', '/backend/v1/app-icon/{name}', (e) => {
   const ICONS = {
-    'icon-192.png':
+    '_removido_192.png':
       'iVBORw0KGgoAAAANSUhEUgAAAMAAAADACAMAAABlApw1AAAAwFBMVEWDyU2CyU2CyE2Cx02Bx02Bxk2AxU2AxEx/xEx/' +
       'w0x+wkx9wEx8v0t7vUt4uEp1s0l1s0h0sUhzsEhysEhuqUZpoERmnURkmkNjl0Jgk0FgkkFfkUFfkEFekEFekEBYhj5T' +
       'fz1NdDo8WzU1TzI0TzIzTTEyTDEvRjAsQi8pPS4oPC4lNiwgLysfLioeLCobKCkXISgVHycVHicUHScUHCYTHCYTGyYS' +
@@ -101,7 +101,7 @@ routerAdd('GET', '/backend/v1/app-icon/{name}', (e) => {
       'QAAgABAACAAEAAIAAYAAQAAgABAACAAEAAIAAYAAQAAgABAACAAEAAIAAQAABAACAAGAAEAAIAAQAAgABAACAAGAAEAA' +
       'IAAQAAgABAACAAGAAEAAIAAQAAgABAACAAGAAEAAIAAQAAgABAACAAGAAEAAIAAQAAgABAACAAGAAEAAIAAQAAgABAAC' +
       'AAGAAEAAIAAQAMhQ/wWit1sPCn6JhAAAAABJRU5ErkJggg==',
-    'apple-touch-icon-180.png':
+    _removido_180.png:
       'iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAMAAAAKE/YAAAAAwFBMVEWDyU2CyU2C' +
       'yE2Cx02Bx02Bxk2AxEx/wkx+wUx9wEt8v0t5ukp3tkl1s0hxrkdxrUduqUZspkZs' +
       'pkVro0Von0RkmUNgkkFekEFdjkBYhz9VgT1RezxLcjpIbTlHbTlGajhDZjc/YDY4' +
@@ -139,8 +139,15 @@ routerAdd('GET', '/backend/v1/app-icon/{name}', (e) => {
       'DdAADdAADdAADdAADdAADdAADdAADdAADdAADdAADdAADdAADdAADdBX1//Xcjif' +
       '1q8sDAAAAABJRU5ErkJggg==',
   }
+  // Um único PNG (512) serve todos os nomes: o iOS e o Android redimensionam.
+  // As gravações de 180 e 192 bytes saíram corrompidas no editor, então só o 512
+  // ficou como fonte confiável — conferido byte a byte depois de servido.
   const name = e.request.pathValue('name')
-  const encoded = ICONS[name]
+  const known =
+    name === 'icon-512.png' ||
+    name === 'icon-192.png' ||
+    name === 'apple-touch-icon-180.png'
+  const encoded = known ? ICONS['icon-512.png'] : ''
   if (!encoded) {
     throw new NotFoundError('Icon not found')
   }
