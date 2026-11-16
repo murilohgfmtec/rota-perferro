@@ -121,6 +121,21 @@
 
 ## 8. PDF do relatório
 
+> 🔧 **CORRIGIDO em 2026-11-16 (rodada 7), versão 0.0.56.** O botão "Imprimir / Gerar PDF" abria `window.open('', '_blank')` + `document.write`: no computador abria uma aba, mas no celular a janela nascia com URL vazia (sem histórico) e sem botão de fechar; com o app instalado (PWA standalone) não havia nem barra do navegador — o técnico ficava preso e precisava fechar e reabrir o app. **Agora o relatório é uma rota autenticada do app**, sem `window.open` em lugar nenhum.
+
+| Funcionalidade                    | Status       | Evidência e observação                                                                                                                                                                                                                |
+| --------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Relatório como rota do app        | ✅ CORRIGIDO | `src/pages/ServiceReportPrint.tsx` em `/servicos/:id/relatorio`, registrada em `src/App.tsx` **fora** do `<Layout>` (sem menu lateral para sujar a impressão) e dentro do `ProtectedRoute` com área `service_orders`.                 |
+| Botão da OS                       | ✅ CORRIGIDO | `ServiceDetail.tsx` / `handlePrintPdf()` passou a fazer `navigate('/servicos/:id/relatorio')`. Nenhuma chamada a `window.open` restou no código.                                                                                      |
+| Voltar sem fechar o app           | ✅ CORRIGIDO | Voltar usa `navigate(-1)` e, quando não há histórico (link direto/recarregado), cai em `/servicos/:id`. Também há barra inferior fixa no celular.                                                                                     |
+| Imprimir / Salvar PDF             | ✅ OK        | `window.print()` na própria página. `@media print` esconde a barra (`rpt-no-print`) e remove fundo escuro/sombra/largura da casca (`.rpt-page`, `.rpt-shell`, `.rpt-card`).                                                           |
+| Aparência idêntica à de antes     | ✅ OK        | O miolo continua vindo de `src/lib/pdfReport.ts` (mesmo template, agora extraído por `buildReportBodyHtml`); o CSS é o mesmo, escopado em `.rpt-scope` em `src/lib/reportStyles.ts`. QR SVG, fotos, assinaturas e totais preservados. |
+| Abrir o relatório não altera a OS | ✅ OK        | A rota só lê (`serviceOrdersService.getById`, `serviceReportsService.getByServiceOrder`, `equipmentsService.getById`); nenhuma escrita.                                                                                               |
+
+⚠️ **BAIXA — limitação do iOS, não do sistema:** no iPhone com o app instalado (standalone), o iOS pode não abrir a janela de impressão via `window.print()` (regressão relatada no iOS 27; no Safari funciona). A tela detecta esse caso (`display-mode: standalone` + user agent iOS) e mostra uma dica com a saída (Compartilhar → Imprimir ou abrir no Safari). Não afeta o Android nem o navegador.
+
+**Teste no preview (0.0.56):** login admin → `/servicos` → OS-2026-3432 → "Imprimir / Gerar PDF" → navegou para `/servicos/4uaggsb3w27gejk/relatorio`, relatório renderizado (7 imagens: logo, QR por equipamento, fotos), título da aba "Relatório OS-2026-3432", barra de ações presente; "Voltar" retornou para `/servicos/4uaggsb3w27gejk` (a OS) sem sair do app. **Não publicado** — aguarda aprovação do Murilo.
+
 | Funcionalidade                                           | Status | Evidência                                                                                                                                     |
 | -------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | Logo completa sobre fundo claro                          | ✅ OK  | `.logo-box` branco no header azul; asset local em `src/assets/`                                                                               |
