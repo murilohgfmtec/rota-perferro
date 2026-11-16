@@ -2,7 +2,7 @@
 
 > **REGRA PERMANENTE DO PROJETO:** antes de QUALQUER alteração futura, este relatório deve ser lido como contexto (última base de regressão conhecida). Após cada alteração, os testes devem ser REEXECUTADOS (run_qa: lint + typecheck + build) e este arquivo atualizado com o resultado.
 >
-> Última execução: 2026-11-16 (rodada 5 — aplicativo instalável no celular / PWA).
+> Última execução: 2026-11-16 (rodada 6 — correção ao salvar usuário e área segura no celular).
 
 ---
 
@@ -233,10 +233,23 @@ Nenhum texto em inglês encontrado nas telas ou no PDF. Achados registrados para
 
 ---
 
-## 16. Histórico de execuções de QA
+## 16. Correções da rodada 6 (2026-11-16)
+
+| Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "Não foi possível atualizar o usuário: Cannot be blank."         | ✅ CORRIGIDO | O servidor recusa `password` enviado vazio (`validation_required` → "Cannot be blank."), confirmado por teste direto na API. O envio agora **omite** senha e confirmação quando o campo está em branco, e manda telefone/veículo sempre como texto (permite apagar o dado). Arquivo: `src/components/UserManagementSection.tsx`. |
+| Mensagem de erro não dizia o campo                               | ✅ CORRIGIDO | `describeSaveError` traduz o erro de validação e nomeia o campo: "Senha: não pode ficar em branco". Dicionário `FIELD_LABELS` em `UserManagementSection.tsx`.                                                                                                                                                                    |
+| Cabeçalho do app sobrepunha a barra do celular (bateria/relógio) | ✅ CORRIGIDO | `index.html` usa `viewport-fit=cover`, mas o cabeçalho não reservava a área segura. O `header` do celular recebeu `paddingTop: env(safe-area-inset-top)`, a altura passou a `100dvh` e o `main` reserva `env(safe-area-inset-bottom)`. Arquivo: `src/components/Layout.tsx`.                                                     |
+
+⚠️ **BAIXA** — não foi possível reproduzir o erro de usuário pela tela no preview (o fluxo salvou normalmente lá). A causa foi confirmada por chamada direta à API do backend de produção. A nova mensagem nomeia o campo caso outro apareça.
+
+---
+
+## 17. Histórico de execuções de QA
 
 | Data       | Rodada                                              | Resultado                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ---------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-16 | Rodada 6 — salvar usuário + área segura             | QA OK na versão 0.0.53 (lint, typecheck e build limpos). Testado no preview: editar o próprio usuário sem senha → salvou sem erro. Correção do cabeçalho aplicada com `env(safe-area-inset-top)`. ⚠️ Aguarda publicação para chegar à produção.                                                                                                                                                                                                                                                                           |
 | 2026-11-16 | Rodada 5 — PWA (aplicativo instalável no celular)   | QA OK na versão 0.0.51 (lint, typecheck e build limpos). Manifest, ícones (SVG + PNG servidos pelo worker) e service worker conferidos no preview: 200 com `image/png`/`image/svg+xml`/`application/json`, worker registrado com scope `/` e controller ativo. Testado com login real: painel e estoque carregando. ⚠️ Não publicado — aguarda aprovação do Murilo.                                                                                                                                                       |
 | 2026-11-13 | Rodada 4 — bugs catálogo/estoque (bugs 1-4 + extra) | QA OK (lint, typecheck, build limpos) na versão 0.0.44. Migration 0018 aplicada (campo `active` + índices únicos + consolidação de duplicados). Removeu o autologin com credenciais do `AuthContext`. Testado no preview: login manual OK, editar catálogo OK, exclusão bloqueada por vínculo OK, 8+2=10 em uma linha OK, editar saldo OK, excluir linha OK. ⚠️ Não publicado — aguarda aprovação do Murilo. ⚠️ A senha de admin que estava no bundle público deve ser trocada (ela ficou exposta em versões anteriores). |
 | 2026-11-13 | Avaliação completa (sem refatorações)               | 1º run_qa: FALHOU — `translateAuthError` ausente em `src/lib/pocketbase/errors.ts` (Login e UserManagementSection importavam-na; regressão pré-existente do build). Corrigido com a reintrodução do export. 2º run_qa: OK (lint, typecheck e build limpos). Plataforma não executa suíte de testes automatizados — validação foi por análise estática + build.                                                                                                                                                            |
