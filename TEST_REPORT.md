@@ -2,7 +2,7 @@
 
 > **REGRA PERMANENTE DO PROJETO:** antes de QUALQUER alteração futura, este relatório deve ser lido como contexto (última base de regressão conhecida). Após cada alteração, os testes devem ser REEXECUTADOS (run_qa: lint + typecheck + build) e este arquivo atualizado com o resultado.
 >
-> Última execução: 2026-11-13 (rodada 4 — correção dos bugs de catálogo e estoque + remoção do autologin).
+> Última execução: 2026-11-16 (rodada 5 — aplicativo instalável no celular / PWA).
 
 ---
 
@@ -209,9 +209,34 @@ Nenhum texto em inglês encontrado nas telas ou no PDF. Achados registrados para
 
 ---
 
-## 15. Histórico de execuções de QA
+## 15. Aplicativo instalável no celular (PWA)
+
+> 🔧 **IMPLEMENTADO em 2026-11-16 (rodada 5), versão 0.0.51.** Nada de regra de negócio foi alterado.
+
+| Funcionalidade              | Status | Evidência                                                                                                                                                                    |
+| --------------------------- | ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Manifest do aplicativo      | ✅ OK  | `public/manifest.json` — name, short_name, start_url `/`, scope `/`, display `standalone`, `theme_color #121926`, `background_color #0d131f`, atalhos para `/servicos` e `/` |
+| Instalação no Android       | ✅ OK  | ícones `192x192` e `512x512` PNG + `512x512` maskable; Chrome exige 192 e 512 para instalar                                                                                  |
+| Instalação no iPhone        | ✅ OK  | `<link rel="apple-touch-icon" sizes="180x180">` + `apple-mobile-web-app-capable`; iOS 16.4–18 exige `display: standalone` (presente)                                         |
+| Ícone vetorial              | ✅ OK  | `public/icons/app-icon.svg` (texto puro), declarado como `any` e `maskable`                                                                                                  |
+| Ícones PNG                  | ✅ OK  | servidos por `public/sw.js` a partir de base64 (ver nota abaixo) — `GET /icons/icon-192.png` devolve 200 `image/png` 1423 bytes                                              |
+| Service worker              | ✅ OK  | `public/sw.js`, registrado em `src/lib/pwa.ts` via `src/main.tsx`; verificado no Chrome: `scope=/`, `controller` ativo                                                       |
+| Cache offline               | ✅ OK  | navegação em rede-primeiro com queda para o shell; estáticos em cache-primeiro                                                                                               |
+| Dados nunca em cache        | ✅ OK  | `/api` e `/backend` e requisições de outro domínio saem do worker; nenhum dado de cliente fica no cache                                                                      |
+| Botão "Instalar aplicativo" | ✅ OK  | `src/components/InstallAppButton.tsx` no menu lateral (desktop) e no menu do celular; abre o convite nativo ou mostra o passo a passo no iPhone                              |
+| Dispensa do convite         | ✅ OK  | "Não mostrar novamente" grava `rota.pwa.install-dismissed` no `localStorage`                                                                                                 |
+| Sessão e telas com dados    | ✅ OK  | login, painel e `/estoques` conferidos no preview com o worker ativo                                                                                                         |
+
+**Nota técnica (limite da ferramenta):** o editor deste projeto grava apenas arquivo de texto e **remove qualquer conteúdo com prefixo `data:`** (testado: o valor chegou vazio no arquivo servido). Por isso os PNG do aplicativo não podem ser arquivos soltos nem data URL no manifest: ficam em base64 dentro de `public/sw.js` e são entregues como `image/png`. Ao trocar o ícone no futuro, troque o SVG `public/icons/app-icon.svg` (é o principal) e, se quiser trocar o PNG do Android, atualize os blocos `PNG_ICONS` do `sw.js` e suba a versão do `CACHE`.
+
+⚠️ **BAIXA** — o convite nativo de instalação (`beforeinstallprompt`) depende do navegador e de heurística de uso (tempo na página e uma interação); não é possível disparar por teste automatizado. O caminho por menu do navegador continua funcionando em qualquer caso.
+
+---
+
+## 16. Histórico de execuções de QA
 
 | Data       | Rodada                                              | Resultado                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ---------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-16 | Rodada 5 — PWA (aplicativo instalável no celular)   | QA OK na versão 0.0.51 (lint, typecheck e build limpos). Manifest, ícones (SVG + PNG servidos pelo worker) e service worker conferidos no preview: 200 com `image/png`/`image/svg+xml`/`application/json`, worker registrado com scope `/` e controller ativo. Testado com login real: painel e estoque carregando. ⚠️ Não publicado — aguarda aprovação do Murilo.                                                                                                                                                       |
 | 2026-11-13 | Rodada 4 — bugs catálogo/estoque (bugs 1-4 + extra) | QA OK (lint, typecheck, build limpos) na versão 0.0.44. Migration 0018 aplicada (campo `active` + índices únicos + consolidação de duplicados). Removeu o autologin com credenciais do `AuthContext`. Testado no preview: login manual OK, editar catálogo OK, exclusão bloqueada por vínculo OK, 8+2=10 em uma linha OK, editar saldo OK, excluir linha OK. ⚠️ Não publicado — aguarda aprovação do Murilo. ⚠️ A senha de admin que estava no bundle público deve ser trocada (ela ficou exposta em versões anteriores). |
 | 2026-11-13 | Avaliação completa (sem refatorações)               | 1º run_qa: FALHOU — `translateAuthError` ausente em `src/lib/pocketbase/errors.ts` (Login e UserManagementSection importavam-na; regressão pré-existente do build). Corrigido com a reintrodução do export. 2º run_qa: OK (lint, typecheck e build limpos). Plataforma não executa suíte de testes automatizados — validação foi por análise estática + build.                                                                                                                                                            |
