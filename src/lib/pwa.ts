@@ -11,8 +11,8 @@ export function isStandalone(): boolean {
 
 /**
  * Registra o service worker que deixa o app funcionar com internet ruim
- * e depois de instalado no celular. Falha em silêncio: sem ele o sistema
- * continua funcionando online normalmente.
+ * e após a instalação no celular. Falha em silêncio: o sistema continua
+ * funcionando online normalmente.
  */
 export function registerServiceWorker(): void {
   if (typeof window === 'undefined') return
