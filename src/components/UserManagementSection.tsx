@@ -295,13 +295,18 @@ export default function UserManagementSection() {
       return
     }
 
-    // Verificação de e-mail já existente entre os usuários carregados
-    const emailConflict = users.find(
-      (u) => u.email.toLowerCase() === trimmedEmail.toLowerCase() && u.id !== editingUserId,
-    )
+    // Verificação de e-mail já existente entre os usuários carregados.
+    // Alguns registros vêm sem e-mail (usuário criado antes do campo ou sem permissão
+    // de ver o e-mail no servidor): sem o `?? ''` a comparação estourava
+    // "Cannot read properties of undefined (reading 'toLowerCase')" e travava o salvamento.
+    const emailConflict = users.find((u) => {
+      if (u.id === editingUserId) return false
+      const otherEmail = (u.email ?? '').trim().toLowerCase()
+      return otherEmail !== '' && otherEmail === trimmedEmail.toLowerCase()
+    })
     if (emailConflict) {
       toast.error(
-        `O e-mail "${trimmedEmail}" já está cadastrado para o usuário "${emailConflict.name}".`,
+        `O e-mail "${trimmedEmail}" já está cadastrado para o usuário "${emailConflict.name || 'sem nome'}".`,
       )
       return
     }
