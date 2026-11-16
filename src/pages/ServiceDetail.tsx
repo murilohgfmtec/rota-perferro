@@ -635,20 +635,21 @@ export default function ServiceDetail() {
       {/* Main OS Header Card */}
       <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-800">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="font-mono text-base font-extrabold text-[#81C64D]">
+          <div className="space-y-2 min-w-0">
+            {/* flex-wrap: no celular o valor desce para a linha de baixo em vez de ser espremido */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono text-base font-extrabold text-[#81C64D] whitespace-nowrap shrink-0">
                 {order.order_number}
               </span>
-              <Badge className="bg-[#314366] text-white border-0 text-xs uppercase font-semibold">
+              <Badge className="bg-[#314366] text-white border-0 text-xs uppercase font-semibold whitespace-nowrap shrink-0">
                 {getServiceTypeLabel(order.service_type)}
               </Badge>
-              <Badge className={getServiceStatusBadgeClass(status)}>
+              <Badge className={`${getServiceStatusBadgeClass(status)} whitespace-nowrap shrink-0`}>
                 {getServiceStatusLabel(status).toUpperCase()}
               </Badge>
               {/* Valor da OS definido pelo administrador */}
               {order.total_value !== undefined && order.total_value !== null && (
-                <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#81C64D]/15 border border-[#81C64D]/30">
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#81C64D]/15 border border-[#81C64D]/30 whitespace-nowrap shrink-0">
                   <span className="text-[10px] text-slate-300">Valor da OS:</span>
                   <span className="font-mono text-xs font-bold text-[#81C64D]">
                     {formatCurrency(order.total_value)}
@@ -657,7 +658,7 @@ export default function ServiceDetail() {
               )}
               {/* Custo total calculado de peças do relatório, se houver */}
               {report?.items_used && report.items_used.length > 0 && (
-                <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-slate-800 border border-slate-700">
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 whitespace-nowrap shrink-0">
                   <span className="text-[10px] text-slate-400">Peças/Serviços:</span>
                   <span className="font-mono text-xs font-semibold text-slate-200">
                     {formatCurrency(
@@ -670,7 +671,7 @@ export default function ServiceDetail() {
                 </div>
               )}
             </div>
-            <h1 className="text-xl font-bold text-white">{order.title}</h1>
+            <h1 className="text-lg sm:text-xl font-bold text-white break-words">{order.title}</h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
