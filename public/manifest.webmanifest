@@ -1,0 +1,43 @@
+{
+  "id": "/",
+  "name": "Rota Perferro — Gestão de Campo",
+  "short_name": "Rota Perferro",
+  "description": "Ordens de serviço, clientes, equipamentos e estoque da equipe de campo.",
+  "lang": "pt-BR",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "background_color": "#0d131f",
+  "theme_color": "#121926",
+  "categories": ["business", "productivity"],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "/icons/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Ordens de Serviço",
+      "short_name": "Serviços",
+      "url": "/servicos"
+    },
+    {
+      "name": "Painel e Calendário",
+      "short_name": "Painel",
+      "url": "/"
+    }
+  ]
+}

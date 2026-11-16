@@ -104,6 +104,18 @@
       sans-serif;
   }
 
+  /* Modo aplicativo (PWA instalado no celular): respeita a área segura do aparelho */
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+
+  @media (display-mode: standalone) {
+    body {
+      -webkit-tap-highlight-color: transparent;
+    }
+  }
+
   /* NEVER REMOVE THIS */
   section[aria-label='Notifications alt+T'] {
     padding: 0 !important;

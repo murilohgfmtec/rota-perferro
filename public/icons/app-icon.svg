@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Rota Perferro">
+  <rect width="512" height="512" fill="#121926"/>
+  <g transform="translate(256 256)">
+    <g fill="#81C64D">
+      <g id="b">
+        <path d="M0 -46 C 26 -78 74 -104 96 -152 C 116 -196 92 -238 54 -228 C 20 -219 2 -178 0 -128 Z"/>
+      </g>
+      <use href="#b" transform="rotate(90)"/>
+      <use href="#b" transform="rotate(180)"/>
+      <use href="#b" transform="rotate(270)"/>
+    </g>
+    <g fill="#9CD968" opacity="0.55">
+      <g id="h">
+        <path d="M0 -46 C 10 -58 22 -70 34 -84 C 20 -96 8 -104 0 -110 Z"/>
+      </g>
+      <use href="#h" transform="rotate(90)"/>
+      <use href="#h" transform="rotate(180)"/>
+      <use href="#h" transform="rotate(270)"/>
+    </g>
+    <circle r="40" fill="#121926"/>
+    <circle r="30" fill="#81C64D"/>
+    <circle r="13" fill="#121926" opacity="0.55"/>
+  </g>
+</svg>

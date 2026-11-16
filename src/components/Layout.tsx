@@ -19,6 +19,7 @@ import { useState } from 'react'
 import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import InstallAppButton from '@/components/InstallAppButton'
 import { toast } from 'sonner'
 
 export default function Layout() {
@@ -131,6 +132,7 @@ export default function Layout() {
 
         {/* Bottom actions */}
         <div className="space-y-2 pt-4 border-t border-slate-800/80">
+          <InstallAppButton />
           <Button
             variant="ghost"
             size="sm"
@@ -187,6 +189,7 @@ export default function Layout() {
                 </NavLink>
               )
             })}
+            <InstallAppButton compact />
             <div className="pt-2 border-t border-slate-800 flex justify-between items-center">
               <span className="text-xs text-slate-400">{user?.name}</span>
               <Button
