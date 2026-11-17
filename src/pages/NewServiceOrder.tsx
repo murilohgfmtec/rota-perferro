@@ -85,6 +85,17 @@ export default function NewServiceOrder() {
         setEquipments(e)
         setTechnicians(t)
         if (c.length > 0) setClientId(c[0].id)
+
+        // Rascunho restaurado pode apontar para equipamento excluído ou de outro
+        // cliente (o técnico trocou de cliente e saiu sem salvar). Descarta o que
+        // não existe mais e realinha o cliente ao dono dos equipamentos marcados,
+        // senão a OS sairia com equipamento de um cliente e cabeçalho de outro.
+        const draft = readDraftSelection().filter((id) => e.some((eq) => eq.id === id))
+        if (draft.length > 0) {
+          const owner = e.find((eq) => eq.id === draft[0])?.client_id
+          if (owner && c.some((cl) => cl.id === owner)) setClientId(owner)
+          setSelectedEquipmentIds(draft)
+        }
       } catch (err) {
         toast.error('Erro ao carregar dados auxiliares.')
       } finally {
@@ -683,7 +694,7 @@ export default function NewServiceOrder() {
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Criar Ordem de Serviço'}
             </Button>
             {selectedEquipmentIds.length === 0 && (
-              <span className="text-[11px] text-slate-500">Selecione ao menos 1 equipamento</span>
+              <span className="text-[11px] text-amber-400">Selecione ao menos um equipamento</span>
             )}
           </div>
         </form>

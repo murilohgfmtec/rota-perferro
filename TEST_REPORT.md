@@ -48,7 +48,7 @@
 | --------------------------------------------- | ------ | ----------------------------------------------------------------------------------------------------------------- |
 | Criar/Editar/Excluir OS                       | ✅ OK  | `NewServiceOrder.tsx`, `ServiceDetail.tsx`, `serviceOrdersService`                                                |
 | Código digitável com validação de duplicidade | ✅ OK  | Validação antes de salvar em `NewServiceOrder` · 💡 Melhoria futura: validação também no backend (unique + hook). |
-| Múltiplos equipamentos                        | ✅ OK  | Seleção múltipla de equipamentos do cliente                                                                       |
+| Múltiplos equipamentos                        | ✅ OK  | `button[role=checkbox]` por linha, 268x44 px no celular; 2 grava 2 e 3 grava 3 (rodada 9)                         |
 | Valor da OS (`total_value`)                   | ✅ OK  | `parseCurrencyInput` (`labels.ts`)                                                                                |
 
 ---
@@ -141,7 +141,7 @@
 | Logo completa sobre fundo claro                          | ✅ OK  | `.logo-box` branco no header azul; asset local em `src/assets/`                                                                               |
 | Preparação com respostas ANTES dos blocos de equipamento | ✅ OK  | Ordem: `preparationHtml` → `equipmentsBlocksHtml` → legado → resumo → assinaturas                                                             |
 | Blocos por equipamento com QRCode                        | ✅ OK  | `equipment-section-box` + `generateQRCodeSvg` (página pública)                                                                                |
-| Valores / subtotais / total                              | ✅ OK  | Subtotal por equipamento + resumo com `total_value` e custo de peças                                                                          |
+| Valores / subtotais / total                              | ✅ OK  | Total único = `total_value` + peças (`VALOR TOTAL DO SERVIÇO`); confirmado R$ 2.320,00 para OS 320 + peças 2.000                              |
 | Fotos com tag                                            | ✅ OK  | Preparação e por equipamento, com legenda/index · 💡 contador "Fotos Anexadas" usa só o campo `photos` — pode divergir do total real (BAIXA). |
 | Assinatura (cliente + técnico)                           | ✅ OK  | `customer_signature` (data URL) + nome/doc                                                                                                    |
 | Tudo em português                                        | ✅ OK  | Nenhum texto em inglês no template                                                                                                            |
