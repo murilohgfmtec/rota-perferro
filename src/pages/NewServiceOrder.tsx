@@ -15,6 +15,25 @@ import { Badge } from '@/components/ui/badge'
 import { toast } from 'sonner'
 import { parseCurrencyInput } from '@/lib/labels'
 
+// Limite de equipamentos por OS (regra combinada com o cliente)
+const MAX_SELECT = 50
+
+// Rascunho da seleção: sobrevive a remontagem da tela e a um recarregamento
+// acidental no celular. Antes, qualquer remontagem do componente (troca de rota,
+// HMR, re-render do guard de permissão) zerava selectedEquipmentIds e o técnico
+// perdia o que já tinha marcado — parte do "gravou 0 e 0 equipamentos".
+const DRAFT_KEY = 'rota-perferro:nova-os:equipamentos'
+
+function readDraftSelection(): string[] {
+  try {
+    const raw = sessionStorage.getItem(DRAFT_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 export default function NewServiceOrder() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -41,7 +60,7 @@ export default function NewServiceOrder() {
   const [numberDuplicateError, setNumberDuplicateError] = useState<string | null>(null)
   const [title, setTitle] = useState('')
   const [clientId, setClientId] = useState('')
-  const [selectedEquipmentIds, setSelectedEquipmentIds] = useState<string[]>([])
+  const [selectedEquipmentIds, setSelectedEquipmentIds] = useState<string[]>(readDraftSelection)
   const [equipmentSearch, setEquipmentSearch] = useState('')
   const [isEquipmentDropdownOpen, setIsEquipmentDropdownOpen] = useState(false)
   const [technicianId, setTechnicianId] = useState(isAdmin ? '' : user?.id || '')
@@ -90,10 +109,25 @@ export default function NewServiceOrder() {
     )
   })
 
+  // Grava a seleção a cada mudança (e limpa o rascunho quando fica vazia)
+  useEffect(() => {
+    try {
+      if (selectedEquipmentIds.length > 0) {
+        sessionStorage.setItem(DRAFT_KEY, JSON.stringify(selectedEquipmentIds))
+      } else {
+        sessionStorage.removeItem(DRAFT_KEY)
+      }
+    } catch {
+      // sessionStorage indisponível (modo privado): seguir sem rascunho
+    }
+  }, [selectedEquipmentIds])
+
   const toggleEquipment = (eqId: string) => {
-    setSelectedEquipmentIds((prev) =>
-      prev.includes(eqId) ? prev.filter((id) => id !== eqId) : [...prev, eqId],
-    )
+    setSelectedEquipmentIds((prev) => {
+      if (prev.includes(eqId)) return prev.filter((id) => id !== eqId)
+      if (prev.length >= MAX_SELECT) return prev
+      return [...prev, eqId]
+    })
   }
 
   const removeEquipment = (eqId: string) => {
@@ -101,7 +135,10 @@ export default function NewServiceOrder() {
   }
 
   const selectAllClientEquipments = () => {
-    const allIds = clientEquipments.map((e) => e.id)
+    const allIds = clientEquipments.slice(0, MAX_SELECT).map((e) => e.id)
+    if (clientEquipments.length > MAX_SELECT) {
+      toast.warning(`Selecionados os ${MAX_SELECT} primeiros equipamentos (limite por OS).`)
+    }
     setSelectedEquipmentIds(allIds)
   }
 
@@ -117,6 +154,14 @@ export default function NewServiceOrder() {
     }
     if (!clientId) {
       toast.error('Selecione um cliente.')
+      return
+    }
+    if (selectedEquipmentIds.length === 0) {
+      toast.error('Selecione pelo menos um equipamento para criar a OS.')
+      return
+    }
+    if (selectedEquipmentIds.length > MAX_SELECT) {
+      toast.error(`Uma OS aceita no máximo ${MAX_SELECT} equipamentos.`)
       return
     }
     const trimmedCustomNumber = customOrderNumber.trim()
@@ -171,6 +216,13 @@ export default function NewServiceOrder() {
         description,
         total_value: parsedValue,
       })
+
+      // OS criada: o rascunho da seleção não serve mais
+      try {
+        sessionStorage.removeItem(DRAFT_KEY)
+      } catch {
+        // sem sessionStorage: nada a limpar
+      }
 
       toast.success(
         `Ordem ${orderNumber} criada com sucesso! (${selectedEquipmentIds.length} equipamento(s))`,
@@ -423,27 +475,36 @@ export default function NewServiceOrder() {
                   ) : (
                     filteredEquipments.map((eq) => {
                       const isSelected = selectedEquipmentIds.includes(eq.id)
+                      // Linha é <button type="button"> de verdade: antes era uma <div>
+                      // com onClick e, sem largura/altura garantidas por layout, a área
+                      // clicável colapsava (linhas de 10x10 px) e o clique ora acertava
+                      // um filho, ora nada. Como button, a área é a linha inteira e o
+                      // teclado também funciona.
                       return (
-                        <div
+                        <button
                           key={eq.id}
+                          type="button"
+                          role="checkbox"
+                          aria-checked={isSelected}
+                          aria-label={`${eq.code} ${eq.name}`}
                           onClick={() => toggleEquipment(eq.id)}
-                          className={`flex items-center justify-between p-2 rounded-md text-xs cursor-pointer transition-colors ${
+                          className={`w-full min-h-[44px] flex items-stretch justify-between gap-2 px-2 py-2 rounded-md text-xs text-left cursor-pointer transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81C64D] ${
                             isSelected
                               ? 'bg-[#81C64D]/20 border border-[#81C64D]/40 text-white'
                               : 'hover:bg-slate-800/80 text-slate-300 border border-transparent'
                           }`}
                         >
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <div
-                              className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                          <span className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <span
+                              className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border pointer-events-none ${
                                 isSelected
                                   ? 'bg-[#81C64D] border-[#81C64D] text-[#121926]'
                                   : 'border-slate-600 bg-slate-900'
                               }`}
                             >
                               {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                            </div>
-                            <div className="truncate">
+                            </span>
+                            <span className="truncate pointer-events-none">
                               <span className="font-mono font-bold text-[#81C64D] mr-2">
                                 {eq.code}
                               </span>
@@ -453,13 +514,13 @@ export default function NewServiceOrder() {
                                   • {eq.location_area}
                                 </span>
                               )}
-                            </div>
-                          </div>
+                            </span>
+                          </span>
 
-                          <span className="text-[10px] text-slate-400 shrink-0 ml-2">
+                          <span className="text-[10px] text-slate-400 shrink-0 self-center pointer-events-none">
                             {eq.brand || eq.type || ''}
                           </span>
-                        </div>
+                        </button>
                       )
                     })
                   )}
@@ -611,11 +672,19 @@ export default function NewServiceOrder() {
             </Button>
             <Button
               type="submit"
-              disabled={submitting}
-              className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 px-6"
+              disabled={submitting || selectedEquipmentIds.length === 0}
+              title={
+                selectedEquipmentIds.length === 0
+                  ? 'Selecione pelo menos um equipamento para criar a OS'
+                  : undefined
+              }
+              className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 px-6 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Criar Ordem de Serviço'}
             </Button>
+            {selectedEquipmentIds.length === 0 && (
+              <span className="text-[11px] text-slate-500">Selecione ao menos 1 equipamento</span>
+            )}
           </div>
         </form>
       </div>

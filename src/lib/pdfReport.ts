@@ -465,17 +465,50 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
     `
   }
 
-  // Resumo Financeiro Geral da OS (inclui valor definido pelo admin na criação da OS + custo de peças se houver)
-  const definedOsValue =
-    order.total_value !== undefined && order.total_value !== null ? Number(order.total_value) : null
-  const formattedDefinedOsValue =
-    definedOsValue !== null
-      ? definedOsValue.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-      : null
-  const formattedItemsCost = totalItemsCost.toLocaleString('pt-BR', {
-    style: 'currency',
-    currency: 'BRL',
-  })
+  // Resumo Financeiro Geral da OS.
+  // Um único total fecha o bloco: valor do serviço (order.total_value) + peças/insumos
+  // lançados no relatório. Antes o mesmo valor aparecia até três vezes ("Valor da OS",
+  // "Valor Definido da OS" e "Total Peças/Serviços") e o total não existia — o cliente
+  // tinha de somar de cabeça. total_value pode ser null/'' na base: conta como 0.
+  const serviceValue = Number(order.total_value) || 0
+  const itemsCost = Number(totalItemsCost) || 0
+  const serviceTotalValue = serviceValue + itemsCost
+  const money = (value: number) =>
+    (Number(value) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+  const formattedServiceValue = money(serviceValue)
+  const formattedItemsCost = money(itemsCost)
+  const formattedServiceTotal = money(serviceTotalValue)
+
+  // Detalhamento discreto (só quando existe o que detalhar) + total em destaque
+  const summaryBreakdownHtml =
+    serviceValue > 0 || itemsCost > 0
+      ? `<div style="display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed #cbd5e1; font-size: 11px; color: #64748b;">
+          ${
+            serviceValue > 0
+              ? `<span>Serviço: <strong style="color: #475569;">${formattedServiceValue}</strong></span>`
+              : ''
+          }
+          ${
+            itemsCost > 0
+              ? `<span>Peças/Serviços: <strong style="color: #475569;">${formattedItemsCost}</strong></span>`
+              : ''
+          }
+        </div>`
+      : ''
+
+  const summaryTotalHtml = `
+      <div style="margin-top: 10px; padding: 10px 14px; background: #f0fdf4; border: 1px solid #bbf7d0; border-left: 4px solid #81C64D; border-radius: 6px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 6px; page-break-inside: avoid;">
+        <div>
+          <div style="font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: #166534; font-weight: 800;">
+            Valor Total do Serviço
+          </div>
+          ${summaryBreakdownHtml}
+        </div>
+        <div style="font-size: 20px; font-weight: 800; color: #166534; white-space: nowrap;">
+          ${formattedServiceTotal}
+        </div>
+      </div>
+  `
 
   const summaryBoxHtml = `
     <div class="box" style="page-break-inside: avoid;">
@@ -483,44 +516,13 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
         <div class="section-title" style="margin-bottom: 0; border-bottom: none; padding-bottom: 0;">
           Resumo Geral da Ordem de Serviço
         </div>
-        <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
-          ${
-            formattedDefinedOsValue !== null
-              ? `
-            <div style="text-align: right;">
-              <span style="font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 700; display: block;">Valor da OS:</span>
-              <span style="font-size: 15px; font-weight: 800; color: #166534;">${formattedDefinedOsValue}</span>
-            </div>
-          `
-              : ''
-          }
-          ${
-            totalItemsCost > 0
-              ? `
-            <div style="text-align: right;">
-              <span style="font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 700; display: block;">Total Peças/Serviços:</span>
-              <span style="font-size: 13px; font-weight: 700; color: #314366;">${formattedItemsCost}</span>
-            </div>
-          `
-              : ''
-          }
-          ${
-            formattedDefinedOsValue === null && totalItemsCost === 0
-              ? `
-            <div style="font-size: 13px; font-weight: 700; color: #64748b;">
-              Valor da OS: R$ 0,00
-            </div>
-          `
-              : ''
-          }
-        </div>
       </div>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; font-size: 12px; color: #475569;">
         <div><strong>Equipamentos Atendidos:</strong> ${allEquipments.length}</div>
         <div><strong>Total de Peças/Insumos:</strong> ${(report?.items_used || []).reduce((a, b) => a + b.quantity, 0)} un</div>
         <div><strong>Fotos Anexadas:</strong> ${photosList.length}</div>
-        ${formattedDefinedOsValue !== null ? `<div><strong>Valor Definido da OS:</strong> ${formattedDefinedOsValue}</div>` : ''}
       </div>
+      ${summaryTotalHtml}
     </div>
   `
 
