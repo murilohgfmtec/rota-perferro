@@ -16,7 +16,16 @@
  */
 
 const DBS = 'rota-perferro-offline'
-const VERSAO = 2
+/**
+ * Versão 3: a 2 chegou a ser criada em aparelhos ANTES de a loja `fotos`
+ * existir (o offline.ts abria na 2 e criava só `os`/`fila`). Abrir de novo na 2
+ * não dispara o onupgradeneeded, então a loja `fotos` nunca era criada e toda
+ * escrita de foto falhava em silêncio — a foto simplesmente não subia.
+ *
+ * Regra: este número é COMPARTILHADO com src/lib/offline.ts. Ao adicionar uma
+ * loja, suba nos DOIS arquivos e crie todas as lojas no onupgradeneeded.
+ */
+const VERSAO = 3
 const LOJA_FOTOS = 'fotos'
 
 export interface FotoLocal {

@@ -24,7 +24,7 @@ const DBS = 'rota-perferro-offline'
 // VersionError e a leitura da cópia local falha inteira — foi o que fez o
 // relatório não abrir offline. Ao adicionar uma loja nova, suba o número nos
 // DOIS arquivos.
-const DB_VERSION = 2
+const DB_VERSION = 3
 const LOJA_OS = 'os'
 const LOJA_FILA = 'fila'
 
@@ -52,9 +52,12 @@ function abrirBanco(): Promise<IDBDatabase> {
     const req = indexedDB.open(DBS, DB_VERSION)
     req.onupgradeneeded = () => {
       const db = req.result
+      // TODAS as lojas do banco são criadas aqui, mesmo as que este módulo não
+      // usa: quem abrir primeiro tem que deixar o banco completo.
       if (!db.objectStoreNames.contains(LOJA_OS)) db.createObjectStore(LOJA_OS, { keyPath: 'id' })
       if (!db.objectStoreNames.contains(LOJA_FILA))
         db.createObjectStore(LOJA_FILA, { keyPath: 'id' })
+      if (!db.objectStoreNames.contains('fotos')) db.createObjectStore('fotos', { keyPath: 'id' })
     }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)
