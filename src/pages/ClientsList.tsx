@@ -31,6 +31,7 @@ export default function ClientsList() {
   const [clients, setClients] = useState<Client[]>([])
   const [equipments, setEquipments] = useState<Equipment[]>([])
   const [search, setSearch] = useState('')
+  const [typeFilter, setTypeFilter] = useState('todos')
   const [loading, setLoading] = useState(true)
 
   // Modal / form for new client
@@ -97,15 +98,53 @@ export default function ClientsList() {
     }
   }
 
-  const filtered = clients.filter((c) => {
-    if (!search.trim()) return true
-    const q = search.toLowerCase()
-    return (
-      c.name.toLowerCase().includes(q) ||
-      c.company_name?.toLowerCase().includes(q) ||
-      c.document?.toLowerCase().includes(q) ||
-      c.city?.toLowerCase().includes(q)
+  // Rótulo curto do tipo: "Climatizador de Parede" → "Parede".
+  const typeLabel = (raw: string) =>
+    raw
+      .replace(/^Climatizador\s+/i, '')
+      .replace(/^de\s+/i, '')
+      .trim() || raw
+
+  // Ordem de preferência no filtro; tipos fora desta lista entram no fim, para
+  // nenhum equipamento cadastrado ficar sem como ser filtrado.
+  const ORDEM_TIPOS = ['Parede', 'Teto', 'Portátil', 'Exaustor']
+
+  const tiposDisponiveis = React.useMemo(() => {
+    const contagem = new Map<string, number>()
+    equipments.forEach((eq) => {
+      const raw = (eq.type ?? '').trim()
+      if (!raw) return
+      contagem.set(raw, (contagem.get(raw) ?? 0) + 1)
+    })
+    return [...contagem.entries()]
+      .map(([raw, total]) => ({ raw, label: typeLabel(raw), total }))
+      .sort((a, b) => {
+        const ia = ORDEM_TIPOS.indexOf(a.label)
+        const ib = ORDEM_TIPOS.indexOf(b.label)
+        if (ia !== -1 || ib !== -1) return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib)
+        return a.label.localeCompare(b.label, 'pt-BR')
+      })
+  }, [equipments])
+
+  const equipamentosDoTipo = (clientId: string) =>
+    equipments.filter(
+      (eq) =>
+        eq.client_id === clientId &&
+        (typeFilter === 'todos' || (eq.type ?? '').trim() === typeFilter),
     )
+
+  const filtered = clients.filter((c) => {
+    const q = search.trim().toLowerCase()
+    const bateBusca =
+      !q ||
+      c.name.toLowerCase().includes(q) ||
+      (c.company_name ?? '').toLowerCase().includes(q) ||
+      (c.document ?? '').toLowerCase().includes(q) ||
+      (c.city ?? '').toLowerCase().includes(q)
+    if (!bateBusca) return false
+    if (typeFilter === 'todos') return true
+    // Com filtro ativo, só aparecem clientes que tenham ao menos um equipamento do tipo.
+    return equipments.some((eq) => eq.client_id === c.id && (eq.type ?? '').trim() === typeFilter)
   })
 
   return (
@@ -126,8 +165,8 @@ export default function ClientsList() {
         )}{' '}
       </div>
 
-      {/* Search */}
-      <div className="bg-[#121926] border border-slate-800 rounded-xl p-3 sm:p-4">
+      {/* Search + filtro por tipo de equipamento */}
+      <div className="bg-[#121926] border border-slate-800 rounded-xl p-3 sm:p-4 space-y-3">
         <div className="relative w-full">
           <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <Input
@@ -136,6 +175,66 @@ export default function ClientsList() {
             onChange={(e) => setSearch(e.target.value)}
             className="pl-9 bg-slate-900 border-slate-700 text-xs text-slate-200 placeholder:text-slate-500 h-9"
           />
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+              Tipo de equipamento
+            </span>
+            {typeFilter !== 'todos' && (
+              <button
+                type="button"
+                onClick={() => setTypeFilter('todos')}
+                className="text-[11px] text-slate-400 hover:text-white underline underline-offset-2"
+              >
+                Limpar filtro
+              </button>
+            )}
+          </div>
+
+          {/* Botões roláveis no celular: cada um com área de toque de 44px */}
+          <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 sm:flex-wrap sm:overflow-visible">
+            {[
+              { value: 'todos', label: 'Todos', total: equipments.length },
+              ...tiposDisponiveis.map((t) => ({
+                value: t.raw,
+                label: t.label,
+                total: t.total,
+              })),
+            ].map((opcao) => {
+              const ativo = typeFilter === opcao.value
+              return (
+                <button
+                  key={opcao.value}
+                  type="button"
+                  onClick={() => setTypeFilter(opcao.value)}
+                  aria-pressed={ativo}
+                  className={`shrink-0 min-h-[44px] px-3.5 rounded-xl border text-xs font-semibold transition-all flex items-center gap-1.5 ${
+                    ativo
+                      ? 'bg-[#81C64D] border-[#81C64D] text-[#121926] shadow-md shadow-[#81C64D]/20'
+                      : 'bg-slate-900/70 border-slate-700 text-slate-300 hover:border-slate-500 hover:text-white'
+                  }`}
+                >
+                  <span>{opcao.label}</span>
+                  <span
+                    className={`text-[10px] font-mono px-1.5 py-0.5 rounded ${
+                      ativo ? 'bg-[#121926]/20 text-[#121926]' : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {opcao.total}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+
+          {typeFilter !== 'todos' && (
+            <p className="text-[11px] text-slate-500">
+              Mostrando {filtered.length} {filtered.length === 1 ? 'cliente' : 'clientes'} com
+              equipamento do tipo <span className="text-[#81C64D]">{typeLabel(typeFilter)}</span>.
+            </p>
+          )}
         </div>
       </div>
 
@@ -265,7 +364,9 @@ export default function ClientsList() {
           </div>
         ) : (
           filtered.map((client) => {
-            const clientEqs = equipments.filter((eq) => eq.client_id === client.id)
+            // Com filtro de tipo ativo, o cartão mostra só os equipamentos daquele tipo.
+            const clientEqs = equipamentosDoTipo(client.id)
+            const totalNoCliente = equipments.filter((eq) => eq.client_id === client.id).length
 
             return (
               <div
@@ -284,6 +385,9 @@ export default function ClientsList() {
                     </div>
                     <span className="text-[11px] font-semibold text-[#81C64D] bg-[#81C64D]/15 px-2.5 py-1 rounded-full shrink-0">
                       {clientEqs.length} {clientEqs.length === 1 ? 'equipamento' : 'equipamentos'}
+                      {typeFilter !== 'todos' && totalNoCliente > clientEqs.length && (
+                        <span className="text-slate-400 font-normal"> de {totalNoCliente}</span>
+                      )}
                     </span>
                   </div>
 
@@ -331,6 +435,11 @@ export default function ClientsList() {
                               <span className="text-white font-medium truncate block">
                                 {eq.name}
                               </span>
+                              {typeFilter !== 'todos' && (
+                                <span className="text-[10px] text-slate-500 truncate block">
+                                  {typeLabel((eq.type ?? '').trim()) || 'Sem tipo'}
+                                </span>
+                              )}
                             </div>
                             <QrCode className="w-4 h-4 text-slate-500 group-hover:text-white shrink-0" />
                           </div>
