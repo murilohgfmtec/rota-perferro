@@ -99,6 +99,18 @@ export const offlineSync = {
         }
       }
 
+      // Fotos do relatório que ainda não foram atribuídas a nenhum equipamento:
+      // numa OS de UM equipamento só, elas são claramente dele.
+      let fotosDaSecao: string[] = Array.isArray(existente.photos) ? existente.photos : []
+      if (fotosDaSecao.length === 0 && equips.length === 1 && relatorio) {
+        const todas = Array.isArray((relatorio as any).photos) ? (relatorio as any).photos : []
+        const jaVinculadas = new Set<string>()
+        for (const s of secoesExistentes) {
+          if (Array.isArray(s?.photos)) for (const p of s.photos) jaVinculadas.add(p)
+        }
+        fotosDaSecao = todas.filter((p: string) => !jaVinculadas.has(p))
+      }
+
       secoes.push({
         ...existente,
         equipment_id: eq.id,
@@ -109,7 +121,7 @@ export const offlineSync = {
         checklist_data: respondido.length > 0 ? respondido : emBranco,
         questionnaire_name: nomeTpl,
         items_used: existente.items_used || [],
-        photos: existente.photos || [],
+        photos: fotosDaSecao,
       })
     }
 

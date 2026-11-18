@@ -439,6 +439,48 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
     `
   }
 
+  /**
+   * Fotos do relatório que não estão vinculadas a nenhum equipamento.
+   *
+   * Antes elas só eram CONTADAS no resumo financeiro ("Fotos Anexadas: 1") e
+   * nunca apareciam — o cliente assinava um relatório dizendo ter foto que ele
+   * não via. Agora elas saem num bloco próprio, identificadas como registro
+   * geral da OS.
+   */
+  let fotosSemVinculoHtml = ''
+  const fotosVinculadas = new Set<string>()
+  for (const sec of equipmentSections) {
+    if (Array.isArray(sec?.photos)) for (const p of sec.photos) fotosVinculadas.add(p)
+  }
+  if (Array.isArray(report?.preparation_photos)) {
+    for (const p of report.preparation_photos) fotosVinculadas.add(p)
+  }
+  const fotosSemDono = photosList.filter((p) => !fotosVinculadas.has(p))
+
+  if (fotosSemDono.length > 0) {
+    fotosSemVinculoHtml = `
+      <div class="box" style="page-break-inside: avoid;">
+        <div class="section-title">Registro Fotográfico Geral da OS (${fotosSemDono.length})</div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+          ${fotosSemDono
+            .map(
+              (nome, i) => `
+            <div style="border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #ffffff; width: 160px;">
+              <div style="height: 110px; background: #0f172a; display: flex; align-items: center; justify-content: center;">
+                <img src="${urlDaFoto(nome)}" alt="Foto ${i + 1}" style="max-width: 100%; max-height: 100%; object-fit: contain;" />
+              </div>
+              <div style="padding: 3px 6px; font-size: 9px; text-align: center; color: #64748b; background: #f8fafc; border-top: 1px solid #e2e8f0;">
+                Foto ${i + 1} — sem equipamento vinculado
+              </div>
+            </div>
+          `,
+            )
+            .join('')}
+        </div>
+      </div>
+    `
+  }
+
   // Checklist legado (se for OS antiga que tinha checklist geral e não tem equipment_sections)
   let legacyChecklistHtml = ''
   if (
@@ -730,6 +772,9 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
 
       <!-- 2. Detalhamento Separado POR EQUIPAMENTO -->
       ${equipmentsBlocksHtml}
+
+      <!-- Fotos que não pertencem a nenhum equipamento -->
+      ${fotosSemVinculoHtml}
 
       <!-- Checklist legado se existir -->
       ${legacyChecklistHtml}
