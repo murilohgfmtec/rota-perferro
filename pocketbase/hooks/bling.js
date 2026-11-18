@@ -234,17 +234,27 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
 
     const clientIdR = $secrets.get('BLING_CLIENT_ID') || ''
     if (refresh && clientIdR && segredoToken) {
+      const credencial = btoa(clientIdR + ':' + segredoToken)
       const ren = $http.send({
         url: `${BASE}/oauth/token`,
         method: 'POST',
         headers: {
-          Authorization: 'Basic ' + btoa(clientIdR + ':' + segredoToken),
+          Authorization: 'Basic ' + credencial,
           'Content-Type': 'application/x-www-form-urlencoded',
           Accept: '1.0',
         },
         body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refresh),
         timeout: 25,
       })
+      $app
+        .logger()
+        .warn(
+          'tentativa de renovacao do token',
+          'status',
+          ren.statusCode,
+          'resposta',
+          String(ren.raw || '').slice(0, 300),
+        )
       if (ren.statusCode >= 200 && ren.statusCode < 300) {
         const d = ren.json || {}
         accessToken = d.access_token || accessToken
