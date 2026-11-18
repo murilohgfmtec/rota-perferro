@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react'
 import pb from '@/lib/pocketbase/client'
+import { sessaoOffline } from '@/lib/sessaoOffline'
 import type { User } from '@/types/database'
 
 export type AreaName =
@@ -22,6 +23,10 @@ interface AuthContextType {
   canDelete: (area: AreaName) => boolean
   login: (email: string, pass: string) => Promise<User>
   logout: () => void
+  /** true quando o app abriu sem internet usando o acesso guardado no aparelho. */
+  modoOffline: boolean
+  /** Dias restantes de acesso offline (0 quando não há). */
+  diasOffline: number
 }
 
 /**
@@ -49,6 +54,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return null
   })
   const [isLoading, setIsLoading] = useState(true)
+  // Acesso sem rede: o app abriu com o perfil guardado no aparelho.
+  const [modoOffline, setModoOffline] = useState(false)
+  const [diasOffline, setDiasOffline] = useState(0)
 
   useEffect(() => {
     // Sessão persistida no authStore (sem credenciais embutidas no bundle).
@@ -64,6 +72,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     async function conferirSessao() {
       if (!pb.authStore.isValid || !pb.authStore.record) {
+        // Sem token válido: tenta o acesso offline guardado no aparelho.
+        // Isso só vale quando NÃO há rede — com rede, a senha é conferida.
+        if (typeof navigator !== 'undefined' && !navigator.onLine) {
+          const guardado = sessaoOffline.ler()
+          if (guardado) {
+            setUser(guardado.record as unknown as User)
+            setModoOffline(true)
+            setDiasOffline(sessaoOffline.diasRestantes())
+            setIsLoading(false)
+            return
+          }
+        }
         setUser(null)
         setIsLoading(false)
         return
@@ -82,7 +102,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         // o técnico para o login justamente quando ele está sem sinal — e o login
         // também exige rede, então ele ficaria fora do app.
         if (ehFalhaDeRede(err)) {
-          setUser(pb.authStore.record as unknown as User)
+          // Sem rede: mantém a sessão atual. Se o token estava vencido (o SDK
+          // recusa antes de tentar), ainda dá para entrar pelo acesso guardado.
+          const guardado = sessaoOffline.ler()
+          if (guardado) {
+            setUser(guardado.record as unknown as User)
+            setModoOffline(true)
+            setDiasOffline(sessaoOffline.diasRestantes())
+          } else if (pb.authStore.record) {
+            setUser(pb.authStore.record as unknown as User)
+          }
           return
         }
 
@@ -113,12 +142,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const res = await pb.collection('users').authWithPassword(email, pass)
     const loggedUser = res.record as unknown as User
     setUser(loggedUser)
+    // Login confirmado pelo servidor: guarda o perfil para abrir sem rede depois.
+    sessaoOffline.guardar(res.record as unknown as Record<string, unknown>)
+    setModoOffline(false)
+    setDiasOffline(sessaoOffline.diasRestantes())
     return loggedUser
   }
 
   const logout = () => {
     pb.authStore.clear()
+    // Aparelho compartilhado: sair apaga também o acesso offline.
+    sessaoOffline.limpar()
     setUser(null)
+    setModoOffline(false)
+    setDiasOffline(0)
   }
 
   const isAdmin = user?.role === 'admin' || !user?.role
@@ -182,6 +219,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         canDelete,
         login,
         logout,
+        modoOffline,
+        diasOffline,
       }}
     >
       {children}

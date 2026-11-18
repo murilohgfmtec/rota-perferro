@@ -24,7 +24,7 @@ import InstallAppButton from '@/components/InstallAppButton'
 import { toast } from 'sonner'
 
 export default function Layout() {
-  const { user, isAdmin, isTechnician, canView, logout } = useAuth()
+  const { user, isAdmin, isTechnician, canView, logout, modoOffline, diasOffline } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -207,6 +207,19 @@ export default function Layout() {
                 Sair
               </Button>
             </div>
+          </div>
+        )}
+
+        {/* Abriu sem internet com o acesso guardado: o técnico precisa saber que
+            está offline, e que o que ele fizer será enviado quando a rede voltar. */}
+        {modoOffline && (
+          <div className="bg-amber-500/10 border-b border-amber-500/30 px-4 py-2 text-[11px] text-amber-200 flex items-center gap-2 shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+            <span>
+              <strong>Modo offline.</strong> Sem internet: você pode abrir as OS guardadas e
+              preencher. O envio acontece quando a rede voltar.
+              {diasOffline > 0 && ` Acesso offline válido por ${diasOffline} dia(s).`}
+            </span>
           </div>
         )}
 
