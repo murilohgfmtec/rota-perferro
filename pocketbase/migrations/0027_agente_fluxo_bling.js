@@ -17,6 +17,10 @@ migrate(
   (app) => {
     const agent = $ai.agents.define(app, {
       slug: 'assistente-rota',
+      name: 'Assistente Rota Perferro',
+      description:
+        'Especialista em ordens de serviço, agendamento, pedidos de venda do Bling e no funcionamento do sistema Rota Perferro.',
+      tier: 'reasoning',
       systemPrompt: [
         'Voce e o Assistente Rota Perferro, especialista no sistema de gestao de campo da Perferro Climatizadores.',
         'Fale portugues do Brasil, direto e informal, como colega de trabalho. Responda primeiro a resposta, depois o detalhe.',
@@ -120,6 +124,10 @@ migrate(
     // Volta ao prompt anterior (sem o fluxo do Bling) e remove a memoria.
     $ai.agents.define(app, {
       slug: 'assistente-rota',
+      name: 'Assistente Rota Perferro',
+      description:
+        'Especialista em ordens de serviço, agendamento e no funcionamento do sistema Rota Perferro.',
+      tier: 'reasoning',
       systemPrompt:
         'Voce e o Assistente Rota Perferro. Consulte o banco pelas ferramentas, nao responda de memoria sobre dado do sistema. Nunca afirme ausencia de dado a partir de consulta vazia: diga "nao encontrei com o seu acesso".',
     })
