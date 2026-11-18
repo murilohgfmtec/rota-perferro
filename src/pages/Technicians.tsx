@@ -32,7 +32,11 @@ export default function Technicians() {
   const [email, setEmail] = useState('')
   const [phone, setPhone] = useState('')
   const [vehicle, setVehicle] = useState('')
-  const [password, setPassword] = useState('Skip@Pass')
+  // Antes vinha preenchido com uma senha fixa ("Skip@Pass"), que ficava escrita
+  // no arquivo publicado: todo técnico nascia com a mesma senha e qualquer
+  // pessoa que lesse o app sabia qual era. Agora o admin digita, com no mínimo
+  // 8 caracteres, e a senha não existe em lugar nenhum do código.
+  const [password, setPassword] = useState('')
   const [saving, setSaving] = useState(false)
 
   const loadData = async () => {
@@ -60,6 +64,10 @@ export default function Technicians() {
   const handleCreateTech = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!name.trim() || !email.trim()) return
+    if (password.trim().length < 8) {
+      toast.error('A senha precisa ter pelo menos 8 caracteres.')
+      return
+    }
     setSaving(true)
     try {
       await usersService.create({
@@ -77,6 +85,7 @@ export default function Technicians() {
       setEmail('')
       setPhone('')
       setVehicle('')
+      setPassword('')
       loadData()
     } catch (err) {
       toast.error('Erro ao cadastrar técnico. Verifique se o e-mail já existe.')
@@ -147,9 +156,15 @@ export default function Technicians() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs text-slate-300">Senha de Acesso</Label>
+                  <Label className="text-xs text-slate-300">
+                    Senha de Acesso <span className="text-[#81C64D]">*</span>
+                  </Label>
                   <Input
+                    required
                     type="password"
+                    minLength={8}
+                    autoComplete="new-password"
+                    placeholder="Mín. 8 caracteres"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="bg-slate-900 border-slate-700 text-xs text-white"

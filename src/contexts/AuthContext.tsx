@@ -126,7 +126,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         canEdit,
         canDelete,
         login,
-        switchAccountQuick,
         logout,
       }}
     >
