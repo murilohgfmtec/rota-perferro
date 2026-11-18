@@ -634,11 +634,18 @@ export default function ExecuteService() {
             const photosForEq = (updatedPhotoMap[eq.id] || []).filter((p) =>
               (savedReport.photos as string[]).includes(p),
             )
+            // Esta segunda gravação serve só para vincular os arquivos de foto,
+            // mas regrava a seção INTEIRA. Sem repetir o questionário aqui, o
+            // checklist respondido era apagado sempre que a OS levava foto —
+            // o PDF então saía sem o questionário de cada equipamento.
             return {
               equipment_id: eq.id,
               equipment_code: eq.code,
               equipment_name: eq.name,
+              equipment_type: eq.type,
               technical_summary: equipmentNotes[eq.id] || '',
+              checklist_data: equipmentChecklists[eq.id] || [],
+              questionnaire_name: equipmentTplNames[eq.id] || '',
               items_used: eqItems,
               photos: photosForEq,
             }
