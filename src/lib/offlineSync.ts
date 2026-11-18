@@ -3,6 +3,7 @@ import { serviceOrdersService } from '@/services/serviceOrders'
 import { serviceReportsService } from '@/services/serviceReports'
 import { equipmentsService } from '@/services/equipments'
 import { questionnaireService } from '@/services/questionnaire'
+import { fotosLocais } from '@/lib/fotosLocais'
 import { buildPreparationTemplate, initPreparationChecklist } from '@/lib/preparation'
 import type { ChecklistItem, Equipment, ServiceReport } from '@/types/database'
 
@@ -150,6 +151,24 @@ export const offlineSync = {
       relatorioLocal as unknown as Record<string, unknown>,
       ordem.updated || '',
     )
+
+    // Fotos: baixa agora, com rede, para o PDF sair completo no cliente.
+    // Sem isto o relatório impresso offline fica sem imagem, e a foto é prova
+    // do serviço prestado.
+    if (relatorio) {
+      const nomes: string[] = []
+      if (Array.isArray((relatorio as any).photos)) nomes.push(...(relatorio as any).photos)
+      if (Array.isArray((relatorio as any).preparation_photos))
+        nomes.push(...(relatorio as any).preparation_photos)
+      for (const sec of secoes) {
+        if (Array.isArray(sec.photos)) nomes.push(...sec.photos)
+      }
+      for (const nome of Array.from(new Set(nomes))) {
+        await fotosLocais
+          .guardarDoServidor(relatorio.id, nome, serviceReportsService.getFileUrl(relatorio, nome))
+          .catch(() => false)
+      }
+    }
   },
 
   /**
@@ -163,8 +182,19 @@ export const offlineSync = {
     const ordens = await serviceOrdersService.getByTechnician(technicianId)
 
     // Em série de propósito: poucas OS e um erro numa não derruba as outras.
+    //
+    // OS finalizadas também são baixadas, por um motivo prático: o técnico
+    // muitas vezes precisa REIMPRIMIR o relatório no cliente, depois de já ter
+    // finalizado o serviço — e ali pode não ter sinal. A janela é curta (7 dias)
+    // para não encher o aparelho com histórico antigo.
+    const limiteFinalizadas = Date.now() - 7 * 86_400_000
+
     for (const ordem of ordens) {
-      if (ordem.status === 'finished' || ordem.status === 'canceled') continue
+      if (ordem.status === 'canceled') continue
+      if (ordem.status === 'finished') {
+        const quando = new Date(ordem.updated || ordem.scheduled_date || 0).getTime()
+        if (!Number.isFinite(quando) || quando < limiteFinalizadas) continue
+      }
       try {
         await this.baixarOrdem(ordem.id)
         baixadas += 1
