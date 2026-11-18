@@ -593,6 +593,51 @@ O técnico chega ao cliente, o token do PocketBase vence, o celular perde sinal 
 
 ---
 
+## 15.11 ITEM 4 do offline — PDF completo sem internet (2026-11-18)
+
+Versão **0.0.117** no preview. Testado com a rede desligada.
+
+### Decisão do dono que simplificou o item
+
+O Murilo decidiu: **o QR sai do PDF**. O mesmo QR já existe no cadastro do equipamento em Clientes & Equipamentos, que é de onde ele é impresso e colado no aparelho. No PDF, o que importa é o equipamento estar identificado sem ambiguidade.
+
+Isso removeu a parte mais arriscada (gerar QR local) e eliminou a dependência de `api.qrserver.com`, que deixava um espaço vazio no relatório sem rede.
+
+### Identificação dos equipamentos no PDF
+
+Cada seção agora traz:
+
+- `EQUIPAMENTO #N` e `TAG: <código>` em destaque;
+- tipo, nome, localização, vazão, **marca, modelo e nº de série** (quando cadastrados);
+- selo **"Equipamento N de M"** quando a OS tem mais de um aparelho;
+- frase explícita de vínculo: _"Esta seção trata **exclusivamente** do equipamento de TAG X — nome"_.
+
+### Fotos no PDF sem internet
+
+Antes as fotos eram carregadas por URL do servidor: sem rede a imagem não carregava e o relatório saía **sem nenhuma foto** — inútil como prova do serviço.
+
+`src/lib/fotosLocais.ts` guarda o arquivo da foto como Blob no IndexedDB. O download da OS baixa as fotos junto (com rede), e ao montar o PDF cada `<img>` recebe a versão em `data:` do aparelho.
+
+### Dois defeitos encontrados no teste
+
+1. **Fotos sem equipamento vinculado nunca apareciam no PDF** — só eram contadas no resumo ("Fotos Anexadas: 1"). O cliente assinava um relatório dizendo ter foto que não via. Agora saem num bloco próprio: _"Registro Fotográfico Geral da OS"_.
+2. **Referência órfã a `generateQRCodeSvg`** derrubava o módulo inteiro: a rota do relatório abria em branco (root vazio), sem mensagem de erro. Corrigido.
+3. **Versão do IndexedDB divergente** entre `offline.ts` (v1) e `fotosLocais.ts` (v2): depois que as fotos criavam o banco na v2, a leitura da cópia local lançava `VersionError` e o relatório não abria offline. Alinhado na v2, com aviso em comentário nos dois arquivos.
+
+### Teste final (rede desligada)
+
+| Verificação                | Resultado                                                              |
+| -------------------------- | ---------------------------------------------------------------------- |
+| Abrir o relatório sem rede | Abriu pela cópia local ✅                                              |
+| Equipamentos identificados | 3 TAGs (1, 1036AB, 1002AC) ✅                                          |
+| Foto                       | Vinda do aparelho (`data:`), não do servidor ✅                        |
+| Bloco de fotos             | "Registro Fotográfico Geral da OS (1)" ✅                              |
+| **PDF gerado offline**     | 422 KB, **5 páginas**, 3 equipamentos ✅                               |
+| Imagem no arquivo          | Foto 800×600 embutida (15 KB, página 4) — conferida com `pdfimages` ✅ |
+| QR externo                 | 0 ocorrências ✅                                                       |
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
