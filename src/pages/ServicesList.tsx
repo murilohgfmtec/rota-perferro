@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { getServiceTypeLabel, getServiceStatusLabel } from '@/lib/labels'
+import OfflinePanel from '@/components/OfflinePanel'
 import { toast } from 'sonner'
 
 const STATUS_MAP: Record<ServiceOrderStatus, { label: string; bg: string; text: string }> = {
@@ -116,6 +117,9 @@ export default function ServicesList() {
           </Button>
         )}
       </div>
+
+      {/* Trabalho sem internet: o que está guardado e o que falta enviar */}
+      <OfflinePanel />
 
       {/* Filter and Search Bar */}
       <div className="bg-[#121926] border border-slate-800 rounded-xl p-3 sm:p-4 flex flex-col md:flex-row items-center gap-3">
