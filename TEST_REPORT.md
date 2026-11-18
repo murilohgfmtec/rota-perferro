@@ -555,6 +555,44 @@ A primeira versão do aviso dizia _"As fotos vão junto nesse envio"_. **Não ia
 
 ---
 
+## 15.10 ITEM 3 do offline — entrar no app sem internet (2026-11-18)
+
+Versão **0.0.107** no preview. Testado com a rede desligada e token vencido.
+
+### O problema
+
+O técnico chega ao cliente, o token do PocketBase vence, o celular perde sinal — e ele fica **fora do app**, porque o login exige rede para conferir a senha. Todo o trabalho offline dos itens 1 e 2 ficava inacessível.
+
+### O que o item 3 entrega
+
+`src/lib/sessaoOffline.ts` guarda no aparelho, a cada login **confirmado pelo servidor**, o perfil do usuário e a data. Sem rede, o app aceita abrir com esse perfil dentro de uma janela de **30 dias**, e mostra no topo: _"Modo offline. Sem internet: você pode abrir as OS guardadas e preencher. O envio acontece quando a rede voltar. Acesso offline válido por N dias."_
+
+### Decisões de segurança (deliberadas)
+
+- Guarda o **perfil** (nome, papel, permissões), nunca a senha nem o hash.
+- Janela curta e contada do último login validado; vencida, a credencial é apagada.
+- **Sair do sistema apaga o acesso offline** — aparelho compartilhado não fica com acesso aberto.
+- **Limite honesto:** se o usuário for desativado no painel, o aparelho não descobre isso offline. A próxima conexão corrige. Por isso a janela é limitada e o app sempre avisa que está offline.
+- A fila de envios pendentes sobe **no próximo login válido**, não só no evento `online`: sem isso, a fila ficaria presa para sempre quando o token vencesse durante o trabalho offline.
+
+### Teste executado
+
+| Passo                                                          | Resultado                                                                 |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Login com rede                                                 | Entrou e guardou o perfil no aparelho ✅                                  |
+| Baixar minhas OS                                               | 1 OS guardada ✅                                                          |
+| **Token forçado a vencer** (`exp` no passado) + rede desligada | Abriu `/servicos` **logado**, com o aviso "Modo offline ... 30 dia(s)" ✅ |
+| Abrir a OS nesse estado                                        | Abriu pela cópia, questionário completo, 8 botões Conforme/Irregular ✅   |
+| Salvar offline nesse estado                                    | "Salvo no aparelho..." e fila com 1 entrada ✅                            |
+| Religar a rede (token ainda vencido)                           | Vai para o login — correto, o token venceu de verdade ✅                  |
+| Login válido                                                   | **Fila zerada sem ação manual**; servidor recebeu 2 seções × 4 itens ✅   |
+
+### Pendência que continua
+
+**Fotos offline não sobem** — ficam só no aparelho. Será tratado junto com o item 4 (PDF), porque os dois dependem de guardar arquivo localmente.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
