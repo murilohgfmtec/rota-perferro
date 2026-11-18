@@ -371,6 +371,38 @@ A tela passou a chamar essas rotas em vez de mandar `password` no update do regi
 
 ---
 
+## 15.5 Sessão velha mostrava o sistema VAZIO (rodada 16 — 2026-11-18)
+
+**Sintoma relatado:** depois de trocar a própria senha, o sistema apareceu sem clientes, equipamentos, histórico, catálogo e estoque — parecia que tudo tinha sido apagado. Ao sair e entrar com a senha nova, os dados voltaram. Versões **0.0.89 / 0.0.90**.
+
+### Não houve perda de dado
+
+Confirmado: as coleções continuavam íntegras. O equipamento `1` continuava com o local "Academia Strong Lion", o `1036AB` com "MERCADO REAL", o `1002AC` com "CORT LASER INDUSTRIA". Nada foi apagado — nem por mim, nem pelo sistema.
+
+### A causa (reproduzida em laboratório)
+
+O PocketBase responde **200 com lista vazia** — e NÃO 401 — quando recebe um token inválido numa coleção cujas regras permitem leitura pública/por sessão. Reproduzido com token falso: `clients`, `equipments`, `catalog_items` e `stock_items` retornaram `200` com `totalItems: 0`.
+
+Ao trocar a senha, o token da sessão aberta deixa de valer. Como `authStore.isValid` só compara a data de expiração no relógio local, o app **continuava se achando logado** e todas as telas carregavam vazias. Sair e entrar de novo renovava o token e tudo voltava.
+
+**Agravante que era meu:** até a 0.0.88 o app nunca conferia a sessão no servidor. A troca de senha (que eu entreguei na 0.0.88) tornou esse caminho fácil de atingir pela primeira vez.
+
+### Correção
+
+1. `src/contexts/AuthContext.tsx` — na abertura, chama `authRefresh()` para validar o token **no servidor**. Se falhar, limpa a sessão e vai para `/login?sessao=expirada`. Não depende mais do relógio local.
+2. `src/lib/pocketbase/client.ts` — `afterSend` derruba a sessão em qualquer 401, para o caso de o token vencer no meio do uso.
+3. `src/pages/Login.tsx` — mostra o aviso "Sua sessão expirou. Nenhum dado foi perdido — entre novamente com a senha nova."
+
+### Teste
+
+Token inválido injetado no `localStorage` + abrir `/clientes`:
+
+| Antes                                                   | Depois                                                 |
+| ------------------------------------------------------- | ------------------------------------------------------ |
+| Ficava em `/clientes`, menu completo, **zero clientes** | Vai para `/login?sessao=expirada`, com o aviso visível |
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
