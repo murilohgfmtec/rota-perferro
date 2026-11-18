@@ -126,7 +126,10 @@ export function MonthGrid({
                   : day.isSelected
                     ? 'bg-[#151f30] border-slate-600'
                     : feriado?.tipo === 'nacional' && day.isCurrentMonth
-                      ? 'bg-rose-950/25 border-rose-900/50 hover:border-rose-800/70'
+                      ? // TEAL, de propósito: vermelho (rose) já é "Atrasado" e âmbar já
+                        // é "Executando" na legenda de status. Feriado é sobre o DIA,
+                        // não sobre a OS, então precisa de cor que nenhum status use.
+                        'bg-teal-950/40 border-teal-800/50 hover:border-teal-700/70'
                       : day.isCurrentMonth
                         ? 'bg-[#0f1624] border-slate-800/80 hover:border-slate-700'
                         : 'bg-slate-950/40 border-slate-900/60 opacity-40 hover:opacity-70'
@@ -139,7 +142,7 @@ export function MonthGrid({
                     day.isToday
                       ? 'text-[#81C64D] bg-[#81C64D]/15 px-1.5 py-0.5 rounded'
                       : feriado?.tipo === 'nacional'
-                        ? 'text-rose-300'
+                        ? 'text-teal-300'
                         : day.isCurrentMonth
                           ? 'text-slate-200'
                           : 'text-slate-500'
@@ -160,8 +163,9 @@ export function MonthGrid({
                 <div
                   className={`mb-1 flex items-center gap-1 rounded px-1 py-0.5 text-[9px] font-semibold leading-tight ${
                     feriado.tipo === 'nacional'
-                      ? 'bg-rose-500/15 text-rose-300 border border-rose-500/25'
-                      : 'bg-amber-500/10 text-amber-300/90 border border-amber-500/20'
+                      ? 'bg-teal-500/20 text-teal-200 border border-teal-500/40'
+                      : // tracejado diferencia do âmbar cheio de "Executando"
+                        'bg-yellow-500/10 text-yellow-200/90 border border-dashed border-yellow-600/50'
                   }`}
                 >
                   <PartyPopper className="w-2.5 h-2.5 shrink-0" />

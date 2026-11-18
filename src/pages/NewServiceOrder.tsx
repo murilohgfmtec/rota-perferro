@@ -604,8 +604,8 @@ export default function NewServiceOrder() {
                   <p
                     className={`text-[11px] rounded-lg px-2 py-1.5 border ${
                       nacional
-                        ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
-                        : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                        ? 'bg-teal-500/10 border-teal-500/30 text-teal-200'
+                        : 'bg-yellow-500/10 border-dashed border-yellow-600/40 text-yellow-200/90'
                     }`}
                   >
                     <strong>{nacional ? 'Feriado nacional' : 'Ponto facultativo'}:</strong> {f.nome}
