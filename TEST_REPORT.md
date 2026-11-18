@@ -677,6 +677,45 @@ Correção: banco na **versão 3**, e a abertura passou a criar **todas** as loj
 
 ---
 
+## 15.13 Rodada completa de testes — pós-publicação 0.0.122 (2026-11-18)
+
+Executada **contra produção** (`gestao-de-campo-8fdb1.goskip.app`), não contra o preview.
+
+### Suíte automatizada
+
+| Suíte                                         | Resultado                        |
+| --------------------------------------------- | -------------------------------- |
+| API (`qa-rota-perferro.py`)                   | **45/45**, 0 falhas, **0 pulos** |
+| Interface (`qa-ui-rota-perferro.py`, 390x844) | **12/12**, 0 falhas              |
+| **Total**                                     | **57/57**                        |
+
+Para não deixar nenhum teste pulado por falta de dado, criei antes 3 OS reais com status distintos (`open`, `in_progress`, `finished`). Sem isso a suíte pula 1 teste de API e 2 de interface ("o ambiente não tem nenhuma OS").
+
+Destaques que passaram: login pela tela, cabeçalho da OS em uma linha a 390 px com o valor inteiro, relatório como rota sem menu lateral, manifest e service worker (`rota-perferro-v3`), bundle sem senha nem e-mail de admin, salvar usuário sem senha.
+
+### Ciclo offline completo em produção (teste manual guiado)
+
+Fluxo executado ponta a ponta no site publicado:
+
+| Passo                                                | Resultado                                                                                                |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| "Baixar minhas OS" com rede                          | **3 OS** guardadas                                                                                       |
+| Banco local                                          | **versão 3**, lojas `fila`, `fotos`, `os`                                                                |
+| Conteúdo guardado                                    | 3 relatórios, 2 seções cada, **4 itens por seção**, preparação completa                                  |
+| Rede desligada + abrir a OS                          | Abriu pela cópia, com o aviso âmbar ✅                                                                   |
+| Questionário na tela                                 | **8 questões** (2 equipamentos × 4) e 8 botões Conforme/Irregular ✅                                     |
+| Marcar 3 conforme + 1 irregular, anexar foto, salvar | "Salvo no aparelho... As fotos vão junto nesse envio" ✅                                                 |
+| Fila e foto locais                                   | 1 entrada de fila, 1 foto no aparelho ✅                                                                 |
+| Religar a rede e abrir o app                         | Fila **zerada sem ação manual** ✅                                                                       |
+| Relatório no servidor                                | Foto `foto_1_xgczi8ug84.jpg`, equipamento `1` com **4/4** e a foto; `1036AB` com 4/4 e **sem** a foto ✅ |
+| PDF offline                                          | 3 páginas, 2 equipamentos por TAG, **foto 900×700 embutida** (conferida com `pdfimages`) ✅              |
+
+### Estado do banco ao final
+
+`clients` 111 · `equipments` 79 · `catalog_items` 13 · `stock_items` 7 · `users` 4 · `service_orders` 0 · `service_reports` 0 — os dados reais intactos; só as OS de teste foram criadas e apagadas.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
