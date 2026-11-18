@@ -339,6 +339,38 @@ Versões **0.0.81 / 0.0.82** (preview). Aprovado pelo Murilo antes de aplicar.
 
 ---
 
+## 15.4 Troca de senha e edição de usuário (rodada 15 — 2026-11-18)
+
+**Sintoma relatado:** ao tentar trocar a senha pela tela, o erro `oldPassword: não pode ficar em branco`. Versões **0.0.85 / 0.0.86 / 0.0.87**.
+
+### Duas causas, não uma
+
+**(a) Todos os e-mails vinham ocultos.** O PocketBase esconde `email` das respostas quando `emailVisibility = false` — exceto para o próprio usuário e para o superusuário. A tela carregava a lista de usuários com `email` vazio, abria o formulário sem e-mail e o salvamento era recusado por campo obrigatório. **O erro aparecia como problema de senha, mas travava qualquer edição de qualquer usuário.** Corrigido na migração `0022_email_visivel_admin.js` (SQL em massa, sem disparar hooks um a um).
+
+**(b) O PocketBase exige `oldPassword` em QUALQUER troca de senha** — inclusive quando o admin redefine a senha de outra pessoa. Por isso não havia como resetar senha esquecida. Corrigido com duas rotas em `pocketbase/hooks/usuarios_senha.js`:
+
+- `POST /backend/v1/usuarios/senha` — admin redefine a senha de **outro** (usa `setPassword` no servidor);
+- `POST /backend/v1/usuarios/minha-senha` — o próprio usuário troca a sua, **exigindo a senha atual**.
+
+A tela passou a chamar essas rotas em vez de mandar `password` no update do registro (era isso que derrubava o salvamento inteiro).
+
+### Testes executados
+
+| Caso                                                | Resultado                                                                  |
+| --------------------------------------------------- | -------------------------------------------------------------------------- |
+| Admin redefine a senha de outro, sem saber a atual  | 200, e o usuário logou com a nova ✅                                       |
+| Técnico tentando redefinir a senha de outro         | **403, bloqueado** ✅                                                      |
+| Própria senha com a senha atual errada              | **400, bloqueado** ✅                                                      |
+| Própria senha com a senha atual correta             | 200, login funciona ✅                                                     |
+| Salvar sem preencher a senha atual na própria conta | mensagem clara: "Informe a senha atual para trocar a sua própria senha" ✅ |
+| **Redefinir senha de outro usuário pela TELA**      | toast "senha redefinida", senha nova funciona, antiga recusada ✅          |
+| Técnico logado listando usuários                    | vê **apenas a si mesmo** (1 item), sem e-mail de terceiros ✅              |
+| Usuários sem login                                  | 0 registros ✅                                                             |
+
+**Efeito colateral positivo:** a edição de qualquer usuário voltou a funcionar — nome, telefone, veículo, perfil e status. O problema nunca foi só a senha.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
