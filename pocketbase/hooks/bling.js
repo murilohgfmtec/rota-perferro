@@ -233,7 +233,21 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
       })
     }
     if (r.statusCode < 200 || r.statusCode >= 300) {
-      return e.json(400, { error: `Bling recusou a listagem (${r.statusCode}).` })
+      // Mostra o motivo real do Bling: "escopo faltando" (403) e afins só
+      // aparecem no corpo, e sem isso o administrador fica adivinhando.
+      let motivo = ''
+      try {
+        const corpo = r.json || {}
+        motivo =
+          (corpo.error && (corpo.error.description || corpo.error.message)) || corpo.message || ''
+      } catch (_) {}
+      return e.json(400, {
+        error: `Bling recusou a listagem (${r.statusCode}).${motivo ? ' Motivo: ' + motivo : ''}`,
+        dica:
+          r.statusCode === 403
+            ? 'Provável escopo faltando no aplicativo do Bling: confira Pedidos de Venda e Contatos.'
+            : '',
+      })
     }
     lista = r.json
   } catch (err) {
@@ -301,7 +315,15 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
   for (let i = 0; i < paraDetalhar.length; i++) {
     const reg = paraDetalhar[i]
     const idBling = reg.get('bling_id')
-    $sleep ? $sleep(INTERVALO_MS) : null
+    // PocketBase JSVM não expõe $sleep: a espera entre chamadas é feita com um
+    // laço de data, que é bloqueante de propósito (a integração é sequencial e
+    // o limite do Bling é 3 req/s por conta).
+    if (i > 0) {
+      const alvo = Date.now() + INTERVALO_MS
+      while (Date.now() < alvo) {
+        /* espera */
+      }
+    }
 
     try {
       const r = $http.send({
