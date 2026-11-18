@@ -47,7 +47,62 @@ routerAdd(
     // Tudo dentro do callback: o JSVM não enxerga função de topo.
     let avisoSync = ''
     try {
-      const token = $secrets.get('BLING_ACCESS_TOKEN')
+      // Token com renovação automática. O refresh_token fica cifrado em
+      // bling_config porque hook não escreve em $secrets.
+      let token = ''
+      {
+        let cfgT = null
+        try {
+          cfgT = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+        } catch (_) {}
+        const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+        if (cfgT && segredo) {
+          try {
+            const bruto = cfgT.getString('access_token_cifrado') || ''
+            if (bruto) token = $security.decrypt(bruto, segredo)
+          } catch (_) {}
+        }
+        if (!token) token = $secrets.get('BLING_ACCESS_TOKEN') || ''
+
+        const exp = cfgT ? cfgT.getString('expira_em') : ''
+        if (cfgT && exp && Date.now() > new Date(exp).getTime() - 10 * 60 * 1000) {
+          let refresh = ''
+          try {
+            const brutoR = cfgT.getString('refresh_token_cifrado') || ''
+            if (brutoR && segredo) refresh = $security.decrypt(brutoR, segredo)
+          } catch (_) {}
+          if (!refresh) refresh = $secrets.get('BLING_REFRESH_TOKEN') || ''
+          const cid = $secrets.get('BLING_CLIENT_ID') || ''
+          if (refresh && cid && segredo) {
+            const ren = $http.send({
+              url: API + '/oauth/token',
+              method: 'POST',
+              headers: {
+                Authorization: 'Basic ' + btoa(cid + ':' + segredo),
+                'Content-Type': 'application/x-www-form-urlencoded',
+                Accept: '1.0',
+              },
+              body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refresh),
+              timeout: 25,
+            })
+            if (ren.statusCode >= 200 && ren.statusCode < 300) {
+              const d = ren.json || {}
+              token = d.access_token || token
+              cfgT.set('access_token_cifrado', $security.encrypt(token, segredo))
+              if (d.refresh_token) {
+                cfgT.set('refresh_token_cifrado', $security.encrypt(d.refresh_token, segredo))
+              }
+              cfgT.set(
+                'expira_em',
+                new Date(Date.now() + (d.expires_in || 3600) * 1000).toISOString(),
+              )
+              cfgT.set('renovado_em', new Date().toISOString())
+              $app.save(cfgT)
+            }
+          }
+        }
+      }
+
       if (token) {
         const cab = { Authorization: 'Bearer ' + token, Accept: 'application/json' }
         const col = $app.findCollectionByNameOrId('bling_pedidos')

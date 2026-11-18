@@ -197,7 +197,66 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
   if (!userId) return e.unauthorizedError('auth required')
   if (e.auth.getString('role') !== 'admin') return e.forbiddenError('Apenas admin.')
 
-  const accessToken = $secrets.get('BLING_ACCESS_TOKEN')
+  // Token vigente: renova sozinho se estiver perto de vencer.
+  // O refresh_token fica cifrado em bling_config (hooks não escrevem em secrets).
+  const cfgToken = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+  const segredoToken = $secrets.get('BLING_CLIENT_SECRET') || ''
+  let accessToken = ''
+  {
+    let bruto = ''
+    try {
+      bruto = cfgToken.getString('access_token_cifrado') || ''
+    } catch (_) {}
+    if (bruto && segredoToken) {
+      try {
+        accessToken = $security.decrypt(bruto, segredoToken)
+      } catch (_) {}
+    }
+    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+  }
+
+  const expiraAtual = cfgToken.getString('expira_em') || ''
+  const vencendo = expiraAtual
+    ? Date.now() > new Date(expiraAtual).getTime() - 10 * 60 * 1000
+    : false
+  if (vencendo) {
+    let refresh = ''
+    try {
+      const brutoR = cfgToken.getString('refresh_token_cifrado') || ''
+      if (brutoR && segredoToken) refresh = $security.decrypt(brutoR, segredoToken)
+    } catch (_) {}
+    if (!refresh) refresh = $secrets.get('BLING_REFRESH_TOKEN') || ''
+
+    const clientIdR = $secrets.get('BLING_CLIENT_ID') || ''
+    if (refresh && clientIdR && segredoToken) {
+      const ren = $http.send({
+        url: `${BASE}/oauth/token`,
+        method: 'POST',
+        headers: {
+          Authorization: 'Basic ' + btoa(clientIdR + ':' + segredoToken),
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: '1.0',
+        },
+        body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refresh),
+        timeout: 25,
+      })
+      if (ren.statusCode >= 200 && ren.statusCode < 300) {
+        const d = ren.json || {}
+        accessToken = d.access_token || accessToken
+        cfgToken.set('access_token_cifrado', $security.encrypt(accessToken, segredoToken))
+        if (d.refresh_token) {
+          cfgToken.set('refresh_token_cifrado', $security.encrypt(d.refresh_token, segredoToken))
+        }
+        cfgToken.set(
+          'expira_em',
+          new Date(Date.now() + (d.expires_in || 3600) * 1000).toISOString(),
+        )
+        cfgToken.set('renovado_em', new Date().toISOString())
+        $app.save(cfgToken)
+      }
+    }
+  }
+
   if (!accessToken) {
     return e.json(400, { error: 'Bling não autorizado: falta BLING_ACCESS_TOKEN.' })
   }

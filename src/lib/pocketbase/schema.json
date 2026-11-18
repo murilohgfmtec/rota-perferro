@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-18T21:07:13.095Z",
+  "generatedAt": "2026-11-18T21:13:05.956Z",
   "collections": [
     {
       "name": "users",
@@ -864,6 +864,24 @@
         },
         {
           "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "access_token_cifrado",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "refresh_token_cifrado",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "renovado_em",
           "type": "text",
           "required": false,
           "system": false
