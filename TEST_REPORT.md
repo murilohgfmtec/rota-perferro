@@ -440,6 +440,51 @@ Hoje o app é **online-first**: abre offline, mas não opera offline. Para o té
 
 ---
 
+## 15.7 Trabalho offline — primeira etapa (rodada 18 — 2026-11-18)
+
+Versões **0.0.94 / 0.0.95**. Aprovado pelo Murilo com a premissa de que **um único técnico é responsável por cada OS** (não há edição simultânea da mesma ordem por duas pessoas).
+
+### Premissa registrada
+
+O sistema já garante isso por desenho: `service_orders.technician_id` define um responsável, e a regra de leitura é `admin || technician_id = @request.auth.id`. Consequência: não existe merge de campos nem disputa de "quem vence" na mesma OS.
+
+Riscos que **permanecem** e que o código trata:
+
+1. **Mesmo técnico em dois aparelhos** (celular + tablet): cada OS guardada carrega `baseUpdated`, o `updated` do servidor no download. No envio, se o servidor estiver com outro `updated`, a gravação é **recusada** e vira conflito para decisão humana — nunca sobrescreve escondido.
+2. **Admin editando no painel** enquanto o técnico está offline: mesmo mecanismo do item 1.
+3. **Armazenamento do navegador apagado** (limpeza de dados, troca de aparelho): perda local real. Mitigação é enviar assim que houver rede.
+
+### O que foi construído
+
+| Arquivo                           | O que faz                                                                                                                    |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `src/lib/offline.ts`              | IndexedDB: guarda a cópia da OS + relatório, e a fila de envio (uma entrada por OS)                                          |
+| `src/lib/offlineSync.ts`          | Baixa as OS do técnico e envia a fila, conferindo `baseUpdated` antes de gravar                                              |
+| `src/components/OfflinePanel.tsx` | Aviso na lista de OS: quantas guardadas, quantas pendentes, se está sem internet; botões "Baixar minhas OS" e "Enviar agora" |
+
+Comportamentos:
+
+- ao voltar a rede (`evento online`), a fila é enviada sozinha, em silêncio;
+- o download é **manual** de propósito: consome dados do celular do técnico e ele escolhe a hora;
+- OS finalizada ou cancelada não é baixada (já foi enviada).
+
+### Verificado
+
+- `lint` + `typecheck` + `build` limpos nas duas versões.
+- IndexedDB disponível no navegador de teste: gravação e leitura de OS + fila conferidas.
+- Painel presente no bundle publicado do preview (`Baixar minhas OS`, `OS guardada`, `Sem internet`, `rota-perferro-offline`).
+
+### O que AINDA NÃO funciona offline (próxima etapa)
+
+1. **Login sem internet** — continua exigindo rede. Sem sessão válida o técnico não entra. Resolver isso exige guardar o token por mais tempo e aceitar entrar offline com a sessão anterior.
+2. **Abrir a OS pela cópia local** — a tela de execução ainda lê do servidor. Falta um caminho: "sem rede, abrir a cópia baixada".
+3. **Salvar o relatório offline** — a fila já existe, mas a tela de execução ainda não enfileira.
+4. **PDF offline** — o PDF usa QR de `api.qrserver.com` (serviço externo) e fotos por URL do servidor. Sem rede, sai sem QR e sem fotos.
+
+**Nada disso está publicado** — a etapa atual vive no preview.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
