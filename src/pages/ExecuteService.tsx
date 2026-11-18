@@ -757,6 +757,16 @@ export default function ExecuteService() {
       )
 
       const temFotosNovas = newPhotos.length > 0
+
+      // A qual equipamento pertence cada foto nova, na ordem em que foram
+      // tiradas. Sem isso, ao enviar, o sistema não sabe em qual seção do
+      // relatório encaixar a imagem — e ela apareceria só no bloco geral.
+      const fotosPorEquip: Record<string, number> = {}
+      for (const p of newPhotos) {
+        const chave = p.equipmentId || orderEquipments[0]?.id || '_sem'
+        fotosPorEquip[chave] = (fotosPorEquip[chave] || 0) + 1
+      }
+
       // UMA entrada por OS: o envio manda o relatório e, se o técnico finalizou
       // offline, o status junto. Duas entradas separadas fariam a segunda
       // parecer "conflito", porque a primeira já muda o `updated` no servidor.
@@ -767,6 +777,7 @@ export default function ExecuteService() {
           ...payload,
           equipment_sections: secoes,
           _finalizar: marcarFinalizada,
+          _fotosPorEquip: fotosPorEquip,
         } as Record<string, unknown>,
         baseUpdated: copia?.baseUpdated || order.updated || '',
       })

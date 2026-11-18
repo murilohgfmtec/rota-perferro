@@ -231,7 +231,10 @@ export const offlineSync = {
         }
 
         // `_finalizar` é um sinal nosso, não um campo do banco: sai do payload.
-        const { _finalizar, ...dadosRelatorio } = item.payload as Record<string, unknown>
+        const { _finalizar, _fotosPorEquip, ...dadosRelatorio } = item.payload as Record<
+          string,
+          unknown
+        >
 
         // FOTOS tiradas offline: saem do aparelho agora que há rede.
         // Vão pelo multipart do relatório, que é o único caminho que o
@@ -255,6 +258,55 @@ export const offlineSync = {
         // Confirmadas no servidor: apaga a cópia local das fotos.
         if (fotosNovas.length > 0) {
           await fotosLocais.limparNovas(item.osId).catch(() => {})
+
+          // As fotos chegaram, mas o PocketBase gerou nomes novos para elas e o
+          // vínculo com o equipamento (equipment_sections[].photos) aponta para
+          // nomes antigos. Sem este passo a foto aparece só no bloco geral do
+          // PDF, e não na seção do aparelho a que pertence.
+          try {
+            const atualizado = await serviceReportsService.getByServiceOrder(item.osId)
+            if (atualizado && Array.isArray(atualizado.photos)) {
+              const existentes = new Set<string>()
+              for (const sec of (atualizado as any).equipment_sections || []) {
+                for (const p of sec.photos || []) existentes.add(p)
+              }
+              const semDono = (atualizado.photos as string[]).filter((p) => !existentes.has(p))
+
+              if (semDono.length > 0) {
+                const equipsDoRelatorio = (dadosRelatorio as any).equipment_sections || []
+                const secoes = equipsDoRelatorio.map((sec: any) => ({
+                  ...sec,
+                  photos: Array.from(
+                    new Set([
+                      ...(sec.photos || []),
+                      ...(equipsDoRelatorio.length === 1 ? semDono : []),
+                    ]),
+                  ),
+                }))
+                // OS com um único equipamento: a foto é claramente dele.
+                // Com vários, o técnico escolheu o aparelho ao tirar a foto, e
+                // essa informação está no payload original (`_fotosPorEquip`).
+                const porEquip = _fotosPorEquip as Record<string, number> | undefined
+                if (porEquip && equipsDoRelatorio.length > 1) {
+                  let cursor = 0
+                  for (const sec of secoes) {
+                    const qtd = porEquip[sec.equipment_id] || 0
+                    if (qtd > 0) {
+                      sec.photos = Array.from(
+                        new Set([...(sec.photos || []), ...semDono.slice(cursor, cursor + qtd)]),
+                      )
+                      cursor += qtd
+                    }
+                  }
+                }
+                await serviceReportsService.update(atualizado.id, {
+                  equipment_sections: secoes,
+                } as never)
+              }
+            }
+          } catch {
+            /* o vínculo é melhor-esforço: a foto já está salva no relatório */
+          }
         }
 
         // Finalizou offline: marca a OS como concluída depois de gravar o relatório.
