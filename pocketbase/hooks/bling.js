@@ -22,11 +22,8 @@
  * existe — consultar 40 pedidos custaria 41 chamadas contra um teto de 3/s.
  */
 
-const BASE = 'https://api.bling.com.br/Api/v3'
-const INTERVALO_MS = 350
-const MAX_PEDIDOS_POR_SINCRONIZACAO = 40
-
 routerAdd('GET', '/backend/v1/bling/autorizar', (e) => {
+  const BASE = 'https://api.bling.com.br/Api/v3'
   const userId = e.auth?.id
   if (!userId) return e.unauthorizedError('auth required')
   if (e.auth.getString('role') !== 'admin') {
@@ -63,6 +60,7 @@ routerAdd('GET', '/backend/v1/bling/autorizar', (e) => {
 })
 
 routerAdd('GET', '/backend/v1/bling/callback', (e) => {
+  const BASE = 'https://api.bling.com.br/Api/v3'
   const query = e.request.url.query()
   const code = query.get('code') || ''
   const state = query.get('state') || ''
@@ -83,8 +81,8 @@ routerAdd('GET', '/backend/v1/bling/callback', (e) => {
   const redirect = `${$secrets.get('SITE_URL') || ''}/backend/v1/bling/callback`
 
   try {
-    const basic = $security.base64 ? '' : ''
-    const autorizacao = 'Basic ' + clientId + ':' + clientSecret
+    // Basic auth: base64 de "client_id:client_secret", como o Bling exige.
+    const autorizacao = 'Basic ' + btoa(clientId + ':' + clientSecret)
     const resposta = $http.send({
       url: `${BASE}/oauth/token`,
       method: 'POST',
@@ -171,6 +169,9 @@ routerAdd('GET', '/backend/v1/bling/status', (e) => {
 })
 
 routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
+  const BASE = 'https://api.bling.com.br/Api/v3'
+  const INTERVALO_MS = 350
+  const MAX_PEDIDOS_POR_SINCRONIZACAO = 40
   const userId = e.auth?.id
   if (!userId) return e.unauthorizedError('auth required')
   if (e.auth.getString('role') !== 'admin') return e.forbiddenError('Apenas admin.')
