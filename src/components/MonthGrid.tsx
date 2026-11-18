@@ -1,7 +1,8 @@
 import React from 'react'
 import type { ServiceOrder, ServiceOrderStatus } from '@/types/database'
 import { STATUS_CONFIG } from '@/lib/schedule'
-import { Clock } from 'lucide-react'
+import { mapaDeFeriados, nomeCurto } from '@/lib/feriados'
+import { Clock, PartyPopper } from 'lucide-react'
 
 interface MonthGridProps {
   currentMonthDate: Date
@@ -71,6 +72,14 @@ export function MonthGrid({
     }
   })
 
+  // Feriados do mês exibido. Passa pelo ano anterior e seguinte porque a grade
+  // mostra dias vizinhos, e um feriado deles também precisa aparecer.
+  const feriados = {
+    ...mapaDeFeriados(year - 1),
+    ...mapaDeFeriados(year),
+    ...mapaDeFeriados(year + 1),
+  }
+
   const weekHeaderLabels = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom']
 
   return (
@@ -88,6 +97,7 @@ export function MonthGrid({
       <div className="grid grid-cols-7 gap-1 sm:gap-2">
         {days.map((day) => {
           const dayOrders = orders.filter((o) => o.scheduled_date === day.iso)
+          const feriado = feriados[day.iso]
           const MAX_VISIBLE_CHIPS = 3
           const visibleChips = dayOrders.slice(0, MAX_VISIBLE_CHIPS)
           const extraCount = dayOrders.length - MAX_VISIBLE_CHIPS
@@ -105,14 +115,21 @@ export function MonthGrid({
                   onDrop(e, day.iso)
                 }
               }}
+              title={
+                feriado
+                  ? `${feriado.nome}${feriado.tipo === 'facultativo' ? ' (ponto facultativo)' : ' (feriado nacional)'}`
+                  : undefined
+              }
               className={`min-h-[90px] sm:min-h-[120px] rounded-xl border p-1.5 sm:p-2 flex flex-col justify-between transition-all cursor-pointer ${
                 day.isToday
                   ? 'bg-[#1b263b]/70 border-[#81C64D]/60 shadow-sm shadow-[#81C64D]/15'
                   : day.isSelected
                     ? 'bg-[#151f30] border-slate-600'
-                    : day.isCurrentMonth
-                      ? 'bg-[#0f1624] border-slate-800/80 hover:border-slate-700'
-                      : 'bg-slate-950/40 border-slate-900/60 opacity-40 hover:opacity-70'
+                    : feriado?.tipo === 'nacional' && day.isCurrentMonth
+                      ? 'bg-rose-950/25 border-rose-900/50 hover:border-rose-800/70'
+                      : day.isCurrentMonth
+                        ? 'bg-[#0f1624] border-slate-800/80 hover:border-slate-700'
+                        : 'bg-slate-950/40 border-slate-900/60 opacity-40 hover:opacity-70'
               }`}
             >
               {/* Número do dia */}
@@ -121,9 +138,11 @@ export function MonthGrid({
                   className={`text-xs font-bold ${
                     day.isToday
                       ? 'text-[#81C64D] bg-[#81C64D]/15 px-1.5 py-0.5 rounded'
-                      : day.isCurrentMonth
-                        ? 'text-slate-200'
-                        : 'text-slate-500'
+                      : feriado?.tipo === 'nacional'
+                        ? 'text-rose-300'
+                        : day.isCurrentMonth
+                          ? 'text-slate-200'
+                          : 'text-slate-500'
                   }`}
                 >
                   {day.dayNumber}
@@ -135,6 +154,20 @@ export function MonthGrid({
                   </span>
                 )}
               </div>
+
+              {/* Feriado: nome curto, dentro do quadradinho do dia */}
+              {feriado && (
+                <div
+                  className={`mb-1 flex items-center gap-1 rounded px-1 py-0.5 text-[9px] font-semibold leading-tight ${
+                    feriado.tipo === 'nacional'
+                      ? 'bg-rose-500/15 text-rose-300 border border-rose-500/25'
+                      : 'bg-amber-500/10 text-amber-300/90 border border-amber-500/20'
+                  }`}
+                >
+                  <PartyPopper className="w-2.5 h-2.5 shrink-0" />
+                  <span className="truncate">{nomeCurto(feriado.nome)}</span>
+                </div>
+              )}
 
               {/* Lista de chips resumidos */}
               <div className="flex-1 space-y-1 overflow-hidden">

@@ -5,6 +5,7 @@ import { clientsService } from '@/services/clients'
 import { equipmentsService } from '@/services/equipments'
 import { usersService } from '@/services/users'
 import { useAuth } from '@/contexts/AuthContext'
+import { feriadoEm } from '@/lib/feriados'
 import type { Client, Equipment, User, ServiceType, ServicePriority } from '@/types/database'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -595,6 +596,26 @@ export default function NewServiceOrder() {
                 onChange={(e) => setScheduledDate(e.target.value)}
                 className="bg-slate-900 border-slate-700 text-xs text-white"
               />
+              {(() => {
+                const f = feriadoEm(scheduledDate)
+                if (!f) return null
+                const nacional = f.tipo === 'nacional'
+                return (
+                  <p
+                    className={`text-[11px] rounded-lg px-2 py-1.5 border ${
+                      nacional
+                        ? 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                        : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                    }`}
+                  >
+                    <strong>{nacional ? 'Feriado nacional' : 'Ponto facultativo'}:</strong> {f.nome}
+                    .{' '}
+                    {nacional
+                      ? 'O cliente provavelmente não atende neste dia.'
+                      : 'O comércio costuma abrir — confirme com o cliente.'}
+                  </p>
+                )
+              })()}
             </div>
 
             <div className="space-y-1.5">

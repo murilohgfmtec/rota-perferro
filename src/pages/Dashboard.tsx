@@ -16,6 +16,7 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { STATUS_CONFIG, STATUS_LEGEND_ORDER, minutesToLabel } from '@/lib/schedule'
+import { feriadosDoAno } from '@/lib/feriados'
 import { DayHourGrid } from '@/components/DayHourGrid'
 import { MonthGrid } from '@/components/MonthGrid'
 import { MiniMonthCalendar, toIsoDate } from '@/components/MiniMonthCalendar'
@@ -36,6 +37,11 @@ export default function Dashboard() {
   const [filterTech, setFilterTech] = useState<string>('all')
   const [view, setView] = useState<'month' | 'week' | 'day'>('week')
   const [currentMonthDate, setCurrentMonthDate] = useState<Date>(() => new Date())
+
+  // Feriados apenas do mês que está sendo exibido (legenda do rodapé).
+  const feriadosDoMes = feriadosDoAno(currentMonthDate.getFullYear()).filter(
+    (f) => Number(f.data.slice(5, 7)) === currentMonthDate.getMonth() + 1,
+  )
   const [draggedOrderId, setDraggedOrderId] = useState<string | null>(null)
   const [selectedDayIso, setSelectedDayIso] = useState<string>(() => toIsoDate(new Date()))
 
@@ -626,7 +632,41 @@ export default function Dashboard() {
                 </span>
               )
             })}
+
+            {/* Feriados: só aparecem quando o mês exibido tem algum, para não
+                poluir a legenda em meses sem feriado. */}
+            {feriadosDoMes.length > 0 && (
+              <>
+                <span className="w-px h-4 bg-slate-700 mx-1" />
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-rose-400" />
+                  <span className="text-[11px] text-slate-300">Feriado nacional</span>
+                </span>
+                {feriadosDoMes.some((f) => f.tipo === 'facultativo') && (
+                  <span className="flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-amber-400" />
+                    <span className="text-[11px] text-slate-300">Ponto facultativo</span>
+                  </span>
+                )}
+              </>
+            )}
           </div>
+
+          {/* Lista dos feriados do mês: nome por extenso, já que no quadradinho
+              do dia o nome aparece abreviado. */}
+          {feriadosDoMes.length > 0 && (
+            <div className="mt-2 text-[11px] text-slate-400 flex flex-wrap gap-x-4 gap-y-1">
+              <span className="font-semibold text-slate-300">Feriados do mês:</span>
+              {feriadosDoMes.map((f) => (
+                <span
+                  key={f.data}
+                  className={f.tipo === 'nacional' ? 'text-rose-300' : 'text-amber-300/90'}
+                >
+                  {f.data.slice(8, 10)}/{f.data.slice(5, 7)} — {f.nome}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
