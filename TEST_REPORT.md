@@ -485,6 +485,40 @@ Comportamentos:
 
 ---
 
+## 15.8 ITEM 1 do offline — TESTADO E APROVADO (2026-11-18)
+
+Versão **0.0.99** no preview. Este item passou no teste real, com a rede desligada no navegador.
+
+### O que o item 1 entrega
+
+O técnico abre a OS **sem internet**, a partir da cópia guardada no aparelho.
+
+### Defeito encontrado no primeiro teste (e corrigido)
+
+O primeiro download gravava a OS **sem nenhuma seção de equipamento e sem questionário** — o `equipment_sections` vinha vazio, porque o questionário não existe no registro do relatório até o técnico salvar; ele é resolvido a partir dos templates. Resultado: a OS abria offline, mas sem nada para responder — o técnico não conseguiria trabalhar.
+
+Corrigido em `offlineSync.baixarOrdem`: o download agora resolve o questionário de cada equipamento (e o de preparação), guardando-o **já respondível** na cópia local.
+
+### Teste executado (rede desligada)
+
+| Passo                                         | Resultado                                                                                             |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Login, painel "Baixar minhas OS"              | 1 OS baixada ✅                                                                                       |
+| Conteúdo da cópia local                       | 2 seções, **4 itens em cada**, template "Checklist Manutenção Preventiva", preparação com 4 itens ✅  |
+| Rede desligada (`navigator.onLine === false`) | ✅                                                                                                    |
+| Abrir `/servicos/{id}/executar`               | Abriu pela cópia, com o aviso âmbar "Aberto pela cópia do aparelho" ✅                                |
+| Número da OS na tela                          | QA-OFF-0001 ✅                                                                                        |
+| Questões do questionário visíveis             | "LIMPEZA DAS PLACAS EVAPORATIVAS E RESERVATÓRIO", "ENCANAMENTOS E BOMBAS D'ÁGUA", "HÉLICE E GRADE" ✅ |
+| Botões Conforme/Irregular                     | 8 pares (2 equipamentos × 4 itens) ✅                                                                 |
+
+### O que AINDA não funciona neste item (é o item 2)
+
+Clicar em **"Salvar Rascunho" sem rede não mostra erro e não salva**: a tela ainda chama o servidor. O botão responde, nada acontece e nada avisa — comportamento pior que um erro, porque o técnico acha que salvou. **Isso é exatamente o que o item 2 resolve.**
+
+**Não publicado** — segue no preview até o ciclo offline fechar.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
