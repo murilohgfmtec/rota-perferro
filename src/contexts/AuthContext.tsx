@@ -24,6 +24,21 @@ interface AuthContextType {
   logout: () => void
 }
 
+/**
+ * Diferencia "o servidor recusou o token" (401, sessão inválida de verdade) de
+ * "não deu para falar com o servidor" (sem internet, rede caindo).
+ * No primeiro caso a sessão cai; no segundo a pessoa continua logada.
+ */
+function ehFalhaDeRede(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true
+  if (err instanceof TypeError) return true // fetch rejeitado por falta de conexão
+  const status = (err as { status?: number })?.status
+  if (status === 0 || status === undefined) return true
+  // 401/403 = token recusado; 5xx = servidor com problema, não é a sessão
+  // da pessoa que está errada.
+  return status >= 500
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined)
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -58,8 +73,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const res = await pb.collection('users').authRefresh()
         if (cancelado) return
         setUser(res.record as unknown as User)
-      } catch {
+      } catch (err: unknown) {
         if (cancelado) return
+
+        // FALHA DE REDE NÃO É SESSÃO INVÁLIDA.
+        // Sem internet o authRefresh não chega no servidor e lança erro de rede
+        // (status 0 / TypeError), não 401. Derrubar a sessão nesse caso expulsaria
+        // o técnico para o login justamente quando ele está sem sinal — e o login
+        // também exige rede, então ele ficaria fora do app.
+        if (ehFalhaDeRede(err)) {
+          setUser(pb.authStore.record as unknown as User)
+          return
+        }
+
+        // Aqui sim: o servidor respondeu que o token não vale mais.
         pb.authStore.clear()
         setUser(null)
         if (!window.location.pathname.startsWith('/login')) {
