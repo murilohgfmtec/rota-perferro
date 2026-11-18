@@ -16,8 +16,6 @@
  * interpretado não apaga dado real sem o usuário clicar em confirmar na tela.
  */
 
-const AGENT_SLUG = 'assistente-rota'
-
 routerAdd(
   'POST',
   '/backend/v1/assistente/chat',
@@ -29,13 +27,12 @@ routerAdd(
       return e.badRequestError('message is required')
     }
 
-    const conversationId = body.conversation_id || null
-    const agent = $ai.agent(AGENT_SLUG)
+    const agent = $ai.agent('assistente-rota')
 
     try {
       const conv = agent.getOrCreateConversation({
         user_id: userId,
-        id: conversationId,
+        id: body.conversation_id || null,
       })
       const iter = agent.chat({
         user_id: userId,
@@ -75,7 +72,7 @@ routerAdd(
   (e) => {
     const userId = e.auth?.id
     if (!userId) return e.unauthorizedError('auth required')
-    const list = $ai.agent(AGENT_SLUG).listConversations({ user_id: userId, limit: 30 })
+    const list = $ai.agent('assistente-rota').listConversations({ user_id: userId, limit: 30 })
     return e.json(200, { items: list })
   },
   $apis.requireAuth(),
@@ -87,9 +84,8 @@ routerAdd(
   (e) => {
     const userId = e.auth?.id
     if (!userId) return e.unauthorizedError('auth required')
-    const id = e.request.pathValue('id')
-    const messages = $ai.agent(AGENT_SLUG).listMessages({
-      conversation_id: id,
+    const messages = $ai.agent('assistente-rota').listMessages({
+      conversation_id: e.request.pathValue('id'),
       user_id: userId,
       limit: 100,
     })

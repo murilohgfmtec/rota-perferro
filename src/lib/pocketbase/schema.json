@@ -29,29 +29,21 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         },
         {
           "name": "role",
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": [
-            "admin",
-            "technician"
-          ]
+          "selectValues": ["admin", "technician"]
         },
         {
           "name": "vehicle",
@@ -165,24 +157,17 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
-      "indexes": [
-        "CREATE INDEX idx_clients_name ON clients (name)"
-      ]
+      "indexes": ["CREATE INDEX idx_clients_name ON clients (name)"]
     },
     {
       "name": "catalog_items",
@@ -206,11 +191,7 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": [
-            "product",
-            "part",
-            "service"
-          ]
+          "selectValues": ["product", "part", "service"]
         },
         {
           "name": "unit",
@@ -247,19 +228,14 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         },
         {
           "name": "active",
@@ -356,19 +332,14 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
       "indexes": [
@@ -399,10 +370,7 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": [
-            "team",
-            "technician"
-          ]
+          "selectValues": ["team", "technician"]
         },
         {
           "name": "team_name",
@@ -440,19 +408,14 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
       "indexes": [
@@ -523,12 +486,7 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": [
-            "low",
-            "medium",
-            "high",
-            "urgent"
-          ]
+          "selectValues": ["low", "medium", "high", "urgent"]
         },
         {
           "name": "description",
@@ -547,46 +505,28 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         },
         {
           "name": "service_type",
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": [
-            "preventive",
-            "corrective",
-            "installation",
-            "inspection",
-            "preventiva"
-          ]
+          "selectValues": ["preventive", "corrective", "installation", "inspection", "preventiva"]
         },
         {
           "name": "status",
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": [
-            "open",
-            "in_progress",
-            "finished",
-            "canceled",
-            "delayed",
-            "paused"
-          ]
+          "selectValues": ["open", "in_progress", "finished", "canceled", "delayed", "paused"]
         },
         {
           "name": "equipment_ids",
@@ -700,19 +640,14 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         },
         {
           "name": "equipment_sections",
@@ -733,9 +668,7 @@
           "system": false
         }
       ],
-      "indexes": [
-        "CREATE INDEX idx_report_so ON service_reports (service_order_id)"
-      ]
+      "indexes": ["CREATE INDEX idx_report_so ON service_reports (service_order_id)"]
     },
     {
       "name": "questionnaire_templates",
@@ -784,19 +717,14 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         },
         {
           "name": "target",
@@ -811,9 +739,7 @@
           "system": false
         }
       ],
-      "indexes": [
-        "CREATE INDEX idx_qt_service_type ON questionnaire_templates (service_type)"
-      ]
+      "indexes": ["CREATE INDEX idx_qt_service_type ON questionnaire_templates (service_type)"]
     }
   ]
 }
