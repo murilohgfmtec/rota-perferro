@@ -1,19 +1,29 @@
 import { offlineDB } from '@/lib/offline'
 import { serviceOrdersService } from '@/services/serviceOrders'
 import { serviceReportsService } from '@/services/serviceReports'
+import { equipmentsService } from '@/services/equipments'
+import { questionnaireService } from '@/services/questionnaire'
+import { buildPreparationTemplate, initPreparationChecklist } from '@/lib/preparation'
+import type { ChecklistItem, Equipment, ServiceReport } from '@/types/database'
 
 /**
  * Sincronização entre o aparelho e o servidor para o trabalho em campo.
  *
- * Cenário que isso resolve: o técnico está no prédio do cliente, sem sinal, e
- * precisa abrir a OS que já tinha baixado ao sair da base. Ao voltar o sinal,
- * o que ele produziu sobe.
+ * Cenário que resolve: o técnico está no prédio do cliente, sem sinal, e
+ * precisa abrir a OS que já baixou ao sair da base. Ao voltar o sinal, o que
+ * ele produziu sobe.
  *
- * Decisão de projeto — um dono por OS: o sistema define um técnico responsável
- * por ordem de serviço, então não existe edição simultânea da mesma OS por
- * duas pessoas. O único caso parecido, o MESMO técnico em dois aparelhos, é
- * tratado pelo baseUpdated: se o servidor mudou depois da cópia baixada, o
- * envio é recusado e a decisão fica com a pessoa.
+ * Premissa confirmada pelo dono — UM dono por OS: o sistema define um único
+ * técnico responsável por ordem de serviço, então não existe edição simultânea
+ * da mesma OS por duas pessoas. O único caso parecido, o MESMO técnico em dois
+ * aparelhos, é tratado pelo `baseUpdated`: se o servidor mudou depois da cópia
+ * baixada, o envio é recusado e a decisão fica com a pessoa.
+ *
+ * Detalhe CRÍTICO do download: o questionário de cada equipamento NÃO existe no
+ * registro do relatório até o técnico salvar — ele é resolvido a partir dos
+ * templates. Se a cópia local guardasse só o relatório do servidor, o técnico
+ * abriria a OS offline SEM o questionário para responder. Por isso o download
+ * resolve o questionário (e o de preparação) e guarda já respondível.
  */
 
 export interface ResultadoDownload {
@@ -27,22 +37,112 @@ export interface ResultadoEnvio {
   falhas: Array<{ osId: string; motivo: string }>
 }
 
+const DEFAULT_CHECKLIST: ChecklistItem[] = [
+  { question: 'Limpeza das placas evaporativas e reservatório', type: 'check', isOk: true },
+  { question: "Limpeza dos encanamentos e bombas d'água", type: 'check', isOk: true },
+  { question: 'Limpeza de hélice e grade', type: 'check', isOk: true },
+  { question: 'Teste de sensores, bombas, inversor, swing e motor', type: 'check', isOk: true },
+]
+
 export const offlineSync = {
-  /** Baixa uma OS específica (usada ao abrir a OS com rede). */
+  /**
+   * Baixa a OS e monta a cópia local COMPLETA para uso sem sinal:
+   * OS + relatório + questionário resolvido de cada equipamento + preparação.
+   */
   async baixarOrdem(ordemId: string): Promise<void> {
     const ordem = await serviceOrdersService.getById(ordemId)
     const relatorio = await serviceReportsService.getByServiceOrder(ordemId)
+
+    // Equipamentos da OS (o expand pode vir vazio em OS antiga)
+    let equips: Equipment[] = []
+    if (Array.isArray(ordem.expand?.equipment_ids) && ordem.expand.equipment_ids.length > 0) {
+      equips = ordem.expand.equipment_ids
+    } else if (ordem.expand?.equipment_id) {
+      equips = [ordem.expand.equipment_id]
+    } else if (Array.isArray(ordem.equipment_ids) && ordem.equipment_ids.length > 0) {
+      const buscados = await Promise.all(
+        ordem.equipment_ids.map((id) => equipmentsService.getById(id).catch(() => null)),
+      )
+      equips = buscados.filter(Boolean) as Equipment[]
+    } else if (ordem.equipment_id) {
+      const um = await equipmentsService.getById(ordem.equipment_id).catch(() => null)
+      if (um) equips = [um]
+    }
+
+    const secoesExistentes: any[] =
+      relatorio && Array.isArray((relatorio as any).equipment_sections)
+        ? ((relatorio as any).equipment_sections as any[])
+        : []
+
+    // Resolve o questionário de cada equipamento e guarda em branco para responder
+    const secoes = []
+    for (const eq of equips) {
+      const existente = secoesExistentes.find((s) => s?.equipment_id === eq.id) || {}
+      const respondido = Array.isArray(existente.checklist_data) ? existente.checklist_data : []
+
+      let emBranco: ChecklistItem[] = []
+      let nomeTpl = existente.questionnaire_name || ''
+      if (respondido.length === 0) {
+        const tpl = await questionnaireService.resolveForEquipment(ordem.service_type, eq.type)
+        if (tpl && Array.isArray(tpl.questions) && tpl.questions.length > 0) {
+          nomeTpl = tpl.name
+          emBranco = tpl.questions.map((q) => ({
+            question: q.question,
+            type: q.type,
+            options: q.options,
+            required: q.required,
+            isOk: q.type === 'check' ? true : undefined,
+          }))
+        } else {
+          nomeTpl = nomeTpl || 'Checklist Padrão'
+          emBranco = DEFAULT_CHECKLIST.map((c) => ({ ...c }))
+        }
+      }
+
+      secoes.push({
+        ...existente,
+        equipment_id: eq.id,
+        equipment_code: eq.code,
+        equipment_name: eq.name,
+        equipment_type: eq.type,
+        technical_summary: existente.technical_summary || '',
+        checklist_data: respondido.length > 0 ? respondido : emBranco,
+        questionnaire_name: nomeTpl,
+        items_used: existente.items_used || [],
+        photos: existente.photos || [],
+      })
+    }
+
+    // Preparação: usa a salva no relatório ou resolve o template para já vir pronto
+    let preparacao: ChecklistItem[] = []
+    let prepTemplate = null
+    if (relatorio && Array.isArray((relatorio as any).checklist_preparation)) {
+      preparacao = (relatorio as any).checklist_preparation
+    }
+    if (preparacao.length === 0) {
+      const tpl = await questionnaireService.resolvePreparation(ordem.service_type)
+      prepTemplate = buildPreparationTemplate(tpl, ordem.service_type)
+      preparacao = initPreparationChecklist(prepTemplate)
+    }
+
+    const relatorioLocal = {
+      ...(relatorio || {}),
+      service_order_id: ordem.id,
+      equipment_sections: secoes,
+      checklist_preparation: preparacao,
+    }
+
     await offlineDB.salvarOrdem(
-      ordemId,
+      ordem.id,
       ordem as unknown as Record<string, unknown>,
-      (relatorio as unknown as Record<string, unknown>) || null,
+      relatorioLocal as unknown as Record<string, unknown>,
       ordem.updated || '',
     )
   },
 
   /**
-   * Baixa para o aparelho as OS do técnico que ainda não estão concluídas,
-   * junto com o relatório de cada uma. Chamado quando há rede.
+   * Baixa para o aparelho as OS do técnico que ainda não estão concluídas.
+   * Chamado quando há rede.
    */
   async baixarMinhasOrdens(technicianId: string): Promise<ResultadoDownload> {
     let baixadas = 0
@@ -96,7 +196,12 @@ export const offlineSync = {
           await serviceReportsService.create(item.payload as never)
         }
 
-        await this.baixarOrdem(item.osId)
+        // Atualiza a cópia local com o estado novo do servidor
+        try {
+          await this.baixarOrdem(item.osId)
+        } catch {
+          /* sem rede de novo: a fila já foi limpa, a cópia fica como está */
+        }
         await offlineDB.removerDaFila(item.id)
         resultado.enviados += 1
       } catch (err) {
