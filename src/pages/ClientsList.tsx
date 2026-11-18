@@ -193,8 +193,8 @@ export default function ClientsList() {
             )}
           </div>
 
-          {/* Botões roláveis no celular: cada um com área de toque de 44px */}
-          <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 sm:flex-wrap sm:overflow-visible">
+          {/* Quebra em linhas no celular para nenhuma opção ficar escondida; toque de 44px */}
+          <div className="flex flex-wrap gap-2">
             {[
               { value: 'todos', label: 'Todos', total: equipments.length },
               ...tiposDisponiveis.map((t) => ({
