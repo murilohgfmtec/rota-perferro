@@ -403,6 +403,43 @@ Token inválido injetado no `localStorage` + abrir `/clientes`:
 
 ---
 
+## 15.6 Comportamento SEM INTERNET (rodada 17 — 2026-11-18)
+
+Testado desligando a rede no navegador contra a produção. Versão **0.0.92**.
+
+### O que já funcionava
+
+- **O app abre offline.** O service worker (`public/sw.js`) guarda o HTML, o JS, o CSS e o manifest, e serve a navegação a partir do cache quando a rede falha. Confirmado: com `navigator.onLine === false`, a tela de login abriu normalmente.
+- **A sessão não cai por falta de rede** (depois da correção abaixo).
+
+### O que NÃO funciona offline — e é o ponto principal
+
+**Nada que dependa do banco funciona offline.** O service worker tem uma regra explícita de segurança: **nunca cacheia `/api` nem `/backend`**. O comentário no arquivo explica o motivo: dado de cliente e login sempre vão à rede. A consequência prática para o técnico é:
+
+| Ação                         | Offline                                                                        |
+| ---------------------------- | ------------------------------------------------------------------------------ |
+| Abrir o app instalado        | ✅ funciona (vem do cache)                                                     |
+| **Fazer login**              | ❌ falha — o login é uma chamada ao servidor ("Não foi possível entrar")       |
+| Ver a lista de OS            | ❌ lista vazia ("Nenhuma ordem de serviço encontrada")                         |
+| Abrir uma OS                 | ❌ não carrega                                                                 |
+| **Iniciar uma OS**           | ❌ não salva                                                                   |
+| Preencher o relatório        | ❌ o formulário abre, mas salvar/finalizar não vai ao servidor                 |
+| **Gerar o PDF do relatório** | ❌ o relatório depende de dados do servidor; a rota abre mas fica sem conteúdo |
+
+### Regressão encontrada e corrigida nesta rodada
+
+A conferência de sessão que entrou na **0.0.90** chamava `authRefresh()`, que exige rede. Sem internet, a chamada falhava e o app derrubava a sessão e mandava o técnico para o login — **onde ele também não conseguiria entrar**. Ou seja: o app expulsava o usuário justamente na situação em que ele mais precisa dele.
+
+Corrigido em `src/contexts/AuthContext.tsx`: a função `ehFalhaDeRede()` separa "o servidor recusou o token" (401/403 → derruba a sessão) de "não deu para falar com o servidor" (sem rede, `TypeError`, 5xx → **mantém a sessão**).
+
+**Teste:** token válido injetado + rede desligada + abrir `/servicos` → permaneceu em `/servicos`, com o menu e o nome do usuário, **sem** ser redirecionado para o login.
+
+### Conclusão honesta
+
+Hoje o app é **online-first**: abre offline, mas não opera offline. Para o técnico em campo sem sinal — que é o cenário realista — isso significa que ele **precisa de internet para trabalhar**. Fazer o app funcionar de verdade offline exigiria uma fila local (IndexedDB) com sincronização: as OS do dia baixadas ao abrir, as respostas salvas no aparelho e enviadas quando a rede voltar, e o PDF gerado a partir do dado local.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
