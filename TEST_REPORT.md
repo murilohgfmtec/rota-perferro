@@ -758,6 +758,19 @@ Conferido contra a **Portaria MGI nº 11.460/2025** (calendário oficial de 2026
 
 **Cuidado ao conferir por imagem:** a leitura de tela sugeriu que 15/11 estava na coluna de sábado. A checagem por posição no DOM mostrou coluna 6 = domingo, que é o correto. Imagem serve para ver o desenho; para conferir posição, medir o DOM.
 
+### Correção de cor (0.0.126)
+
+O dono apontou que a cor do feriado era a mesma de **Atrasado**. Estava certo — e o problema era maior: feriado nacional usava `rose` (idêntico a `delayed`) e ponto facultativo usava `amber` (idêntico a `in_progress`). Duas cores em conflito com a legenda de status.
+
+Regra adotada: **feriado é sobre o DIA, status é sobre a OS** — então feriado não pode usar nenhuma cor da paleta de status (sky, amber, emerald, slate, rose, violet).
+
+| Categoria         | Antes                        | Agora                                                                             |
+| ----------------- | ---------------------------- | --------------------------------------------------------------------------------- |
+| Feriado nacional  | `rose` (igual a Atrasado)    | **teal**, fundo e borda                                                           |
+| Ponto facultativo | `amber` (igual a Executando) | **amarelo com borda tracejada** — o tracejado separa do âmbar cheio de Executando |
+
+Aplicado nos três lugares: quadradinho do dia, legenda do rodapé e aviso na nova OS. Verificado no DOM: os 3 feriados de novembro com `teal: true, rose: false, amber: false`.
+
 **Não publicado** — segue no preview.
 
 ---
