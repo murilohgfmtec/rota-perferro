@@ -233,11 +233,28 @@ export const offlineSync = {
         // `_finalizar` é um sinal nosso, não um campo do banco: sai do payload.
         const { _finalizar, ...dadosRelatorio } = item.payload as Record<string, unknown>
 
+        // FOTOS tiradas offline: saem do aparelho agora que há rede.
+        // Vão pelo multipart do relatório, que é o único caminho que o
+        // PocketBase aceita para arquivo.
+        const fotosNovas = await fotosLocais.novasDaOrdem(item.osId).catch(() => [])
+
         const relatorioExistente = await serviceReportsService.getByServiceOrder(item.osId)
         if (relatorioExistente) {
-          await serviceReportsService.update(relatorioExistente.id, dadosRelatorio as never)
+          await serviceReportsService.update(
+            relatorioExistente.id,
+            dadosRelatorio as never,
+            fotosNovas.length > 0 ? { newPhotos: fotosNovas } : undefined,
+          )
         } else {
-          await serviceReportsService.create(dadosRelatorio as never)
+          await serviceReportsService.create(
+            dadosRelatorio as never,
+            fotosNovas.length > 0 ? { newPhotos: fotosNovas } : undefined,
+          )
+        }
+
+        // Confirmadas no servidor: apaga a cópia local das fotos.
+        if (fotosNovas.length > 0) {
+          await fotosLocais.limparNovas(item.osId).catch(() => {})
         }
 
         // Finalizou offline: marca a OS como concluída depois de gravar o relatório.

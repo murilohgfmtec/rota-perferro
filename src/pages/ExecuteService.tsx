@@ -36,6 +36,7 @@ import {
 import { EquipmentExecutionCard } from '@/components/EquipmentExecutionCard'
 import { offlineDB } from '@/lib/offline'
 import { offlineSync } from '@/lib/offlineSync'
+import { fotosLocais } from '@/lib/fotosLocais'
 import { ehFalhaDeRede } from '@/lib/rede'
 import { CloudOff } from 'lucide-react'
 import {
@@ -577,6 +578,16 @@ export default function ExecuteService() {
             equipmentId || (orderEquipments.length === 1 ? orderEquipments[0].id : undefined)
           setNewPhotos((prev) => [...prev, processed])
           addedCount++
+
+          // Guarda a foto no APARELHO imediatamente. Sem isso a foto vive só na
+          // memória da tela: se o técnico fechar o app, ou se estiver sem sinal,
+          // ela se perde e nunca chega ao servidor.
+          try {
+            const indice = Date.now() + addedCount
+            await fotosLocais.guardarNova(id!, indice, processed.file)
+          } catch {
+            /* sem armazenamento local: segue o fluxo normal com rede */
+          }
         } catch (compressErr) {
           const msg =
             compressErr instanceof Error
@@ -762,13 +773,10 @@ export default function ExecuteService() {
 
       setExistingReport((prev) => (prev ? prev : (relatorioLocal as unknown as ServiceReport)))
 
-      // Aviso honesto: o que NÃO sobe sozinho precisa ser dito, não escondido.
       toast.success(
         'Salvo no aparelho. Ainda não foi enviado — o sistema envia sozinho quando a internet voltar.' +
-          (temFotosNovas
-            ? ' ATENÇÃO: as fotos tiradas agora ficaram só neste aparelho e não são enviadas automaticamente. Tire-as de novo com internet.'
-            : ''),
-        { duration: temFotosNovas ? 12000 : 7000 },
+          (temFotosNovas ? ' As fotos vão junto nesse envio.' : ''),
+        { duration: temFotosNovas ? 9000 : 7000 },
       )
     } catch {
       toast.error(
@@ -923,6 +931,12 @@ export default function ExecuteService() {
           })
           setEquipmentPhotoMapping(updatedPhotoMap)
         }
+      }
+
+      // Enviou com rede: as fotos que estavam guardadas no aparelho já estão no
+      // servidor, então a cópia local pode sair (evita reenvio duplicado).
+      if (newPhotos.length > 0) {
+        fotosLocais.limparNovas(id).catch(() => {})
       }
 
       // Atualiza estado local de fotos

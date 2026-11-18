@@ -87,15 +87,50 @@ export const fotosLocais = {
   },
 
   /** Guarda uma foto tirada no aparelho e ainda não enviada. */
-  async guardarNova(osId: string, indice: number, file: File): Promise<void> {
+  async guardarNova(osId: string, indice: number, file: File | Blob): Promise<void> {
     await comLoja('readwrite', (s) =>
       s.put({
-        id: `${osId}:nova:${indice}`,
+        id: `${osId}:local:${indice}`,
         blob: file,
         tipo: file.type || 'image/jpeg',
         salvoEm: new Date().toISOString(),
       } satisfies FotoLocal),
     )
+  },
+
+  /**
+   * Lista as fotos novas da OS que ainda não foram enviadas, na ordem.
+   * Devolve `File` para poder entrar direto no envio multipart do relatório.
+   */
+  async novasDaOrdem(osId: string): Promise<File[]> {
+    const todas = (await comLoja<FotoLocal[]>('readonly', (s) => s.getAll())) || []
+    const prefixo = `${osId}:local:`
+    return todas
+      .filter((f) => f.id.startsWith(prefixo))
+      .sort((a, b) => Number(a.id.slice(prefixo.length)) - Number(b.id.slice(prefixo.length)))
+      .map(
+        (f, i) =>
+          new File([f.blob], `foto-${i + 1}.jpg`, {
+            type: f.tipo || 'image/jpeg',
+          }),
+      )
+  },
+
+  /** Apaga as fotos novas já enviadas de uma OS (o servidor passou a ter). */
+  async limparNovas(osId: string): Promise<void> {
+    const todas = (await comLoja<FotoLocal[]>('readonly', (s) => s.getAll())) || []
+    const prefixo = `${osId}:local:`
+    for (const f of todas) {
+      if (f.id.startsWith(prefixo)) {
+        await comLoja('readwrite', (s) => s.delete(f.id))
+      }
+    }
+  },
+
+  /** Quantas fotos novas estão esperando envio nesta OS. */
+  async contarNovas(osId: string): Promise<number> {
+    const todas = (await comLoja<FotoLocal[]>('readonly', (s) => s.getAll())) || []
+    return todas.filter((f) => f.id.startsWith(`${osId}:local:`)).length
   },
 
   async ler(id: string): Promise<FotoLocal | null> {
