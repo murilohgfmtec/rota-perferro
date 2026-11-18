@@ -34,6 +34,9 @@ import {
   readPreparationChecklist,
 } from '@/lib/preparation'
 import { EquipmentExecutionCard } from '@/components/EquipmentExecutionCard'
+import { offlineDB } from '@/lib/offline'
+import { ehFalhaDeRede } from '@/lib/rede'
+import { CloudOff } from 'lucide-react'
 import {
   ArrowLeft,
   CheckCircle2,
@@ -103,6 +106,8 @@ export default function ExecuteService() {
   const [existingReport, setExistingReport] = useState<ServiceReport | null>(null)
   const [techStock, setTechStock] = useState<StockItem[]>([])
   const [loading, setLoading] = useState(true)
+  // true quando os dados vieram da cópia guardada no aparelho (sem internet)
+  const [modoOffline, setModoOffline] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
   // Form execution state
@@ -147,6 +152,70 @@ export default function ExecuteService() {
 
   // Load order, report and technician stock
   useEffect(() => {
+    /**
+     * Depois de carregar tudo do servidor, guarda (ou atualiza) a cópia local
+     * com o questionário e o parecer já resolvidos. É essa cópia que permite
+     * abrir a OS sem sinal mais tarde — incluindo o questionário do equipamento,
+     * que hoje só existe resolvido em memória, não no registro do relatório.
+     */
+    async function guardarCopiaLocal(
+      ord: ServiceOrder,
+      rep: ServiceReport | null,
+      equips: Equipment[],
+      checklists: Record<string, ChecklistItem[]>,
+      nomesTpl: Record<string, string>,
+      prepTpl: QuestionnaireTemplate | null,
+    ) {
+      try {
+        if (!navigator.onLine) return
+        const secoesExistentes = Array.isArray((rep as any)?.equipment_sections)
+          ? ((rep as any).equipment_sections as any[])
+          : []
+
+        const secoes = equips.map((eq) => {
+          const existente = secoesExistentes.find((s) => s?.equipment_id === eq.id) || {}
+          const checklistExistente = Array.isArray(existente.checklist_data)
+            ? existente.checklist_data
+            : []
+          return {
+            ...existente,
+            equipment_id: eq.id,
+            equipment_code: eq.code,
+            equipment_name: eq.name,
+            equipment_type: eq.type,
+            // Se o técnico já respondeu, preserva. Senão, guarda o questionário
+            // em branco para ele responder offline.
+            checklist_data:
+              checklistExistente.length > 0 ? checklistExistente : checklists[eq.id] || [],
+            questionnaire_name: existente.questionnaire_name || nomesTpl[eq.id] || '',
+            items_used: existente.items_used || [],
+            photos: existente.photos || [],
+          }
+        })
+
+        const relatorioLocal = {
+          ...(rep || {}),
+          service_order_id: ord.id,
+          equipment_sections: secoes,
+          checklist_preparation:
+            readPreparationChecklist(rep).length > 0
+              ? readPreparationChecklist(rep)
+              : // sem relatório salvo, guarda o checklist de preparação em branco
+                undefined,
+          _preparation_template: prepTpl || undefined,
+        }
+
+        await offlineDB.salvarOrdem(
+          ord.id,
+          ord as unknown as Record<string, unknown>,
+          relatorioLocal as unknown as Record<string, unknown>,
+          ord.updated || '',
+        )
+      } catch {
+        /* guardar cópia é conveniência: falhar aqui não pode quebrar a tela */
+      }
+    }
+
     async function load() {
       if (!id) return
       try {
@@ -281,12 +350,124 @@ export default function ExecuteService() {
           const items = await stockService.getByTechnician(techIdToQuery)
           setTechStock(items)
         }
+
+        // Guarda a cópia local para o caso de o técnico ficar sem sinal.
+        await guardarCopiaLocal(
+          ord,
+          rep,
+          resolvedEquips,
+          initialEqChecklists,
+          initialEqTplNames,
+          effectivePrepTpl,
+        )
       } catch (err) {
-        toast.error('Erro ao carregar dados de execução.')
+        // SEM INTERNET NÃO É ERRO: tenta abrir pela cópia guardada no aparelho.
+        if (ehFalhaDeRede(err)) {
+          const aberta = await abrirDaCopiaLocal()
+          if (aberta) return
+          toast.error(
+            'Sem internet e esta OS não está guardada no aparelho. Conecte-se e use "Baixar minhas OS" antes de sair para o campo.',
+          )
+        } else {
+          toast.error('Erro ao carregar dados de execução.')
+        }
       } finally {
         setLoading(false)
       }
     }
+
+    /** Abre a OS a partir da cópia local. Devolve false se não houver cópia. */
+    async function abrirDaCopiaLocal(): Promise<boolean> {
+      if (!id) return false
+      let copia = null
+      try {
+        copia = await offlineDB.lerOrdem(id)
+      } catch {
+        return false
+      }
+      if (!copia) return false
+
+      const ord = copia.ordem as unknown as ServiceOrder
+      const rep = (copia.relatorio as unknown as ServiceReport) || null
+      setOrder(ord)
+      setModoOffline(true)
+
+      // Equipamentos: a cópia guarda o expand; se faltar, reconstrói pelas seções.
+      let equips: Equipment[] = []
+      if (Array.isArray(ord.expand?.equipment_ids) && ord.expand.equipment_ids.length > 0) {
+        equips = ord.expand.equipment_ids
+      } else if (ord.expand?.equipment_id) {
+        equips = [ord.expand.equipment_id]
+      } else if (rep && Array.isArray(rep.equipment_sections)) {
+        equips = rep.equipment_sections.map((s: any) => ({
+          id: s.equipment_id,
+          code: s.equipment_code || '',
+          name: s.equipment_name || '',
+          type: s.equipment_type || '',
+          client_id: ord.client_id,
+        })) as Equipment[]
+      }
+      setOrderEquipments(equips)
+
+      // Questionários e nomes por equipamento vêm prontos da cópia.
+      const checklists: Record<string, ChecklistItem[]> = {}
+      const nomes: Record<string, string> = {}
+      if (rep && Array.isArray(rep.equipment_sections)) {
+        rep.equipment_sections.forEach((s: any) => {
+          if (s?.equipment_id) {
+            if (Array.isArray(s.checklist_data)) checklists[s.equipment_id] = s.checklist_data
+            if (s.questionnaire_name) nomes[s.equipment_id] = s.questionnaire_name
+          }
+        })
+      }
+      setEquipmentChecklists(checklists)
+      setEquipmentTplNames(nomes)
+
+      // Preparação
+      const prepTpl = (rep as any)?._preparation_template || null
+      if (prepTpl) setPreparationTemplate(prepTpl)
+      const prepSalva = readPreparationChecklist(rep)
+      if (prepSalva.length > 0) setPreparationChecklist(prepSalva)
+
+      if (rep) {
+        setExistingReport(rep)
+        setStartedAt(rep.started_at || '')
+        setCompletedAt(rep.completed_at || '')
+        if (rep.checklist_data && rep.checklist_data.length > 0) setChecklist(rep.checklist_data)
+        if (rep.items_used) setUsedItems(rep.items_used)
+        setTechnicalSummary(rep.technical_summary || '')
+        setCustomerName(rep.customer_name || '')
+        setCustomerDocument(rep.customer_document || '')
+        setCustomerSignature(rep.customer_signature || '')
+        if (Array.isArray(rep.preparation_photos) && rep.preparation_photos.length > 0) {
+          setPreparationExistingPhotos(rep.preparation_photos)
+        }
+        let loadedPhotos: string[] = []
+        if (Array.isArray(rep.photos) && rep.photos.length > 0) loadedPhotos = rep.photos
+        setExistingPhotos(loadedPhotos)
+
+        const notas: Record<string, string> = {}
+        const mapaFotos: Record<string, string[]> = {}
+        if (Array.isArray(rep.equipment_sections)) {
+          rep.equipment_sections.forEach((s: any) => {
+            if (s?.equipment_id) {
+              if (s.technical_summary) notas[s.equipment_id] = s.technical_summary
+              if (Array.isArray(s.photos)) mapaFotos[s.equipment_id] = s.photos
+            }
+          })
+        }
+        setEquipmentNotes(notas)
+        setEquipmentPhotoMapping(mapaFotos)
+      } else {
+        const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ')
+        setStartedAt(nowStr)
+      }
+
+      // Estoque não está disponível offline: a lista fica vazia e a tela avisa.
+      setTechStock([])
+      return true
+    }
+
     load()
   }, [id, user])
 
@@ -844,6 +1025,17 @@ export default function ExecuteService() {
           )}
         </div>
       </div>
+
+      {modoOffline && (
+        <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-200">
+          <CloudOff className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <strong>Aberto pela cópia do aparelho (sem internet).</strong> Você pode preencher
+            normalmente; o envio acontece quando a rede voltar. O estoque do veículo não está
+            disponível offline.
+          </div>
+        </div>
+      )}
 
       {finishedLocked && (
         <div className="bg-rose-950/30 border border-rose-900/50 rounded-2xl p-4 flex items-center gap-3 text-xs text-rose-300">
