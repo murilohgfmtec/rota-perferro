@@ -7,6 +7,8 @@ import { equipmentsService } from '@/services/equipments'
 import type { Equipment, ServiceOrder, ServiceReport } from '@/types/database'
 import { buildReportBodyHtml } from '@/lib/pdfReport'
 import { REPORT_PRINT_CSS } from '@/lib/reportStyles'
+import { fotosLocais } from '@/lib/fotosLocais'
+import { offlineDB } from '@/lib/offline'
 import { Button } from '@/components/ui/button'
 
 /**
@@ -34,6 +36,8 @@ export default function ServiceReportPrint() {
   const [equipments, setEquipments] = useState<Equipment[]>([])
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
+  // Fotos em data: URI, vindas do aparelho — é o que faz a foto aparecer sem rede.
+  const [fotosMapa, setFotosMapa] = useState<Record<string, string>>({})
   // iPhone com o app instalado: o window.print() pode não abrir a impressão
   // (limitação do iOS em modo standalone). Só nesse caso mostramos a saída.
   const [showIosPrintHint, setShowIosPrintHint] = useState(false)
@@ -65,11 +69,62 @@ export default function ServiceReportPrint() {
         }
         setEquipments(resolved)
 
-        const rep = await serviceReportsService.getByServiceOrder(id)
+        let rep = await serviceReportsService.getByServiceOrder(id)
+
+        // SEM REDE: usa o relatório guardado no aparelho, senão a tela fica vazia.
+        if (!rep) {
+          const copia = await offlineDB.lerOrdem(id).catch(() => null)
+          if (copia?.relatorio) rep = copia.relatorio as unknown as ServiceReport
+        }
         setReport(rep)
+
+        // Fotos: guarda as do servidor no aparelho e monta o mapa `data:` para o
+        // PDF sair completo mesmo sem internet.
+        if (rep) {
+          const nomes: string[] = []
+          if (Array.isArray(rep.photos)) nomes.push(...rep.photos)
+          if (Array.isArray(rep.preparation_photos)) nomes.push(...rep.preparation_photos)
+          if (Array.isArray((rep as any).equipment_sections)) {
+            for (const sec of (rep as any).equipment_sections) {
+              if (Array.isArray(sec?.photos)) nomes.push(...sec.photos)
+            }
+          }
+
+          const mapa: Record<string, string> = {}
+          for (const nome of Array.from(new Set(nomes))) {
+            // Com rede, aproveita para baixar e guardar no aparelho.
+            if (navigator.onLine) {
+              await fotosLocais
+                .guardarDoServidor(rep.id, nome, serviceReportsService.getFileUrl(rep, nome))
+                .catch(() => false)
+            }
+            const uri = await fotosLocais.comoDataUri(`${rep.id}:${nome}`).catch(() => null)
+            if (uri) mapa[nome] = uri
+          }
+          setFotosMapa(mapa)
+        }
       } catch {
-        setLoadFailed(true)
-        setOrder(null)
+        // Falha de rede ao abrir o relatório: tenta o que está no aparelho.
+        const copia = await offlineDB.lerOrdem(id).catch(() => null)
+        if (copia?.ordem) {
+          setOrder(copia.ordem as unknown as ServiceOrder)
+          setReport((copia.relatorio as unknown as ServiceReport) || null)
+          const mapa: Record<string, string> = {}
+          const rep = copia.relatorio as unknown as ServiceReport
+          if (rep?.id) {
+            const nomes: string[] = []
+            if (Array.isArray(rep.photos)) nomes.push(...rep.photos)
+            if (Array.isArray(rep.preparation_photos)) nomes.push(...rep.preparation_photos)
+            for (const nome of Array.from(new Set(nomes))) {
+              const uri = await fotosLocais.comoDataUri(`${rep.id}:${nome}`).catch(() => null)
+              if (uri) mapa[nome] = uri
+            }
+          }
+          setFotosMapa(mapa)
+        } else {
+          setLoadFailed(true)
+          setOrder(null)
+        }
       } finally {
         setLoading(false)
       }
@@ -115,6 +170,7 @@ export default function ServiceReportPrint() {
           report: report ?? undefined,
           equipments,
           cliente: order.expand?.client_id,
+          fotosLocais: fotosMapa,
         })
       : ''
 

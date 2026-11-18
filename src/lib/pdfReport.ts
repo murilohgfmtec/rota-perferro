@@ -10,6 +10,12 @@ export interface ServiceReportData {
   cliente?: Client
   report?: ServiceReport
   equipments?: Equipment[]
+  /**
+   * Fotos do aparelho por nome de arquivo, já em `data:` URI.
+   * Quando presente, o PDF usa esta versão em vez da URL do servidor — é o que
+   * faz as fotos aparecerem no relatório sem internet.
+   */
+  fotosLocais?: Record<string, string>
 }
 
 function escapeHtml(str: string): string {
@@ -35,7 +41,20 @@ function escapeHtml(str: string): string {
  * PDF): alterar aqui muda os dois.
  */
 export function buildReportDocumentHtml(data: ServiceReportData): string {
-  const { order, cliente, report, equipments = [] } = data
+  const { order, cliente, report, equipments = [], fotosLocais } = data
+
+  /**
+   * Resolve a URL de uma foto: usa a versão guardada no aparelho (data: URI)
+   * quando existir, senão cai na URL do servidor.
+   *
+   * Por que isso importa: sem internet a URL do servidor não carrega e o
+   * relatório sai sem foto nenhuma — e ele é entregue ao cliente na hora.
+   */
+  const urlDaFoto = (nomeArquivo: string): string => {
+    const local = fotosLocais?.[nomeArquivo]
+    if (local) return local
+    return report ? serviceReportsService.getFileUrl(report, nomeArquivo) : ''
+  }
 
   const allEquipments: Equipment[] =
     equipments.length > 0
@@ -138,7 +157,7 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
           <div style="display: flex; flex-wrap: wrap; gap: 8px;">
             ${preparationPhotos
               .map((photoName, pIdx) => {
-                const photoUrl = serviceReportsService.getFileUrl(report, photoName)
+                const photoUrl = urlDaFoto(photoName)
                 return `
                   <div style="border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #ffffff; width: 140px;">
                     <div style="height: 100px; background: #0f172a; display: flex; align-items: center; justify-content: center;">
@@ -273,7 +292,7 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
               <div style="display: flex; flex-wrap: wrap; gap: 8px;">
                 ${eqPhotos
                   .map((photoName, pIdx) => {
-                    const photoUrl = serviceReportsService.getFileUrl(report, photoName)
+                    const photoUrl = urlDaFoto(photoName)
                     return `
                       <div style="border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; background: #ffffff; width: 140px;">
                         <div style="height: 100px; background: #0f172a; display: flex; align-items: center; justify-content: center;">
