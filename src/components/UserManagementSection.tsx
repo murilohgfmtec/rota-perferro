@@ -187,6 +187,9 @@ export default function UserManagementSection() {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  // Só aparece quando o usuário edita a PRÓPRIA conta: o servidor exige a
+  // senha atual para trocar a própria senha.
+  const [senhaAtual, setSenhaAtual] = useState('')
   const [role, setRole] = useState<UserRole>('custom')
   const [phone, setPhone] = useState('')
   const [vehicle, setVehicle] = useState('')
@@ -217,6 +220,7 @@ export default function UserManagementSection() {
     setName('')
     setEmail('')
     setPassword('')
+    setSenhaAtual('')
     setPhone('')
     setVehicle('')
     setActive(true)
@@ -230,6 +234,7 @@ export default function UserManagementSection() {
     setName(u.name)
     setEmail(u.email)
     setPassword('')
+    setSenhaAtual('')
     setPhone(u.phone || '')
     setVehicle(u.vehicle || '')
     setActive(u.active !== false)
@@ -353,12 +358,28 @@ export default function UserManagementSection() {
         // Telefone e veículo aceitam vazio (serve para apagar o dado), então vão sempre.
         payload.phone = phone.trim()
         payload.vehicle = vehicle.trim()
-        if (trimmedPass) {
-          payload.password = trimmedPass
-          payload.passwordConfirm = trimmedPass
-        }
+        // A senha NÃO vai no update do registro: o PocketBase exige
+        // `oldPassword` em qualquer troca de senha, e enviá-la aqui fazia o
+        // salvamento inteiro falhar. A troca acontece nas rotas próprias.
         await usersService.update(editingUserId, payload as Partial<User>)
-        toast.success(`Usuário ${name} atualizado com sucesso!`)
+
+        if (trimmedPass) {
+          const ehMinhaConta = editingUserId === currentUser?.id
+          if (ehMinhaConta) {
+            if (!senhaAtual.trim()) {
+              throw new Error('Informe a senha atual para trocar a sua própria senha.')
+            }
+            await usersService.trocarMinhaSenha(senhaAtual.trim(), trimmedPass)
+          } else {
+            await usersService.redefinirSenha(editingUserId, trimmedPass)
+          }
+        }
+
+        toast.success(
+          trimmedPass
+            ? `Usuário ${name} atualizado e senha redefinida!`
+            : `Usuário ${name} atualizado com sucesso!`,
+        )
       } else {
         // Create
         await usersService.create({
@@ -651,6 +672,25 @@ export default function UserManagementSection() {
                       : 'Mínimo de 8 caracteres.'}
                   </p>
                 </div>
+
+                {editingUserId === currentUser?.id && password.trim() !== '' && (
+                  <div className="space-y-1">
+                    <Label className="text-xs text-slate-300">
+                      Sua Senha Atual <span className="text-[#81C64D]">*</span>
+                    </Label>
+                    <Input
+                      type="password"
+                      value={senhaAtual}
+                      onChange={(e) => setSenhaAtual(e.target.value)}
+                      placeholder="Senha que você usa hoje"
+                      autoComplete="current-password"
+                      className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+                    />
+                    <p className="text-[10px] text-slate-500">
+                      Obrigatória para trocar a sua própria senha.
+                    </p>
+                  </div>
+                )}
 
                 <div className="space-y-1">
                   <Label className="text-xs text-slate-300">Telefone / WhatsApp</Label>
