@@ -771,6 +771,23 @@ Regra adotada: **feriado é sobre o DIA, status é sobre a OS** — então feria
 
 Aplicado nos três lugares: quadradinho do dia, legenda do rodapé e aviso na nova OS. Verificado no DOM: os 3 feriados de novembro com `teal: true, rose: false, amber: false`.
 
+### Segunda correção: feriado deixou de usar cor (0.0.128)
+
+O dono apontou que o **teal ficou parecido com verde de "Finalizado"**. Estava certo: verde-água fica na vizinhança do verde e, na leitura rápida do calendário, não se distingue.
+
+Conclusão registrada: **o problema não era a cor escolhida, era procurar uma cor livre numa paleta que já usa todas.** Azul, âmbar, verde, cinza, vermelho e violeta pertencem ao status; qualquer tom novo cai perto de um deles.
+
+Solução: **feriado não usa cor, usa textura.**
+
+| Categoria         | Marca visual                                                                           |
+| ----------------- | -------------------------------------------------------------------------------------- |
+| Feriado nacional  | hachura diagonal cinza (opacidade 0,14) + borda tracejada + nome em cinza claro sólido |
+| Ponto facultativo | mesma hachura, mais fraca (0,07) + borda tracejada + nome em contorno                  |
+
+Cinza neutro não pertence a nenhuma paleta de status, e a hachura lê como "dia fora do comum" sem competir com os chips das OS. O número do dia ganha fundo cinza, o que também separa.
+
+Testado com uma OS **finalizada no mesmo mês** para comparação lado a lado: os 3 feriados com `teal/rose/amber/emerald` todos `false`, `hachura: true`, `tracejada: true`; o chip verde da OS finalizada numa célula separada. Na leitura visual: feriado = quadradinho hachurado; OS finalizada = chip verde.
+
 **Não publicado** — segue no preview.
 
 ---
