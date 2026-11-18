@@ -49,7 +49,14 @@ routerAdd('GET', '/backend/v1/bling/autorizar', (e) => {
     })
   }
 
-  const redirect = `${$secrets.get('SITE_URL') || ''}/backend/v1/bling/callback`
+  const base = ($secrets.get('BLING_REDIRECT_BASE') || '').replace(/\/$/, '')
+  if (!base) {
+    return e.json(500, {
+      error:
+        'Configure o secret BLING_REDIRECT_BASE com o endereço do backend (ex.: https://gestao-de-campo-8fdb1.shrd01.internal.goskip.dev).',
+    })
+  }
+  const redirect = `${base}/backend/v1/bling/callback`
   const url =
     `https://www.bling.com.br/Api/v3/oauth/authorize` +
     `?response_type=code&client_id=${encodeURIComponent(clientId)}` +
@@ -78,7 +85,8 @@ routerAdd('GET', '/backend/v1/bling/callback', (e) => {
     return e.json(500, { error: 'Faltam BLING_CLIENT_ID e/ou BLING_CLIENT_SECRET.' })
   }
 
-  const redirect = `${$secrets.get('SITE_URL') || ''}/backend/v1/bling/callback`
+  const base = ($secrets.get('BLING_REDIRECT_BASE') || '').replace(/\/$/, '')
+  const redirect = `${base}/backend/v1/bling/callback`
 
   try {
     // Basic auth: base64 de "client_id:client_secret", como o Bling exige.
@@ -157,14 +165,19 @@ routerAdd('GET', '/backend/v1/bling/status', (e) => {
   } catch (_) {}
 
   // A URL de redirecionamento é o que o administrador precisa colar no
-  // cadastro do aplicativo no Bling. Ela tem que ser IDÊNTICA nos dois lados;
-  // por isso o sistema informa a dele em vez de alguém digitar de cabeça.
-  const siteUrl = $secrets.get('SITE_URL') || ''
-  const redirectUri = siteUrl ? siteUrl.replace(/\/$/, '') + '/backend/v1/bling/callback' : ''
+  // cadastro do aplicativo no Bling. Tem que ser IDÊNTICA nos dois lados.
+  //
+  // Por que não uso SITE_URL: o endereço público do app
+  // (rota-perferro.goskip.app) serve o FRONTEND e não repassa /backend para o
+  // PocketBase — testado: devolve o HTML do app. Quem atende as rotas de hook
+  // é o endereço do backend. Por isso a URL vem de BLING_REDIRECT_BASE, que o
+  // administrador configura com o endereço que de fato responde.
+  const base = ($secrets.get('BLING_REDIRECT_BASE') || '').replace(/\/$/, '')
+  const redirectUri = base ? base + '/backend/v1/bling/callback' : ''
 
   return e.json(200, {
     redirect_uri: redirectUri,
-    site_url_configurado: !!siteUrl,
+    site_url_configurado: !!base,
     configurado: temClient && temToken,
     tem_client_id_e_secret: temClient,
     tem_access_token: temToken,
