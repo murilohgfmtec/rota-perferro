@@ -3,29 +3,220 @@
 /**
  * Chat do Assistente Rota dentro do sistema.
  *
- * O agente roda como o usuário logado (actAs: 'user' na migration 0019), então
- * cada ferramenta obedece as regras de acesso das coleções: um técnico não
- * alcança a OS de outro técnico, mesmo pedindo ao assistente.
+ * O agente roda como o usuário logado (actAs: 'user'), então cada ferramenta
+ * obedece as regras de acesso das coleções: um técnico não alcança a OS de
+ * outro técnico, mesmo pedindo ao assistente.
+ *
+ * SINCRONIZAÇÃO SOB DEMANDA (decisão do dono, 18/11/2026):
+ * não existe botão. Quando a mensagem do usuário cita um pedido de venda, este
+ * hook busca aquele pedido no Bling ANTES de chamar o agente, e grava no cache
+ * `bling_pedidos`. Assim o assistente sempre enxerga o pedido que a pessoa
+ * acabou de citar, sem depender de sincronização manual.
+ *
+ * Custo controlado, porque o Bling limita 3 req/s e 120 mil/dia POR CONTA:
+ *  - número citado  → no máximo 2 chamadas (lista por número + detalhe);
+ *  - pedido já completo no cache → 0 chamadas;
+ *  - pedido em cache mas sem itens → 1 chamada (só o detalhe);
+ *  - menção genérica a "pedidos" → 1 chamada de lista, e só se a última
+ *    sincronização tiver mais de 10 minutos.
+ *
+ * Falha do Bling NUNCA derruba o chat: se a busca não der certo, o agente
+ * responde com o que houver no cache e a pessoa é avisada pelo próprio agente.
  *
  * Rotas:
  *  POST /backend/v1/assistente/chat           — conversa (streaming SSE)
  *  GET  /backend/v1/assistente/conversas      — lista as conversas do usuário
  *  GET  /backend/v1/assistente/conversas/:id  — histórico de uma conversa
- *
- * A exclusão NÃO é feita pelo agente: ele só orienta. Assim um pedido mal
- * interpretado não apaga dado real sem o usuário clicar em confirmar na tela.
  */
 
 routerAdd(
   'POST',
   '/backend/v1/assistente/chat',
   (e) => {
+    const API = 'https://api.bling.com.br/Api/v3'
     const body = e.requestInfo().body || {}
     const userId = e.auth?.id
     if (!userId) return e.unauthorizedError('auth required')
     if (!body.message || !String(body.message).trim()) {
       return e.badRequestError('message is required')
     }
+
+    const mensagem = String(body.message)
+
+    // ---------- sincronização sob demanda ----------
+    // Tudo dentro do callback: o JSVM não enxerga função de topo.
+    let avisoSync = ''
+    try {
+      const token = $secrets.get('BLING_ACCESS_TOKEN')
+      if (token) {
+        const cab = { Authorization: 'Bearer ' + token, Accept: 'application/json' }
+        const col = $app.findCollectionByNameOrId('bling_pedidos')
+
+        function gravar(p, detalhe) {
+          let reg = null
+          try {
+            reg = $app.findFirstRecordByFilter('bling_pedidos', 'bling_id = {:id}', { id: p.id })
+          } catch (_) {
+            reg = null
+          }
+          const novo = !reg
+          if (!reg) reg = new Record(col)
+
+          reg.set('bling_id', p.id)
+          reg.set('numero', p.numero || 0)
+          reg.set('numero_loja', String(p.numeroLoja || ''))
+          reg.set('data', String(p.data || ''))
+          reg.set('total', Number(p.total || 0))
+          if (p.situacao) {
+            reg.set('situacao_id', Number(p.situacao.id || 0))
+            reg.set('situacao', String(p.situacao.valor || ''))
+          }
+          if (p.contato) {
+            reg.set('contato_id', Number(p.contato.id || 0))
+            reg.set('contato_nome', String(p.contato.nome || ''))
+            reg.set('contato_documento', String(p.contato.numeroDocumento || ''))
+            reg.set('contato_tipo_pessoa', String(p.contato.tipoPessoa || ''))
+          }
+          reg.set('sincronizado_em', new Date().toISOString())
+          if (novo && !reg.getBool('detalhe_carregado')) reg.set('detalhe_carregado', false)
+
+          if (detalhe) {
+            const itens = Array.isArray(detalhe.itens)
+              ? detalhe.itens.map(function (it) {
+                  return {
+                    codigo: String((it.item && it.item.codigo) || ''),
+                    descricao: String((it.item && it.item.descricao) || it.descricao || ''),
+                    quantidade: Number(it.quantidade || 0),
+                    valor: Number(it.valor || 0),
+                    id_produto: it.item ? Number(it.item.id || 0) : 0,
+                  }
+                })
+              : []
+            reg.set('itens', itens)
+            reg.set(
+              'itens_resumo',
+              itens
+                .map(function (it) {
+                  return String(it.quantidade) + 'x ' + it.descricao
+                })
+                .join(' | ')
+                .slice(0, 1000),
+            )
+            reg.set('observacoes', String(detalhe.observacoes || '').slice(0, 2000))
+            reg.set('detalhe_carregado', true)
+          }
+          $app.save(reg)
+          return reg
+        }
+
+        function buscarDetalhe(idBling) {
+          const r = $http.send({
+            url: API + '/pedidos/vendas/' + idBling,
+            method: 'GET',
+            headers: cab,
+            timeout: 25,
+          })
+          if (r.statusCode < 200 || r.statusCode >= 300) return null
+          return (r.json && r.json.data) || null
+        }
+
+        // 1) A mensagem cita um número de pedido? Ex.: "pedido 1197", "PV 1201".
+        const achados = []
+        const padrao = /(?:pedido|pv|venda)\D{0,12}(\d{2,10})/gi
+        let m
+        while ((m = padrao.exec(mensagem)) !== null) {
+          const n = Number(m[1])
+          if (n > 0 && achados.indexOf(n) === -1) achados.push(n)
+        }
+
+        let sincronizados = 0
+        for (let i = 0; i < achados.length && i < 3; i++) {
+          const numero = achados[i]
+          let reg = null
+          try {
+            reg = $app.findFirstRecordByFilter('bling_pedidos', 'numero = {:n}', { n: numero })
+          } catch (_) {
+            reg = null
+          }
+
+          // Já completo no cache: não gasta requisição.
+          if (reg && reg.getBool('detalhe_carregado')) continue
+
+          // Falta o pedido (ou só o detalhe).
+          if (!reg) {
+            const lista = $http.send({
+              url: API + '/pedidos/vendas?numero=' + numero + '&limite=1',
+              method: 'GET',
+              headers: cab,
+              timeout: 25,
+            })
+            if (lista.statusCode < 200 || lista.statusCode >= 300) continue
+            const itensLista = (lista.json && lista.json.data) || []
+            if (!itensLista.length) continue
+            const p = itensLista[0]
+            const det = buscarDetalhe(p.id)
+            gravar(p, det)
+            sincronizados++
+          } else {
+            const det = buscarDetalhe(reg.get('bling_id'))
+            if (det) {
+              gravar(det, det)
+              sincronizados++
+            }
+          }
+        }
+
+        // 2) Menção genérica a pedidos, sem número: atualiza a lista, mas só
+        // se a última sincronização tiver mais de 10 minutos (evita gastar
+        // requisição a cada mensagem).
+        const falaDePedido = /pedido|bling/i.test(mensagem)
+        if (achados.length === 0 && falaDePedido) {
+          let ultima = ''
+          try {
+            const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+            ultima = cfg.getString('ultima_sincronizacao')
+          } catch (_) {}
+          const velho = !ultima || Date.now() - new Date(ultima).getTime() > 10 * 60 * 1000
+
+          if (velho) {
+            const de = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10)
+            const ate = new Date().toISOString().slice(0, 10)
+            const lista = $http.send({
+              url:
+                API +
+                '/pedidos/vendas?dataInicial=' +
+                de +
+                '&dataFinal=' +
+                ate +
+                '&limite=15&pagina=1',
+              method: 'GET',
+              headers: cab,
+              timeout: 30,
+            })
+            if (lista.statusCode >= 200 && lista.statusCode < 300) {
+              const arr = (lista.json && lista.json.data) || []
+              for (let i = 0; i < arr.length; i++) gravar(arr[i], null)
+              try {
+                const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', {
+                  c: 'bling',
+                })
+                cfg.set('ultima_sincronizacao', new Date().toISOString())
+                $app.save(cfg)
+              } catch (_) {}
+              avisoSync = 'Lista de pedidos atualizada do Bling.'
+            }
+          }
+        }
+
+        if (sincronizados > 0) {
+          avisoSync = 'Pedido consultado no Bling agora (' + sincronizados + ').'
+        }
+      }
+    } catch (err) {
+      // Bling fora do ar ou token vencido NÃO pode impedir a conversa.
+      $app.logger().warn('sincronização sob demanda falhou', 'erro', String(err))
+    }
+    // ---------- fim da sincronização ----------
 
     const agent = $ai.agent('assistente-rota')
 
@@ -37,12 +228,13 @@ routerAdd(
       const iter = agent.chat({
         user_id: userId,
         conversation_id: conv.id,
-        message: String(body.message),
+        message: mensagem,
         stream: true,
       })
       e.response.header().set('Content-Type', 'text/event-stream')
       e.response.header().set('Cache-Control', 'no-cache')
       e.response.header().set('X-Conversation-Id', conv.id)
+      if (avisoSync) e.response.header().set('X-Bling-Sync', avisoSync)
       $response.stream(e, iter)
     } catch (err) {
       if (err instanceof SkipAiConfigError) {
