@@ -37,19 +37,47 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     // Sessão persistida no authStore (sem credenciais embutidas no bundle).
-    // Sem sessão válida, o usuário passa pela tela de login.
-    if (pb.authStore.isValid && pb.authStore.record) {
-      setUser(pb.authStore.record as unknown as User)
-    } else {
-      setUser(null)
+    //
+    // CONFERIR NO SERVIDOR É OBRIGATÓRIO, não só `pb.authStore.isValid`:
+    // `isValid` só olha se o token ainda não venceu pelo relógio local. Quando a
+    // senha é trocada (ou o token é revogado), o token continua "válido" para o
+    // SDK e o PocketBase passa a responder **lista vazia** para as coleções, sem
+    // erro. Foi assim que o sistema inteiro apareceu sem dados em 18/11/2026 e
+    // pareceu que tudo tinha sido apagado. O authRefresh confirma no servidor:
+    // se falhar, a sessão cai e a pessoa vai para o login sabendo o motivo.
+    let cancelado = false
+
+    async function conferirSessao() {
+      if (!pb.authStore.isValid || !pb.authStore.record) {
+        setUser(null)
+        setIsLoading(false)
+        return
+      }
+
+      try {
+        const res = await pb.collection('users').authRefresh()
+        if (cancelado) return
+        setUser(res.record as unknown as User)
+      } catch {
+        if (cancelado) return
+        pb.authStore.clear()
+        setUser(null)
+        if (!window.location.pathname.startsWith('/login')) {
+          window.location.replace('/login?sessao=expirada')
+        }
+      } finally {
+        if (!cancelado) setIsLoading(false)
+      }
     }
-    setIsLoading(false)
+
+    conferirSessao()
 
     const unsubscribe = pb.authStore.onChange((token, model) => {
       setUser((model as unknown as User) || null)
     })
 
     return () => {
+      cancelado = true
       unsubscribe()
     }
   }, [])
