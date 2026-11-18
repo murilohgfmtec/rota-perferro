@@ -320,6 +320,25 @@ A segunda gravação agora repete `checklist_data` (`equipmentChecklists[eq.id]`
 
 ---
 
+## 15.3 Auditoria de segurança e correções (rodada 14 — 2026-11-18)
+
+Versões **0.0.81 / 0.0.82** (preview). Aprovado pelo Murilo antes de aplicar.
+
+| #   | Falha                                                                                                                                      | Correção                                                                                         | Teste                                                                                                                                                  |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | `Technicians.tsx` criava técnico com senha fixa `Skip@Pass`, escrita no bundle; `AuthContext` tinha `switchAccountQuick` com a mesma senha | Senha vazia, obrigatória, mín. 8 caracteres; `switchAccountQuick` removido                       | 0 ocorrências de `Skip@Pass` e `switchAccountQuick` no bundle novo                                                                                     |
+| 2   | `users.updateRule = @request.auth.id != ''` — qualquer logado editava qualquer usuário e o próprio `role`                                  | admin tudo; cada um edita só a si, com `role`/`permissions`/`active` em `:changed = false`       | Técnico tentando virar admin, editar outro usuário ou se dar permissão: **404 nos três**. Editar o próprio nome/telefone: 200. Admin editar outro: 200 |
+| 3   | `equipments` pública — 79 equipamentos sem login                                                                                           | Coleção exige login; QR usa `GET /backend/v1/publico/equipamento/{codigo}` com campos escolhidos | Sem login: 79 → **0**. Página do QR abre e mostra o aparelho                                                                                           |
+| 4   | `permissions.service_orders.view` fora da regra de OS                                                                                      | Incluído em list/view; `service_reports` segue o acesso da OS                                    | Tela de OS do perfil custom agora casa com o banco                                                                                                     |
+| 5   | `active` não bloqueava login                                                                                                               | `onRecordAuthWithPasswordRequest` em `acesso_publico.js`, declarando a coleção `'users'`         | Desativado: 400 "Conta desativada". Reativado: entra. Admin: entra                                                                                     |
+| 6   | Senha do admin em texto puro na migration `0013`                                                                                           | **Não corrigido** — depende de trocar a senha do admin (decisão do dono)                         | —                                                                                                                                                      |
+
+**Também nesta rodada:** `PublicEquipmentHistory.tsx` foi reescrita para consumir o hook público. A versão pública deixou de exibir nome do cliente, peças trocadas com quantidade, questionário com observações e assinatura — informação que qualquer pessoa com o QR lia.
+
+**Ainda aberto:** trocar a senha do admin `perferromanutencao@gmail.com`.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
