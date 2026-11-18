@@ -288,6 +288,38 @@ Botões: 6 opções, 3 linhas, 44px de altura cada, nenhuma cortada, sem rolagem
 
 ---
 
+## 15.2 Questionário do equipamento sumindo do PDF (rodada 13 — 2026-11-18)
+
+**Sintoma relatado:** o PDF do relatório não mostrava o questionário respondido de cada equipamento. Versão **0.0.76**.
+
+### Causa raiz (confirmada com dados reais)
+
+Não era o PDF — o dado estava sendo **apagado do banco** no salvamento.
+
+Em `src/pages/ExecuteService.tsx`, depois de salvar o relatório, existe uma **segunda gravação** cujo único objetivo é vincular os nomes de arquivo das fotos recém-enviadas às seções de equipamento. Essa segunda gravação **reconstruía a seção inteira** com apenas `equipment_id`, `equipment_code`, `equipment_name`, `technical_summary`, `items_used` e `photos` — sem `checklist_data`, sem `questionnaire_name` e sem `equipment_type`.
+
+Como o PocketBase grava o campo `equipment_sections` inteiro, o resultado era: **toda OS que levava ao menos uma foto perdia o questionário respondido** de todos os equipamentos. O PDF estava correto: recebia a seção já sem o checklist. OS sem foto mantinham o questionário — por isso o defeito parecia intermitente.
+
+### Correção
+
+A segunda gravação agora repete `checklist_data` (`equipmentChecklists[eq.id]`), `questionnaire_name` (`equipmentTplNames[eq.id]`) e `equipment_type` (`eq.type`), junto com as fotos.
+
+### Verificação executada (0.0.76)
+
+| Passo                                                                  | Resultado                                                                                   |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Relatório montado pela API com questionário de 3 itens por equipamento | PDF gerado continha os 3 itens nos 3 equipamentos ✅                                        |
+| OS com um único `equipment_id` (formato antigo)                        | PDF também mostrava o questionário ✅                                                       |
+| Respostas dadas pela tela, salvas como rascunho                        | Banco gravou 4/4 itens respondidos por equipamento ✅                                       |
+| **OS com foto + questionário respondido** (o cenário do bug)           | Antes: seção perdia o checklist. Depois: **4 itens respondidos + 1 foto na mesma seção** ✅ |
+| PDF dessa OS com foto                                                  | "QUESTIONÁRIO DE AVALIAÇÃO TÉCNICA" + "FOTOS DO CLIMATIZADOR (1)" na mesma seção ✅         |
+
+**Limpeza:** as 4 OS de teste criadas (`QA-*`) e seus relatórios foram **apagados** ao fim. Coleções `service_orders` e `service_reports` voltaram a 0 registros.
+
+**Fora do escopo:** relatórios já salvos antes da correção continuam sem o questionário no banco — a correção impede a perda a partir de agora, mas não ressuscita dado que já foi apagado. Se houver OS antigas nessa situação, o questionário precisa ser respondido de novo na execução.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
