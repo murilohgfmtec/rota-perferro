@@ -48,8 +48,24 @@ export default function ServiceReportPrint() {
       try {
         setLoading(true)
         setLoadFailed(false)
-        const ord = await serviceOrdersService.getById(id)
-        setOrder(ord)
+
+        // SEM REDE: vai direto na cópia do aparelho. Tentar o servidor primeiro
+        // gastaria segundos de espera para depois falhar, e o técnico no cliente
+        // não tem tempo para isso.
+        const semRede = typeof navigator !== 'undefined' && !navigator.onLine
+        let ord: ServiceOrder | null = null
+        let copia = null
+
+        if (semRede) {
+          copia = await offlineDB.lerOrdem(id).catch(() => null)
+          if (copia?.ordem) ord = copia.ordem as unknown as ServiceOrder
+        }
+        if (!ord) {
+          ord = await serviceOrdersService.getById(id)
+          setOrder(ord)
+        } else {
+          setOrder(ord)
+        }
 
         // Mesma resolução de equipamentos usada na tela de detalhe da OS:
         // expand.equipment_ids → equipment_ids → expand.equipment_id → equipment_id
@@ -69,12 +85,13 @@ export default function ServiceReportPrint() {
         }
         setEquipments(resolved)
 
-        let rep = await serviceReportsService.getByServiceOrder(id)
-
-        // SEM REDE: usa o relatório guardado no aparelho, senão a tela fica vazia.
-        if (!rep) {
-          const copia = await offlineDB.lerOrdem(id).catch(() => null)
-          if (copia?.relatorio) rep = copia.relatorio as unknown as ServiceReport
+        // Relatório: da cópia local quando existe (é a versão mais confiável
+        // offline); senão do servidor.
+        let rep: ServiceReport | null = null
+        if (copia?.relatorio) {
+          rep = copia.relatorio as unknown as ServiceReport
+        } else {
+          rep = await serviceReportsService.getByServiceOrder(id)
         }
         setReport(rep)
 
@@ -105,12 +122,12 @@ export default function ServiceReportPrint() {
         }
       } catch {
         // Falha de rede ao abrir o relatório: tenta o que está no aparelho.
-        const copia = await offlineDB.lerOrdem(id).catch(() => null)
-        if (copia?.ordem) {
-          setOrder(copia.ordem as unknown as ServiceOrder)
-          setReport((copia.relatorio as unknown as ServiceReport) || null)
+        const copiaLocal = await offlineDB.lerOrdem(id).catch(() => null)
+        if (copiaLocal?.ordem) {
+          setOrder(copiaLocal.ordem as unknown as ServiceOrder)
+          setReport((copiaLocal.relatorio as unknown as ServiceReport) || null)
           const mapa: Record<string, string> = {}
-          const rep = copia.relatorio as unknown as ServiceReport
+          const rep = copiaLocal.relatorio as unknown as ServiceReport
           if (rep?.id) {
             const nomes: string[] = []
             if (Array.isArray(rep.photos)) nomes.push(...rep.photos)
