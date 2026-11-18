@@ -197,6 +197,11 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
   if (!userId) return e.unauthorizedError('auth required')
   if (e.auth.getString('role') !== 'admin') return e.forbiddenError('Apenas admin.')
 
+  // AES-256-GCM só aceita chave de 16, 24 ou 32 bytes. O client secret do
+  // Bling tem 60 caracteres, então derivamos uma chave de 32 com SHA-256.
+  // Sem isso: "crypto/aes: invalid key size 60".
+  const chaveCripto = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+
   // Token vigente: renova sozinho se estiver perto de vencer.
   // O refresh_token fica cifrado em bling_config (hooks não escrevem em secrets).
   const cfgToken = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
@@ -209,7 +214,7 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
     } catch (_) {}
     if (bruto && segredoToken) {
       try {
-        accessToken = $security.decrypt(bruto, segredoToken)
+        accessToken = $security.decrypt(bruto, chaveCripto)
       } catch (_) {}
     }
     if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
@@ -223,7 +228,7 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
     let refresh = ''
     try {
       const brutoR = cfgToken.getString('refresh_token_cifrado') || ''
-      if (brutoR && segredoToken) refresh = $security.decrypt(brutoR, segredoToken)
+      if (brutoR && segredoToken) refresh = $security.decrypt(brutoR, chaveCripto)
     } catch (_) {}
     if (!refresh) refresh = $secrets.get('BLING_REFRESH_TOKEN') || ''
 
@@ -243,9 +248,9 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
       if (ren.statusCode >= 200 && ren.statusCode < 300) {
         const d = ren.json || {}
         accessToken = d.access_token || accessToken
-        cfgToken.set('access_token_cifrado', $security.encrypt(accessToken, segredoToken))
+        cfgToken.set('access_token_cifrado', $security.encrypt(accessToken, chaveCripto))
         if (d.refresh_token) {
-          cfgToken.set('refresh_token_cifrado', $security.encrypt(d.refresh_token, segredoToken))
+          cfgToken.set('refresh_token_cifrado', $security.encrypt(d.refresh_token, chaveCripto))
         }
         cfgToken.set(
           'expira_em',

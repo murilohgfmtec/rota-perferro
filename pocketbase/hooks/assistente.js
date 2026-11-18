@@ -56,10 +56,13 @@ routerAdd(
           cfgT = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
         } catch (_) {}
         const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+        // AES-256-GCM aceita chave de 16/24/32 bytes; o secret tem 60.
+        // Deriva uma chave de 32 bytes com SHA-256.
+        const chaveCripto = $security.sha256(segredo).slice(0, 32)
         if (cfgT && segredo) {
           try {
             const bruto = cfgT.getString('access_token_cifrado') || ''
-            if (bruto) token = $security.decrypt(bruto, segredo)
+            if (bruto) token = $security.decrypt(bruto, chaveCripto)
           } catch (_) {}
         }
         if (!token) token = $secrets.get('BLING_ACCESS_TOKEN') || ''
@@ -69,7 +72,7 @@ routerAdd(
           let refresh = ''
           try {
             const brutoR = cfgT.getString('refresh_token_cifrado') || ''
-            if (brutoR && segredo) refresh = $security.decrypt(brutoR, segredo)
+            if (brutoR && segredo) refresh = $security.decrypt(brutoR, chaveCripto)
           } catch (_) {}
           if (!refresh) refresh = $secrets.get('BLING_REFRESH_TOKEN') || ''
           const cid = $secrets.get('BLING_CLIENT_ID') || ''
@@ -88,9 +91,9 @@ routerAdd(
             if (ren.statusCode >= 200 && ren.statusCode < 300) {
               const d = ren.json || {}
               token = d.access_token || token
-              cfgT.set('access_token_cifrado', $security.encrypt(token, segredo))
+              cfgT.set('access_token_cifrado', $security.encrypt(token, chaveCripto))
               if (d.refresh_token) {
-                cfgT.set('refresh_token_cifrado', $security.encrypt(d.refresh_token, segredo))
+                cfgT.set('refresh_token_cifrado', $security.encrypt(d.refresh_token, chaveCripto))
               }
               cfgT.set(
                 'expira_em',
