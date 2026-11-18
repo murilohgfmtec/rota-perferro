@@ -762,10 +762,13 @@ export default function ExecuteService() {
 
       setExistingReport((prev) => (prev ? prev : (relatorioLocal as unknown as ServiceReport)))
 
+      // Aviso honesto: o que NÃO sobe sozinho precisa ser dito, não escondido.
       toast.success(
         'Salvo no aparelho. Ainda não foi enviado — o sistema envia sozinho quando a internet voltar.' +
-          (temFotosNovas ? ' As fotos vão junto nesse envio.' : ''),
-        { duration: 7000 },
+          (temFotosNovas
+            ? ' ATENÇÃO: as fotos tiradas agora ficaram só neste aparelho e não são enviadas automaticamente. Tire-as de novo com internet.'
+            : ''),
+        { duration: temFotosNovas ? 12000 : 7000 },
       )
     } catch {
       toast.error(
