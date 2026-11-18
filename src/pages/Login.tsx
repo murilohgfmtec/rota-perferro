@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -17,6 +17,11 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  // Quando a sessão cai (senha trocada em outro dispositivo, token vencido), o
+  // cliente do PocketBase manda para cá com ?sessao=expirada. Sem isso a pessoa
+  // vê a tela de login sem entender e, pior, antes via o sistema "vazio".
+  const [searchParams] = useSearchParams()
+  const sessaoExpirada = searchParams.get('sessao') === 'expirada'
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -82,6 +87,13 @@ export default function Login() {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-4">
+              {sessaoExpirada && !formError && (
+                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+                  Sua sessão expirou. Isso acontece quando a senha é trocada em outro aparelho ou
+                  depois de muito tempo sem uso. Nenhum dado foi perdido — entre novamente com a
+                  senha nova.
+                </div>
+              )}
               {formError && (
                 <div className="p-3 rounded-lg bg-red-950/70 border border-red-800 text-red-200 text-xs">
                   {formError}
