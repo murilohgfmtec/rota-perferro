@@ -19,7 +19,12 @@
  */
 
 const DBS = 'rota-perferro-offline'
-const DB_VERSION = 1
+// ATENÇÃO: a versão do banco é COMPARTILHADA com src/lib/fotosLocais.ts.
+// Se um módulo abrir numa versão menor que a existente, o navegador lança
+// VersionError e a leitura da cópia local falha inteira — foi o que fez o
+// relatório não abrir offline. Ao adicionar uma loja nova, suba o número nos
+// DOIS arquivos.
+const DB_VERSION = 2
 const LOJA_OS = 'os'
 const LOJA_FILA = 'fila'
 
