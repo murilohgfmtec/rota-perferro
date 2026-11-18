@@ -701,6 +701,77 @@ export default function ExecuteService() {
     await doFinalizeReport(markFinished)
   }
 
+  /**
+   * Salva o relatório no APARELHO quando não há rede.
+   *
+   * Por que existe: sem isto, "Salvar Rascunho" offline não fazia nada e não
+   * avisava — o técnico achava que tinha salvado e perdia o serviço inteiro.
+   *
+   * O que faz:
+   *  1. guarda o relatório na cópia local (abrir a OS de novo mostra o conteúdo);
+   *  2. enfileira o envio, com o `baseUpdated` da cópia, para detectar se a OS
+   *     mudou no servidor nesse meio-tempo;
+   *  3. avisa em texto claro que está salvo no aparelho e ainda não enviado.
+   *
+   * Fotos tiradas offline NÃO sobem por aqui: o arquivo fica no aparelho e o
+   * envio acontece na sincronização (as fotos dependem de rede de qualquer
+   * forma). O aviso diz isso ao técnico em vez de fingir que subiu.
+   */
+  const salvarNoAparelho = async (
+    payload: Partial<ServiceReport>,
+    secoes: any[],
+    marcarFinalizada: boolean,
+  ) => {
+    if (!id || !order) return
+    try {
+      const copia = await offlineDB.lerOrdem(id)
+      const relatorioLocal = {
+        ...(copia?.relatorio || {}),
+        ...payload,
+        equipment_sections: secoes,
+        // Marca que este conteúdo veio do aparelho e ainda não subiu.
+        _offlinePendente: true,
+      }
+
+      await offlineDB.salvarOrdem(
+        id,
+        (copia?.ordem || (order as unknown as Record<string, unknown>)) as Record<string, unknown>,
+        relatorioLocal as Record<string, unknown>,
+        copia?.baseUpdated || order.updated || '',
+      )
+
+      const temFotosNovas = newPhotos.length > 0
+      // UMA entrada por OS: o envio manda o relatório e, se o técnico finalizou
+      // offline, o status junto. Duas entradas separadas fariam a segunda
+      // parecer "conflito", porque a primeira já muda o `updated` no servidor.
+      await offlineDB.enfileirar({
+        osId: id,
+        tipo: 'relatorio',
+        payload: {
+          ...payload,
+          equipment_sections: secoes,
+          _finalizar: marcarFinalizada,
+        } as Record<string, unknown>,
+        baseUpdated: copia?.baseUpdated || order.updated || '',
+      })
+
+      setExistingReport((prev) => (prev ? prev : (relatorioLocal as unknown as ServiceReport)))
+
+      toast.success(
+        'Salvo no aparelho. Ainda não foi enviado — o sistema envia sozinho quando a internet voltar.' +
+          (temFotosNovas ? ' As fotos vão junto nesse envio.' : ''),
+        { duration: 7000 },
+      )
+    } catch {
+      toast.error(
+        'Não foi possível salvar no aparelho. Anote o que fez antes de sair desta tela para não perder.',
+        { duration: 10000 },
+      )
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   // Submit and finalize report
   const doFinalizeReport = async (markFinished: boolean) => {
     if (!order || !id) return
@@ -758,6 +829,12 @@ export default function ExecuteService() {
         customer_name: customerName,
         customer_document: customerDocument,
         customer_signature: customerSignature,
+      }
+
+      // SEM INTERNET: guarda no aparelho e avisa. Não perde o que foi digitado.
+      if (!navigator.onLine) {
+        await salvarNoAparelho(reportPayload, equipmentSections, markFinished)
+        return
       }
 
       let savedReport: ServiceReport

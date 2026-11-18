@@ -188,12 +188,19 @@ export const offlineSync = {
           continue
         }
 
-        const relatorioExistente = await serviceReportsService.getByServiceOrder(item.osId)
+        // `_finalizar` é um sinal nosso, não um campo do banco: sai do payload.
+        const { _finalizar, ...dadosRelatorio } = item.payload as Record<string, unknown>
 
+        const relatorioExistente = await serviceReportsService.getByServiceOrder(item.osId)
         if (relatorioExistente) {
-          await serviceReportsService.update(relatorioExistente.id, item.payload as never)
+          await serviceReportsService.update(relatorioExistente.id, dadosRelatorio as never)
         } else {
-          await serviceReportsService.create(item.payload as never)
+          await serviceReportsService.create(dadosRelatorio as never)
+        }
+
+        // Finalizou offline: marca a OS como concluída depois de gravar o relatório.
+        if (_finalizar) {
+          await serviceOrdersService.update(item.osId, { status: 'finished' } as never)
         }
 
         // Atualiza a cópia local com o estado novo do servidor
