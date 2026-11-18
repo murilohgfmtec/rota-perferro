@@ -156,7 +156,15 @@ routerAdd('GET', '/backend/v1/bling/status', (e) => {
     pedidos = $app.countRecords('bling_pedidos')
   } catch (_) {}
 
+  // A URL de redirecionamento é o que o administrador precisa colar no
+  // cadastro do aplicativo no Bling. Ela tem que ser IDÊNTICA nos dois lados;
+  // por isso o sistema informa a dele em vez de alguém digitar de cabeça.
+  const siteUrl = $secrets.get('SITE_URL') || ''
+  const redirectUri = siteUrl ? siteUrl.replace(/\/$/, '') + '/backend/v1/bling/callback' : ''
+
   return e.json(200, {
+    redirect_uri: redirectUri,
+    site_url_configurado: !!siteUrl,
     configurado: temClient && temToken,
     tem_client_id_e_secret: temClient,
     tem_access_token: temToken,
