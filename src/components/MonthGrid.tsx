@@ -125,15 +125,29 @@ export function MonthGrid({
                   ? 'bg-[#1b263b]/70 border-[#81C64D]/60 shadow-sm shadow-[#81C64D]/15'
                   : day.isSelected
                     ? 'bg-[#151f30] border-slate-600'
-                    : feriado?.tipo === 'nacional' && day.isCurrentMonth
-                      ? // TEAL, de propósito: vermelho (rose) já é "Atrasado" e âmbar já
-                        // é "Executando" na legenda de status. Feriado é sobre o DIA,
-                        // não sobre a OS, então precisa de cor que nenhum status use.
-                        'bg-teal-950/40 border-teal-800/50 hover:border-teal-700/70'
+                    : feriado && day.isCurrentMonth
+                      ? // FERIADO NÃO USA COR. A legenda de status já ocupa azul,
+                        // âmbar, verde, cinza, vermelho e violeta; verde-água ficou
+                        // parecido com "Finalizado". Então feriado é marcado por
+                        // TEXTURA: hachura diagonal cinza + borda tracejada. Não
+                        // pertence a nenhuma paleta, e a leitura é imediata:
+                        // "este dia não é um dia comum de trabalho".
+                        'border-dashed border-slate-600 hover:border-slate-500'
                       : day.isCurrentMonth
                         ? 'bg-[#0f1624] border-slate-800/80 hover:border-slate-700'
                         : 'bg-slate-950/40 border-slate-900/60 opacity-40 hover:opacity-70'
               }`}
+              style={
+                feriado && day.isCurrentMonth
+                  ? {
+                      backgroundImage:
+                        feriado.tipo === 'nacional'
+                          ? 'repeating-linear-gradient(45deg, rgba(148,163,184,0.14) 0 6px, transparent 6px 12px)'
+                          : 'repeating-linear-gradient(45deg, rgba(148,163,184,0.07) 0 6px, transparent 6px 12px)',
+                      backgroundColor: '#0f1624',
+                    }
+                  : undefined
+              }
             >
               {/* Número do dia */}
               <div className="flex items-center justify-between mb-1">
@@ -141,8 +155,8 @@ export function MonthGrid({
                   className={`text-xs font-bold ${
                     day.isToday
                       ? 'text-[#81C64D] bg-[#81C64D]/15 px-1.5 py-0.5 rounded'
-                      : feriado?.tipo === 'nacional'
-                        ? 'text-teal-300'
+                      : feriado
+                        ? 'text-slate-100 bg-slate-700/70 px-1.5 py-0.5 rounded'
                         : day.isCurrentMonth
                           ? 'text-slate-200'
                           : 'text-slate-500'
@@ -163,9 +177,9 @@ export function MonthGrid({
                 <div
                   className={`mb-1 flex items-center gap-1 rounded px-1 py-0.5 text-[9px] font-semibold leading-tight ${
                     feriado.tipo === 'nacional'
-                      ? 'bg-teal-500/20 text-teal-200 border border-teal-500/40'
-                      : // tracejado diferencia do âmbar cheio de "Executando"
-                        'bg-yellow-500/10 text-yellow-200/90 border border-dashed border-yellow-600/50'
+                      ? // cinza sólido: cor neutra, não disputa com nenhum status
+                        'bg-slate-700/80 text-slate-100 border border-slate-500/60'
+                      : 'bg-slate-800/60 text-slate-300 border border-dashed border-slate-500/60'
                   }`}
                 >
                   <PartyPopper className="w-2.5 h-2.5 shrink-0" />

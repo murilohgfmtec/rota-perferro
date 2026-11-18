@@ -639,12 +639,26 @@ export default function Dashboard() {
               <>
                 <span className="w-px h-4 bg-slate-700 mx-1" />
                 <span className="flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-sm bg-teal-400" />
+                  <span
+                    className="w-3 h-3 rounded-sm border border-slate-500"
+                    style={{
+                      backgroundImage:
+                        'repeating-linear-gradient(45deg, rgba(148,163,184,0.45) 0 2px, transparent 2px 4px)',
+                      backgroundColor: '#0f1624',
+                    }}
+                  />
                   <span className="text-[11px] text-slate-300">Feriado nacional</span>
                 </span>
                 {feriadosDoMes.some((f) => f.tipo === 'facultativo') && (
                   <span className="flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-sm bg-yellow-400/70 border border-dashed border-yellow-400" />
+                    <span
+                      className="w-3 h-3 rounded-sm border border-dashed border-slate-500"
+                      style={{
+                        backgroundImage:
+                          'repeating-linear-gradient(45deg, rgba(148,163,184,0.22) 0 2px, transparent 2px 4px)',
+                        backgroundColor: '#0f1624',
+                      }}
+                    />
                     <span className="text-[11px] text-slate-300">Ponto facultativo</span>
                   </span>
                 )}
@@ -660,7 +674,7 @@ export default function Dashboard() {
               {feriadosDoMes.map((f) => (
                 <span
                   key={f.data}
-                  className={f.tipo === 'nacional' ? 'text-teal-300' : 'text-yellow-200/90'}
+                  className={f.tipo === 'nacional' ? 'text-slate-200' : 'text-slate-400'}
                 >
                   {f.data.slice(8, 10)}/{f.data.slice(5, 7)} — {f.nome}
                 </span>
