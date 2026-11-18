@@ -1,6 +1,6 @@
 import { ServiceOrder, Client, ServiceReport, Equipment, ChecklistItem } from '@/types/database'
 import { getServiceStatusLabel, getServiceTypeLabel, equipmentKindNoun } from './labels'
-import { generateQRCodeSvg, getPublicEquipmentUrl } from './qrcode'
+
 import { serviceReportsService } from '@/services/serviceReports'
 import { readPreparationChecklist } from './preparation'
 import logoPerferroAsset from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
@@ -310,18 +310,28 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
                 <div style="font-size: 11px; color: #64748b; margin-top: 2px;">
                   ${eq.location_area ? `📍 Localização: <strong>${esc(eq.location_area)}</strong>` : ''}
                   ${eq.capacity_btu ? ` • Vazão: <strong>${esc(eq.capacity_btu)} m³/h</strong>` : ''}
+                  ${eq.brand ? ` • Marca: <strong>${esc(eq.brand)}</strong>` : ''}
+                  ${eq.model ? ` • Modelo: <strong>${esc(eq.model)}</strong>` : ''}
+                  ${eq.serial_number ? ` • Nº de série: <strong>${esc(eq.serial_number)}</strong>` : ''}
                 </div>
               </div>
               ${
-                qrUrl
+                allEquipments.length > 1
                   ? `
-                <div style="text-align: center; flex-shrink: 0; margin-left: 10px;">
-                  <img src="${qrUrl}" alt="QR Histórico" style="width: 60px; height: 60px; border-radius: 4px; border: 1px solid #cbd5e1; padding: 2px; background: white; display: block;" />
-                  <div style="font-size: 8px; color: #64748b; margin-top: 2px; font-weight: 600;">Histórico Público</div>
+                <div style="flex-shrink: 0; margin-left: 10px; text-align: center; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 10px; background: #f8fafc;">
+                  <div style="font-size: 8px; color: #64748b; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;">Equipamento</div>
+                  <div style="font-size: 16px; font-weight: 800; color: #314366; line-height: 1.1;">${index + 1} de ${allEquipments.length}</div>
                 </div>
               `
                   : ''
               }
+            </div>
+
+            <!-- Vínculo desta seção com o equipamento: sem isto, com vários
+                 aparelhos na mesma OS, o cliente não sabe de qual se trata. -->
+            <div style="margin-top: 6px; font-size: 10px; color: #475569; background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 4px; padding: 5px 8px;">
+              Esta seção trata <strong>exclusivamente</strong> do equipamento de TAG
+              <strong>${esc(eq.code || 'S/TAG')}</strong>${eq.name ? ` — ${esc(eq.name)}` : ''}.
             </div>
 
             <!-- Parecer Técnico Específico deste equipamento -->
