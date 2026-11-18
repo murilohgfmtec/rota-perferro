@@ -207,7 +207,6 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
   if (allEquipments.length > 0) {
     equipmentsBlocksHtml = allEquipments
       .map((eq, index) => {
-        const qrUrl = generateQRCodeSvg(getPublicEquipmentUrl(eq.code || eq.id), 70)
         const sectionData = equipmentSections.find((sec) => sec.equipment_id === eq.id)
 
         // Peças deste equipamento
