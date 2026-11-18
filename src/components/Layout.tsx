@@ -14,6 +14,7 @@ import {
   Menu,
   X,
   ExternalLink,
+  Sparkles,
 } from 'lucide-react'
 import { useState } from 'react'
 import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
@@ -55,6 +56,8 @@ export default function Layout() {
     ...(canView('settings')
       ? [{ to: '/configuracoes', label: 'Configurações', icon: Settings }]
       : []),
+    // Assistente por último: é apoio, não a tarefa principal do dia.
+    { to: '/assistente', label: 'Assistente Rota', icon: Sparkles },
   ]
 
   return (

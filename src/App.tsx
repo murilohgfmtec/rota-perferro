@@ -18,6 +18,7 @@ import Stock from './pages/Stock'
 import Technicians from './pages/Technicians'
 import Settings from './pages/Settings'
 import PublicEquipmentHistory from './pages/PublicEquipmentHistory'
+import Assistente from './pages/Assistente'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 
@@ -76,6 +77,9 @@ const App = () => (
             }
           >
             <Route path="/" element={<Dashboard />} />
+            {/* Chat com o Assistente Rota: qualquer usuário logado. O agente age
+                com o próprio acesso dele, então não precisa de área específica. */}
+            <Route path="/assistente" element={<Assistente />} />
             <Route
               path="/servicos"
               element={
