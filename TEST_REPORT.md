@@ -519,6 +519,42 @@ Clicar em **"Salvar Rascunho" sem rede não mostra erro e não salva**: a tela a
 
 ---
 
+## 15.9 ITEM 2 do offline — salvar o relatório no aparelho (2026-11-18)
+
+Versão **0.0.104** no preview. Testado com a rede desligada.
+
+### O problema que existia
+
+Apertar "Salvar Rascunho" sem rede **não fazia nada e não avisava**. O botão respondia, o `catch` engolia o erro de rede e a tela ficava igual. O técnico achava que tinha salvado e perdia o serviço inteiro ao sair. Pior que um erro, porque um erro ele veria.
+
+### O que o item 2 entrega
+
+Sem rede, o relatório é gravado **no aparelho** e enfileirado para envio:
+
+1. grava na cópia local, então reabrir a OS mostra o conteúdo preenchido;
+2. enfileira o envio com o `baseUpdated` da cópia;
+3. avisa em texto claro: _"Salvo no aparelho. Ainda não foi enviado — o sistema envia sozinho quando a internet voltar."_
+
+Se o técnico mandou **finalizar** offline, o status também vai junto no mesmo envio (uma entrada por OS — duas entradas separadas fariam a segunda parecer "conflito", porque a primeira já muda o `updated` no servidor).
+
+O envio acontece **ao abrir o app** e **ao abrir a OS**, não só pelo evento `online` do navegador — que nem sempre dispara ao trocar de rede ou sair do modo avião.
+
+### Teste executado (rede desligada)
+
+| Passo                                               | Resultado                                          |
+| --------------------------------------------------- | -------------------------------------------------- |
+| Abrir a OS offline, marcar itens, "Salvar Rascunho" | Aviso correto: "Salvo no aparelho..." ✅           |
+| Fila local                                          | 1 entrada, tipo `relatorio` ✅                     |
+| Cópia local marcada como pendente                   | `_offlinePendente: true`, 4/4 e 4/4 respondidos ✅ |
+| Religar a rede e abrir o app                        | Fila zerada **sem ação manual** ✅                 |
+| Relatório no servidor                               | 1 registro, **2 seções com 4 itens cada** ✅       |
+
+### Correção de uma afirmação falsa minha
+
+A primeira versão do aviso dizia _"As fotos vão junto nesse envio"_. **Não iam**: as fotos tiradas offline ficam só no aparelho. Corrigi o texto para avisar o contrário — fotos offline não sobem automaticamente e precisam ser tiradas de novo com internet. Isso continua como pendência real do modo offline.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
