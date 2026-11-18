@@ -21,7 +21,6 @@ interface AuthContextType {
   canEdit: (area: AreaName) => boolean
   canDelete: (area: AreaName) => boolean
   login: (email: string, pass: string) => Promise<User>
-  switchAccountQuick: (email: string) => Promise<void>
   logout: () => void
 }
 
@@ -60,10 +59,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const loggedUser = res.record as unknown as User
     setUser(loggedUser)
     return loggedUser
-  }
-
-  const switchAccountQuick = async (email: string) => {
-    await login(email, 'Skip@Pass')
   }
 
   const logout = () => {
