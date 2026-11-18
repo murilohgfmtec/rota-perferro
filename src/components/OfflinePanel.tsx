@@ -37,7 +37,16 @@ export default function OfflinePanel() {
   }
 
   useEffect(() => {
-    atualizarResumo()
+    // Ao abrir o app: atualiza o resumo E tenta enviar o que ficou pendente.
+    // Não dependemos só do evento `online` do navegador, que nem sempre dispara
+    // (trocar de rede, voltar do modo avião): abrir o app já é sinal de rede.
+    async function iniciar() {
+      await atualizarResumo()
+      if (typeof navigator === 'undefined' || navigator.onLine) {
+        void enviarPendentes(true)
+      }
+    }
+    iniciar()
 
     const aoMudarRede = () => {
       setOnline(navigator.onLine)

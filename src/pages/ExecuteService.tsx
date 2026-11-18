@@ -35,6 +35,7 @@ import {
 } from '@/lib/preparation'
 import { EquipmentExecutionCard } from '@/components/EquipmentExecutionCard'
 import { offlineDB } from '@/lib/offline'
+import { offlineSync } from '@/lib/offlineSync'
 import { ehFalhaDeRede } from '@/lib/rede'
 import { CloudOff } from 'lucide-react'
 import {
@@ -350,6 +351,10 @@ export default function ExecuteService() {
           const items = await stockService.getByTechnician(techIdToQuery)
           setTechStock(items)
         }
+
+        // Abriu a OS com rede: aproveita para enviar o que ficou pendente
+        // de outra visita (fila por OS, sem duplicar).
+        offlineSync.enviarPendentes().catch(() => {})
 
         // Guarda a cópia local para o caso de o técnico ficar sem sinal.
         await guardarCopiaLocal(
