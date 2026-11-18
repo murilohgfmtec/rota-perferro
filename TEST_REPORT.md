@@ -638,6 +638,45 @@ Antes as fotos eram carregadas por URL do servidor: sem rede a imagem não carre
 
 ---
 
+## 15.12 Fotos tiradas offline sobem para o servidor (2026-11-18)
+
+Versões **0.0.119 a 0.0.121** no preview. Testado com a rede desligada.
+
+### O problema
+
+Era a última lacuna do modo offline: a foto tirada sem sinal **aparecia no PDF** (o relatório impresso sai correto), mas **nunca chegava ao servidor**. No histórico do sistema, o relatório ficava sem a imagem daquela visita.
+
+Motivo: a foto vivia só na memória da tela (`newPhotos`), era enviada no `FormData` do salvamento — e offline esse envio não acontecia. Ao fechar o app, a foto se perdia.
+
+### O que foi feito
+
+1. **A foto é guardada no aparelho no momento em que é anexada** (`fotosLocais.guardarNova`), com ou sem rede. Isso já a protege de fechar o app por acidente.
+2. No envio offline, a fila leva também **a qual equipamento cada foto pertence** (`_fotosPorEquip`, contagem por seção na ordem em que foram tiradas).
+3. Quando a rede volta, `offlineSync.enviarPendentes` monta o `FormData` com os arquivos do aparelho e envia junto do relatório — o PocketBase gera nomes novos, então os arquivos são apagados do aparelho depois.
+4. **Vínculo com o equipamento**: como o servidor renomeia o arquivo, o código relê o relatório, encontra as fotos que ficaram sem dono e as encaixa na seção do equipamento correspondente, usando `_fotosPorEquip`. Sem isso a foto apareceria só no bloco geral do PDF, e não na seção do aparelho a que pertence.
+
+### Defeito encontrado e corrigido no caminho
+
+**A loja `fotos` não existia em alguns aparelhos.** O banco local chegou a ser criado na versão 2 por `offline.ts`, que criava apenas `os` e `fila`. Abrir de novo na versão 2 **não dispara o `onupgradeneeded`**, então a loja `fotos` nunca era criada e toda escrita de foto falhava em silêncio — exatamente o sintoma relatado.
+
+Correção: banco na **versão 3**, e a abertura passou a criar **todas** as lojas (`os`, `fila`, `fotos`), em qualquer um dos dois módulos que abrir primeiro. Comentário nos dois arquivos avisa que o número precisa subir junto.
+
+### Teste executado (rede desligada)
+
+| Verificação                   | Resultado                                                       |
+| ----------------------------- | --------------------------------------------------------------- |
+| Banco local                   | versão 3, lojas `fila`, `fotos`, `os` ✅                        |
+| Foto anexada offline          | Guardada no aparelho (`osId:local:...`) ✅                      |
+| Aviso ao salvar               | "As fotos vão junto nesse envio" ✅                             |
+| Ao religar a rede             | Fila zerada sem ação manual ✅                                  |
+| **Foto no servidor**          | `foto_1_5g7oh844ms.jpg` presente ✅                             |
+| **Vínculo com o equipamento** | Foto na seção do equipamento `1` — o mesmo em que foi tirada ✅ |
+| Equipamento sem foto          | `1036AB` continua com lista vazia, sem herdar a foto ✅         |
+
+**Não publicado** — segue no preview.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
