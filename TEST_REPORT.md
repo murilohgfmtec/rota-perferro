@@ -248,6 +248,46 @@ Nenhum texto em inglês encontrado nas telas ou no PDF. Achados registrados para
 
 ---
 
+## 15.1 Filtro por tipo de equipamento (rodada 11 — 2026-11-17)
+
+**Pedido:** em Clientes & Equipamentos, filtrar por tipo (parede, teto, portátil, exaustor). Versão **0.0.74**.
+
+| Item                  | Detalhe                                                                                                                                                                                                           |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arquivo               | `src/pages/ClientsList.tsx`                                                                                                                                                                                       |
+| Opções                | Montadas a partir dos dados reais (`equipments.type`), cada uma com a contagem. Ordem fixa: **Parede, Teto, Portátil, Exaustor**; tipo fora dessa lista aparece depois, para nenhum equipamento ficar sem filtro. |
+| Tipo extra encontrado | Existe **1 "Climatizador Evaporativo"** no banco, que não estava no pedido. Entrou como quinta opção — sem ele, esse equipamento ficaria sem como ser filtrado.                                                   |
+| Comportamento         | "Todos" mostra todos os clientes. Com um tipo escolhido, aparecem só os clientes que têm equipamento daquele tipo, e o cartão lista apenas esses equipamentos, com o selo "N de TOTAL".                           |
+| Com a busca           | Filtro de tipo e busca por nome/CNPJ/cidade se somam (E lógico).                                                                                                                                                  |
+| Celular               | Botões com quebra de linha e área de toque de 44px. A primeira versão usava fileira rolável, mas "Portátil" ficava cortado no fim da tela — trocado para quebra.                                                  |
+| Modelo de dado        | `equipments.type` é **texto livre**, não select: os valores vêm como "Climatizador de Parede". O rótulo exibido é encurtado por `typeLabel()`.                                                                    |
+
+### Verificação executada (0.0.74)
+
+Cliquei em cada opção no preview a 390x844 e comparei com consulta direta ao banco:
+
+| Tipo        | Clientes na tela | Clientes no banco | Equipamentos |
+| ----------- | ---------------- | ----------------- | ------------ |
+| Parede      | 21               | 21 ✅             | 49           |
+| Teto        | 7                | 7 ✅              | 15           |
+| Portátil    | 2                | 2 ✅              | 8            |
+| Exaustor    | 4                | 4 ✅              | 6            |
+| Evaporativo | 1                | 1 ✅              | 1            |
+
+Botões: 6 opções, 3 linhas, 44px de altura cada, nenhuma cortada, sem rolagem horizontal.
+
+### Suíte automatizada nesta versão
+
+**45/45 na API** e **12/12 na interface** (57/57, nenhum pulado). Ajustes feitos na suíte para ela medir o app, e não o ambiente:
+
+- Preview passou a vir **sem nenhuma OS** após os builds → o teste agora **pula** (SKIP) em vez de falhar quando falta dado, e nesta execução criei uma OS temporária (`QA-TESTE-0001`) para exercitar cabeçalho e relatório, **apagada no fim** (204).
+- "Salvar usuário" passou a escolher um usuário **com e-mail**: o preview tem 3 sem e-mail e o campo é obrigatório, então o navegador bloqueava o envio (comportamento correto do app).
+- Cabeçalho da OS passou a procurar o número **lido do banco**, não o padrão `OS-AAAA-`.
+
+**Fora do escopo:** não alterei o cadastro de equipamento (o tipo continua texto livre) nem a ficha do cliente.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
