@@ -716,6 +716,52 @@ Fluxo executado ponta a ponta no site publicado:
 
 ---
 
+## 15.14 Feriados nacionais no calendário (2026-11-18)
+
+Versão **0.0.124** no preview. Pedido do dono: evitar agendar serviço em dia que o cliente não abre.
+
+### Decisão que mudou o desenho
+
+O pedido era "feriados nacionais". Mas o calendário oficial brasileiro tem **duas categorias**, e misturá-las faria o sistema bloquear dias errados:
+
+| Categoria             | Vale para                                            | Exemplos                                                             |
+| --------------------- | ---------------------------------------------------- | -------------------------------------------------------------------- |
+| **Feriado nacional**  | Todo mundo, inclusive empresa privada                | 01/01, 03/04, 21/04, 01/05, 07/09, 12/10, 02/11, 15/11, 20/11, 25/12 |
+| **Ponto facultativo** | Só serviço público federal; o comércio costuma abrir | Carnaval (16 e 17/02), Cinzas (18/02), Corpus Christi (04/06)        |
+
+Mostrar Carnaval como "feriado" faria o técnico deixar de visitar um cliente que estava aberto. Por isso as duas categorias aparecem, com **cor e mensagem diferentes**: o feriado nacional em vermelho ("O cliente provavelmente não atende") e o facultativo em âmbar ("O comércio costuma abrir — confirme com o cliente").
+
+### Implementação
+
+`src/lib/feriados.ts` calcula os feriados pela **Páscoa** (algoritmo de Meeus/Jones/Butcher), sem tabela escrita à mão: Carnaval = Páscoa −48 e −47, Cinzas −46, Paixão −2, Corpus Christi +60. O calendário continua certo em qualquer ano, sem manutenção.
+
+Conferido contra a **Portaria MGI nº 11.460/2025** (calendário oficial de 2026): Páscoa 2026 em 05/04 gera Carnaval 16 e 17/02, Cinzas 18/02, Paixão 03/04 e Corpus Christi 04/06 — todos batem com o Diário Oficial.
+
+### Onde aparece
+
+1. **Quadradinho do dia** no calendário mensal: fundo vermelho para feriado nacional, âmbar para facultativo, com o nome abreviado e `title` completo.
+2. **Legenda do rodapé**: "Feriado nacional" e "Ponto facultativo", mais a lista dos feriados do mês por extenso.
+3. **Ao criar a OS**: escolher uma data de feriado mostra o aviso na hora, com o texto adequado à categoria.
+
+### Teste executado
+
+| Verificação                                | Resultado                                                                                    |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Novembro/2026 no calendário                | 3 feriados marcados ✅                                                                       |
+| Datas corretas                             | 02/11 Finados (segunda), 15/11 Proclamação (domingo), 20/11 Consciência Negra (sexta) ✅     |
+| Coluna correta na grade                    | 15/11 na coluna de domingo, 20/11 na de sexta ✅                                             |
+| Lista do mês                               | "02/11 — Finados · 15/11 — Proclamação · 20/11 — Consciência Negra" ✅                       |
+| Data de feriado nacional na nova OS        | "Feriado nacional: Consciência Negra. O cliente provavelmente não atende neste dia." ✅      |
+| Data de ponto facultativo (17/02 Carnaval) | "Ponto facultativo: Carnaval (terça). O comércio costuma abrir — confirme com o cliente." ✅ |
+| Data comum (24/11)                         | Nenhum aviso ✅                                                                              |
+| Celular 390×844                            | Feriados e legenda visíveis, sem rolagem horizontal ✅                                       |
+
+**Cuidado ao conferir por imagem:** a leitura de tela sugeriu que 15/11 estava na coluna de sábado. A checagem por posição no DOM mostrou coluna 6 = domingo, que é o correto. Imagem serve para ver o desenho; para conferir posição, medir o DOM.
+
+**Não publicado** — segue no preview.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
