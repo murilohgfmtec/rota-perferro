@@ -1,0 +1,423 @@
+/// <reference path="../pb_data/types.d.ts" />
+
+/**
+ * Integração com o Bling — OAuth, sincronização de pedidos e consulta.
+ *
+ * SEGREDOS (nunca no código, nunca em coleção):
+ *   BLING_CLIENT_ID, BLING_CLIENT_SECRET, BLING_ACCESS_TOKEN,
+ *   BLING_REFRESH_TOKEN, BLING_STATE
+ * O estado da autorização (expiração, última sincronização) fica em
+ * `bling_config`, que não guarda token.
+ *
+ * Rotas:
+ *   GET  /backend/v1/bling/autorizar      → inicia o OAuth (admin)
+ *   GET  /backend/v1/bling/callback       → recebe o authorization_code
+ *   GET  /backend/v1/bling/status         → estado da conexão (admin)
+ *   POST /backend/v1/bling/sincronizar    → busca pedidos e atualiza o cache
+ *   GET  /backend/v1/bling/pedidos        → consulta o cache (o agente usa isto)
+ *   GET  /backend/v1/bling/pedido/{numero}→ um pedido do cache, com itens
+ *
+ * Limite importante do Bling: a lista de pedidos não traz itens; o detalhe
+ * custa 1 requisição por pedido. Por isso a sincronização tem teto e o cache
+ * existe — consultar 40 pedidos custaria 41 chamadas contra um teto de 3/s.
+ */
+
+const BASE = 'https://api.bling.com.br/Api/v3'
+const INTERVALO_MS = 350
+const MAX_PEDIDOS_POR_SINCRONIZACAO = 40
+
+routerAdd('GET', '/backend/v1/bling/autorizar', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+  if (e.auth.getString('role') !== 'admin') {
+    return e.forbiddenError('Apenas o administrador conecta o Bling.')
+  }
+
+  const clientId = $secrets.get('BLING_CLIENT_ID')
+  if (!clientId) {
+    return e.json(500, {
+      error:
+        'Configure o secret BLING_CLIENT_ID (dados do aplicativo criado na Área do Integrador do Bling).',
+    })
+  }
+
+  // `state` protege contra CSRF: vai e precisa voltar igual no callback.
+  let state = $secrets.get('BLING_STATE')
+  if (!state) {
+    state = $security.randomString(32)
+    return e.json(500, {
+      error:
+        'Configure o secret BLING_STATE com um valor aleatório de 32+ caracteres e tente de novo.',
+      state_sugerido: state,
+    })
+  }
+
+  const redirect = `${$secrets.get('SITE_URL') || ''}/backend/v1/bling/callback`
+  const url =
+    `https://www.bling.com.br/Api/v3/oauth/authorize` +
+    `?response_type=code&client_id=${encodeURIComponent(clientId)}` +
+    `&state=${encodeURIComponent(state)}` +
+    `&redirect_uri=${encodeURIComponent(redirect)}`
+
+  return e.json(200, { url_autorizacao: url, redirect_uri: redirect })
+})
+
+routerAdd('GET', '/backend/v1/bling/callback', (e) => {
+  const query = e.request.url.query()
+  const code = query.get('code') || ''
+  const state = query.get('state') || ''
+
+  if (!code) {
+    return e.json(400, { error: 'O Bling não devolveu o código de autorização.' })
+  }
+  if (state !== ($secrets.get('BLING_STATE') || '')) {
+    return e.json(400, { error: 'Estado inválido: a autorização pode ter sido forjada.' })
+  }
+
+  const clientId = $secrets.get('BLING_CLIENT_ID')
+  const clientSecret = $secrets.get('BLING_CLIENT_SECRET')
+  if (!clientId || !clientSecret) {
+    return e.json(500, { error: 'Faltam BLING_CLIENT_ID e/ou BLING_CLIENT_SECRET.' })
+  }
+
+  const redirect = `${$secrets.get('SITE_URL') || ''}/backend/v1/bling/callback`
+
+  try {
+    const basic = $security.base64 ? '' : ''
+    const autorizacao = 'Basic ' + clientId + ':' + clientSecret
+    const resposta = $http.send({
+      url: `${BASE}/oauth/token`,
+      method: 'POST',
+      headers: {
+        Authorization: autorizacao,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: '1.0',
+      },
+      body: `grant_type=authorization_code&code=${encodeURIComponent(code)}&redirect_uri=${encodeURIComponent(redirect)}`,
+      timeout: 20,
+    })
+
+    if (resposta.statusCode < 200 || resposta.statusCode >= 300) {
+      return e.json(400, {
+        error: `Bling recusou a troca do código (${resposta.statusCode}).`,
+        detalhe: resposta.raw,
+      })
+    }
+
+    const dados = resposta.json || {}
+    const expiraEm = new Date(Date.now() + (dados.expires_in || 3600) * 1000).toISOString()
+
+    // O token é gravado como SECRET pelo painel/CLI; aqui registramos o estado.
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    } catch (_) {
+      cfg = null
+    }
+    if (!cfg) {
+      cfg = new Record($app.findCollectionByNameOrId('bling_config'))
+      cfg.set('chave', 'bling')
+    }
+    cfg.set('autorizado', true)
+    cfg.set('expira_em', expiraEm)
+    cfg.set('autorizado_em', new Date().toISOString())
+    cfg.set('ultimo_erro', '')
+    $app.save(cfg)
+
+    // Devolve os tokens para o administrador gravar como secret — não são
+    // guardados em coleção nem em log.
+    return e.json(200, {
+      ok: true,
+      aviso:
+        'Autorizado. Grave os dois valores abaixo como secrets (BLING_ACCESS_TOKEN e BLING_REFRESH_TOKEN) e feche esta página.',
+      expira_em: expiraEm,
+      access_token: dados.access_token,
+      refresh_token: dados.refresh_token,
+    })
+  } catch (err) {
+    $app.logger().error('falha no callback do Bling', 'erro', String(err))
+    return e.json(500, { error: 'Falha ao concluir a autorização do Bling.' })
+  }
+})
+
+routerAdd('GET', '/backend/v1/bling/status', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+  if (e.auth.getString('role') !== 'admin') return e.forbiddenError('Apenas admin.')
+
+  let cfg = null
+  try {
+    cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+  } catch (_) {}
+
+  const temClient = !!$secrets.get('BLING_CLIENT_ID') && !!$secrets.get('BLING_CLIENT_SECRET')
+  const temToken = !!$secrets.get('BLING_ACCESS_TOKEN')
+
+  let pedidos = 0
+  try {
+    pedidos = $app.countRecords('bling_pedidos')
+  } catch (_) {}
+
+  return e.json(200, {
+    configurado: temClient && temToken,
+    tem_client_id_e_secret: temClient,
+    tem_access_token: temToken,
+    autorizado: cfg ? cfg.getBool('autorizado') : false,
+    expira_em: cfg ? cfg.getString('expira_em') : '',
+    ultima_sincronizacao: cfg ? cfg.getString('ultima_sincronizacao') : '',
+    ultimo_erro: cfg ? cfg.getString('ultimo_erro') : '',
+    pedidos_em_cache: pedidos,
+  })
+})
+
+routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+  if (e.auth.getString('role') !== 'admin') return e.forbiddenError('Apenas admin.')
+
+  const accessToken = $secrets.get('BLING_ACCESS_TOKEN')
+  if (!accessToken) {
+    return e.json(400, { error: 'Bling não autorizado: falta BLING_ACCESS_TOKEN.' })
+  }
+
+  const body = e.requestInfo().body || {}
+  const dias = Math.min(Number(body.dias) || 30, 365) // Bling recusa período > 1 ano
+  const limite = Math.min(Number(body.limite) || 25, MAX_PEDIDOS_POR_SINCRONIZACAO)
+
+  const inicio = new Date(Date.now() - dias * 86400000)
+  const dataInicial = inicio.toISOString().slice(0, 10)
+  const dataFinal = new Date().toISOString().slice(0, 10)
+
+  const cabecalhos = {
+    Authorization: `Bearer ${accessToken}`,
+    Accept: 'application/json',
+  }
+
+  // 1) Lista de pedidos do período
+  let lista = null
+  try {
+    const r = $http.send({
+      url: `${BASE}/pedidos/vendas?dataInicial=${dataInicial}&dataFinal=${dataFinal}&limite=${limite}&pagina=1`,
+      method: 'GET',
+      headers: cabecalhos,
+      timeout: 30,
+    })
+    if (r.statusCode === 401) {
+      return e.json(401, { error: 'Token do Bling expirado. Renove com o refresh_token.' })
+    }
+    if (r.statusCode === 429) {
+      return e.json(429, {
+        error: 'Limite do Bling atingido. Aguarde antes de sincronizar de novo.',
+      })
+    }
+    if (r.statusCode < 200 || r.statusCode >= 300) {
+      return e.json(400, { error: `Bling recusou a listagem (${r.statusCode}).` })
+    }
+    lista = r.json
+  } catch (err) {
+    return e.json(500, { error: 'Falha ao falar com o Bling: ' + String(err) })
+  }
+
+  const pedidos = (lista && lista.data) || []
+  let novos = 0
+  let atualizados = 0
+  let detalhesCarregados = 0
+
+  const col = $app.findCollectionByNameOrId('bling_pedidos')
+
+  // 2) Cada pedido: grava o que a lista já trouxe
+  for (let i = 0; i < pedidos.length; i++) {
+    const p = pedidos[i]
+    if (!p || !p.id) continue
+
+    let reg = null
+    try {
+      reg = $app.findFirstRecordByFilter('bling_pedidos', 'bling_id = {:id}', { id: p.id })
+    } catch (_) {
+      reg = null
+    }
+    const ehNovo = !reg
+    if (!reg) reg = new Record(col)
+
+    reg.set('bling_id', p.id)
+    reg.set('numero', p.numero || 0)
+    reg.set('numero_loja', String(p.numeroLoja || ''))
+    reg.set('data', String(p.data || ''))
+    reg.set('total', Number(p.total || 0))
+    if (p.situacao) {
+      reg.set('situacao_id', Number(p.situacao.id || 0))
+      reg.set('situacao', String(p.situacao.valor || ''))
+    }
+    if (p.contato) {
+      reg.set('contato_id', Number(p.contato.id || 0))
+      reg.set('contato_nome', String(p.contato.nome || ''))
+      reg.set('contato_documento', String(p.contato.numeroDocumento || ''))
+      reg.set('contato_tipo_pessoa', String(p.contato.tipoPessoa || ''))
+    }
+    reg.set('sincronizado_em', new Date().toISOString())
+    if (ehNovo) reg.set('detalhe_carregado', false)
+    $app.save(reg)
+    if (ehNovo) novos++
+    else atualizados++
+  }
+
+  // 3) Detalhe: só dos pedidos SEM detalhe, respeitando o teto por rodada.
+  // Cada detalhe é 1 requisição; 3/s é o limite da conta inteira.
+  let paraDetalhar = []
+  try {
+    paraDetalhar = $app.findRecordsByFilter(
+      'bling_pedidos',
+      'detalhe_carregado != true',
+      '-bling_id',
+      Math.min(10, MAX_PEDIDOS_POR_SINCRONIZACAO),
+      0,
+    )
+  } catch (_) {
+    paraDetalhar = []
+  }
+
+  for (let i = 0; i < paraDetalhar.length; i++) {
+    const reg = paraDetalhar[i]
+    const idBling = reg.get('bling_id')
+    $sleep ? $sleep(INTERVALO_MS) : null
+
+    try {
+      const r = $http.send({
+        url: `${BASE}/pedidos/vendas/${idBling}`,
+        method: 'GET',
+        headers: cabecalhos,
+        timeout: 30,
+      })
+      if (r.statusCode === 429) break // parou: tenta na próxima rodada
+      if (r.statusCode < 200 || r.statusCode >= 300) continue
+
+      const det = (r.json && r.json.data) || {}
+
+      // Itens: guarda o necessário para montar a OS
+      const itens = Array.isArray(det.itens)
+        ? det.itens.map(function (it) {
+            return {
+              codigo: String((it.item && it.item.codigo) || ''),
+              descricao: String((it.item && it.item.descricao) || it.descricao || ''),
+              quantidade: Number(it.quantidade || 0),
+              valor: Number(it.valor || 0),
+              id_produto: it.item ? Number(it.item.id || 0) : 0,
+            }
+          })
+        : []
+
+      reg.set('itens', itens)
+      reg.set(
+        'itens_resumo',
+        itens
+          .map(function (it) {
+            return String(it.quantidade) + 'x ' + it.descricao
+          })
+          .join(' | ')
+          .slice(0, 1000),
+      )
+      reg.set('observacoes', String(det.observacoes || '').slice(0, 2000))
+      reg.set('detalhe_carregado', true)
+      reg.set('sincronizado_em', new Date().toISOString())
+      $app.save(reg)
+      detalhesCarregados++
+    } catch (_) {
+      // segue para o próximo; a próxima rodada tenta de novo
+    }
+  }
+
+  // 4) Registra o resultado na configuração
+  try {
+    let cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    cfg.set('ultima_sincronizacao', new Date().toISOString())
+    cfg.set('ultimo_erro', '')
+    $app.save(cfg)
+  } catch (_) {}
+
+  return e.json(200, {
+    ok: true,
+    periodo: { de: dataInicial, ate: dataFinal },
+    pedidos_encontrados: pedidos.length,
+    novos: novos,
+    atualizados: atualizados,
+    detalhes_carregados: detalhesCarregados,
+    pendentes_de_detalhe: Math.max(0, pedidos.length - detalhesCarregados),
+  })
+})
+
+routerAdd('GET', '/backend/v1/bling/pedidos', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+
+  const q = e.request.url.query()
+  const numero = q.get('numero') || ''
+  const documento = q.get('documento') || ''
+  const texto = q.get('texto') || ''
+
+  let filtro = '1 = 1'
+  const params = {}
+  if (numero) {
+    filtro += ' && numero = {:n}'
+    params.n = Number(numero)
+  }
+  if (documento) {
+    filtro += ' && contato_documento ~ {:d}'
+    params.d = documento.replace(/[.\-\/\s]/g, '')
+  }
+  if (texto) {
+    filtro += ' && contato_nome ~ {:t}'
+    params.t = texto
+  }
+
+  let regs = []
+  try {
+    regs = $app.findRecordsByFilter('bling_pedidos', filtro, '-data', 20, 0, params)
+  } catch (_) {
+    regs = []
+  }
+
+  const itens = regs.map(function (r) {
+    return {
+      numero: r.get('numero'),
+      data: r.get('data'),
+      total: r.get('total'),
+      situacao: r.get('situacao'),
+      cliente: r.get('contato_nome'),
+      documento: r.get('contato_documento'),
+      itens_resumo: r.get('itens_resumo'),
+      detalhe_carregado: r.getBool('detalhe_carregado'),
+    }
+  })
+
+  return e.json(200, { total: itens.length, pedidos: itens })
+})
+
+routerAdd('GET', '/backend/v1/bling/pedido/{numero}', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+
+  const numero = Number(e.request.pathValue('numero'))
+  let reg = null
+  try {
+    reg = $app.findFirstRecordByFilter('bling_pedidos', 'numero = {:n}', { n: numero })
+  } catch (_) {
+    reg = null
+  }
+  if (!reg) return e.notFoundError('Pedido não encontrado no cache. Sincronize o Bling.')
+
+  return e.json(200, {
+    numero: reg.get('numero'),
+    data: reg.get('data'),
+    total: reg.get('total'),
+    situacao: reg.get('situacao'),
+    observacoes: reg.get('observacoes'),
+    cliente: {
+      nome: reg.get('contato_nome'),
+      documento: reg.get('contato_documento'),
+      tipo_pessoa: reg.get('contato_tipo_pessoa'),
+    },
+    itens: reg.get('itens') || [],
+    itens_resumo: reg.get('itens_resumo'),
+    detalhe_carregado: reg.getBool('detalhe_carregado'),
+  })
+})
