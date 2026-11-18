@@ -146,6 +146,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     sessaoOffline.guardar(res.record as unknown as Record<string, unknown>)
     setModoOffline(false)
     setDiasOffline(sessaoOffline.diasRestantes())
+
+    // Havia trabalho feito offline esperando envio? Agora que a sessão é válida
+    // de novo, sobe. Sem isto a fila ficaria presa para sempre quando o token
+    // vencesse enquanto o técnico estava sem sinal.
+    try {
+      const { offlineSync } = await import('@/lib/offlineSync')
+      const pendentes = await offlineSync.resumo()
+      if (pendentes.pendentes > 0) {
+        void offlineSync.enviarPendentes()
+      }
+    } catch {
+      /* IndexedDB indisponível: o app segue online normalmente */
+    }
+
     return loggedUser
   }
 
