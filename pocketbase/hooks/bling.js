@@ -146,6 +146,72 @@ routerAdd('GET', '/backend/v1/bling/callback', (e) => {
   }
 })
 
+routerAdd('GET', '/backend/v1/bling/diagnostico-token', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+  if (e.auth.getString('role') !== 'admin') return e.forbiddenError('Apenas admin.')
+
+  const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+  const expira = cfg.getString('expira_em') || ''
+  const vencendo = expira ? Date.now() > new Date(expira).getTime() - 10 * 60 * 1000 : false
+
+  const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+  const cid = $secrets.get('BLING_CLIENT_ID') || ''
+  const refreshSecret = $secrets.get('BLING_REFRESH_TOKEN') || ''
+  const chave = $security.sha256(segredo).slice(0, 32)
+
+  let decifradoOk = false
+  let erroDecifrar = ''
+  const cifrado = cfg.getString('refresh_token_cifrado') || ''
+  if (cifrado && segredo) {
+    try {
+      $security.decrypt(cifrado, chave)
+      decifradoOk = true
+    } catch (err) {
+      erroDecifrar = String(err)
+    }
+  }
+
+  // Testa a renovação de verdade, sem gravar nada.
+  let statusRenovacao = 0
+  let corpoRenovacao = ''
+  const refreshUsado = decifradoOk ? '' : refreshSecret
+  if (refreshUsado && cid && segredo) {
+    try {
+      const r = $http.send({
+        url: 'https://api.bling.com.br/Api/v3/oauth/token',
+        method: 'POST',
+        headers: {
+          Authorization: 'Basic ' + btoa(cid + ':' + segredo),
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: '1.0',
+        },
+        body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refreshUsado),
+        timeout: 25,
+      })
+      statusRenovacao = r.statusCode
+      corpoRenovacao = String(r.raw || '').slice(0, 300)
+    } catch (err) {
+      corpoRenovacao = 'excecao: ' + String(err)
+    }
+  }
+
+  return e.json(200, {
+    expira_em: expira,
+    vencendo: vencendo,
+    tem_client_id: !!cid,
+    tem_client_secret: !!segredo,
+    tem_refresh_secret: !!refreshSecret,
+    tamanho_chave_derivada: chave.length,
+    tem_refresh_cifrado: !!cifrado,
+    decifra: decifradoOk,
+    erro_decifrar: erroDecifrar,
+    tentou_renovar: !!refreshUsado,
+    status_renovacao: statusRenovacao,
+    corpo_renovacao: corpoRenovacao,
+  })
+})
+
 routerAdd('GET', '/backend/v1/bling/status', (e) => {
   const userId = e.auth?.id
   if (!userId) return e.unauthorizedError('auth required')
