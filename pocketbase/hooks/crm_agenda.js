@@ -221,6 +221,28 @@ routerAdd(
     const ABRE = 7
     const FECHA = 19
 
+    // 1) Técnicos ativos: são eles que definem se há vaga de verdade.
+    //
+    // A regra anterior contava só "existe OS nesta hora?". Errado quando há
+    // mais de um técnico: às 08:00 o Adriano pode estar ocupado e o Valdecir
+    // livre — e o vendedor precisa saber disso para agendar.
+    let tecnicos = []
+    try {
+      const regs = $app.findRecordsByFilter(
+        'users',
+        "role = 'technician' && active = true",
+        'name',
+        100,
+        0,
+      )
+      for (let i = 0; i < regs.length; i++) {
+        tecnicos.push({ id: regs[i].id, nome: regs[i].getString('name') })
+      }
+    } catch (_) {
+      tecnicos = []
+    }
+
+    // 2) O que está agendado no dia (cancelada libera a vaga).
     let ordens = []
     try {
       ordens = $app.findRecordsByFilter(
@@ -235,35 +257,122 @@ routerAdd(
       ordens = []
     }
 
-    const ocupado = {}
+    // 3) Cruzamento hora × técnico.
+    //
+    // `ocupacao[hora][tecnicoId]` = { numero, status } — assim a tela mostra
+    // QUEM está em qual OS, não só que a hora está tomada.
+    const ocupacao = {}
+    // OS sem técnico: ocupam o horário da empresa, mas não têm responsável.
+    // Ficam separadas para o vendedor saber que existe serviço sem dono.
+    const semTecnicoPorHora = {}
+
     for (let i = 0; i < ordens.length; i++) {
-      const hora = (ordens[i].getString('scheduled_time') || '').slice(0, 2)
+      const r = ordens[i]
+      const hora = (r.getString('scheduled_time') || '').slice(0, 2)
       if (!hora) continue
-      const h = Number(hora)
-      if (!ocupado[h]) ocupado[h] = 0
-      ocupado[h]++
+      const h = String(Number(hora)).padStart(2, '0')
+      const tid = r.getString('technician_id')
+      const info = {
+        os_id: r.id,
+        numero: r.getString('order_number'),
+        status: r.getString('status'),
+        cliente_id: r.getString('client_id'),
+      }
+      if (tid) {
+        if (!ocupacao[h]) ocupacao[h] = {}
+        ocupacao[h][tid] = info
+      } else {
+        if (!semTecnicoPorHora[h]) semTecnicoPorHora[h] = []
+        semTecnicoPorHora[h].push(info)
+      }
     }
 
+    // Nomes de cliente resolvidos de uma vez (JSVM não tem join).
+    const clientes = {}
+    const idsClientes = []
+    for (let i = 0; i < ordens.length; i++) {
+      const c = ordens[i].getString('client_id')
+      if (c) idsClientes.push(c)
+    }
+    if (idsClientes.length) {
+      try {
+        const filtro = idsClientes
+          .map(function (_, i) {
+            return 'id = {:c' + i + '}'
+          })
+          .join(' || ')
+        const params = {}
+        for (let i = 0; i < idsClientes.length; i++) params['c' + i] = idsClientes[i]
+        const regs = $app.findRecordsByFilter('clients', filtro, '', idsClientes.length, 0, params)
+        for (let i = 0; i < regs.length; i++) clientes[regs[i].id] = regs[i].getString('name')
+      } catch (_) {}
+    }
+
+    // 4) Monta a grade com o detalhe por técnico.
     const grade = []
+    let totalVagas = 0
     for (let h = ABRE; h < FECHA; h++) {
-      const qtd = ocupado[h] || 0
+      const chave = String(h).padStart(2, '0')
+      const doHora = ocupacao[chave] || {}
+
+      const porTecnico = []
+      const livres = []
+      const ocupados = []
+
+      for (let i = 0; i < tecnicos.length; i++) {
+        const t = tecnicos[i]
+        const item = doHora[t.id]
+        if (item) {
+          ocupados.push(t.nome)
+          porTecnico.push({
+            tecnico_id: t.id,
+            tecnico: t.nome,
+            livre: false,
+            os_numero: item.numero,
+            os_id: item.os_id,
+            os_status: item.status,
+            cliente: clientes[item.cliente_id] || '',
+          })
+        } else {
+          livres.push(t.nome)
+          porTecnico.push({ tecnico_id: t.id, tecnico: t.nome, livre: true })
+        }
+      }
+
+      const semT = (semTecnicoPorHora[chave] || []).map(function (o) {
+        return {
+          os_numero: o.numero,
+          os_id: o.os_id,
+          os_status: o.status,
+          cliente: clientes[o.cliente_id] || '',
+        }
+      })
+
+      totalVagas += livres.length
       grade.push({
-        hora: String(h).padStart(2, '0') + ':00',
-        os_no_horario: qtd,
-        livre: qtd === 0,
+        hora: chave + ':00',
+        por_tecnico: porTecnico,
+        tecnicos_livres: livres,
+        tecnicos_ocupados: ocupados,
+        // `livre` agora significa: existe ao menos um técnico disponível.
+        livre: livres.length > 0,
+        // OS sem responsável naquele horário: serviço existe, mas ninguém
+        // designado — o vendedor vê e avisa quem agenda.
+        os_sem_tecnico: semT,
       })
     }
 
-    const livres = grade.filter(function (g) {
-      return g.livre
-    }).length
-
     return e.json(200, {
       data: data,
+      tecnicos: tecnicos,
       grade: grade,
-      horarios_livres: livres,
+      vagas_no_dia: totalVagas,
       total_horarios: grade.length,
       os_no_dia: ordens.length,
+      // Compatibilidade com a tela anterior.
+      horarios_livres: grade.filter(function (g) {
+        return g.livre
+      }).length,
     })
   },
   $apis.requireAuth(),
