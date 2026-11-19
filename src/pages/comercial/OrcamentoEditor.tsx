@@ -1,0 +1,521 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import pb from '@/lib/pocketbase/client'
+import { crmService, type Revendedor, type DadosOrcamento } from '@/services/crm'
+import { abrirOrcamentoPdf } from '@/lib/orcamentoPdf'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
+  ChevronLeft,
+  Loader2,
+  Plus,
+  Trash2,
+  FileText,
+  AlertTriangle,
+  Building2,
+  User,
+  CheckCircle2,
+  Paperclip,
+} from 'lucide-react'
+import { toast } from 'sonner'
+
+/**
+ * Montagem do orçamento.
+ *
+ * O ponto central: o MESMO orçamento serve para revendedor e para vendedor
+ * interno. A diferença é um seletor — com revendedor, o PDF sai com as duas
+ * logos; sem, sai só com a Perferro. Não são duas telas.
+ *
+ * A foto do item vem do CADASTRO do catálogo e entra sozinha no PDF. O vendedor
+ * não procura arquivo para o equipamento: só anexa o que é dele (projeto, 3D).
+ */
+
+interface ItemForm {
+  chave: string
+  catalog_item_id: string
+  descricao: string
+  quantidade: number
+  valor_unitario: number
+  observacao: string
+}
+
+function novoItem(): ItemForm {
+  return {
+    chave: Math.random().toString(36).slice(2),
+    catalog_item_id: '',
+    descricao: '',
+    quantidade: 1,
+    valor_unitario: 0,
+    observacao: '',
+  }
+}
+
+function moeda(v: number) {
+  return (v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+}
+
+function hojeMais(dias: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() + dias)
+  return d.toISOString().slice(0, 10)
+}
+
+export default function OrcamentoEditor() {
+  const { negociacaoId } = useParams<{ negociacaoId: string }>()
+  const navigate = useNavigate()
+
+  const [revendedores, setRevendedores] = useState<Revendedor[]>([])
+  const [catalogo, setCatalogo] = useState<
+    Array<{ id: string; name: string; code: string; type: string; price: number; temFoto: boolean }>
+  >([])
+  const [itens, setItens] = useState<ItemForm[]>([novoItem()])
+  const [revendedorId, setRevendedorId] = useState('')
+  const [validade, setValidade] = useState(hojeMais(15))
+  const [condicoes, setCondicoes] = useState(
+    'Pagamento: 50% na aprovação, 50% na entrega.\nPrazo de execução a combinar conforme agenda.',
+  )
+  const [observacoes, setObservacoes] = useState('')
+  const [repNome, setRepNome] = useState('')
+  const [repTelefone, setRepTelefone] = useState('')
+  const [repEmail, setRepEmail] = useState('')
+  const [carregando, setCarregando] = useState(true)
+  const [salvando, setSalvando] = useState(false)
+  const [erro, setErro] = useState('')
+  const [proposta, setProposta] = useState<{ id: string; numero: string } | null>(null)
+
+  useEffect(() => {
+    Promise.all([crmService.revendedores(), crmService.etapas()])
+      .then(([revs]) => {
+        setRevendedores(revs)
+      })
+      .catch(() => setRevendedores([]))
+
+    pb.collection('catalog_items')
+      .getFullList<{
+        id: string
+        name: string
+        code: string
+        type: string
+        price: number
+        fotos: string
+        active: boolean
+      }>({ filter: 'active = true', sort: 'name' })
+      .then((lista) => {
+        setCatalogo(
+          lista.map((c) => ({
+            id: c.id,
+            name: c.name,
+            code: c.code,
+            type: c.type,
+            price: c.price || 0,
+            temFoto: !!c.fotos,
+          })),
+        )
+      })
+      .catch(() => setCatalogo([]))
+      .finally(() => setCarregando(false))
+  }, [])
+
+  const revSelecionado = revendedores.find((r) => r.id === revendedorId)
+
+  // Ao escolher revendedor, os dados do representante dele preenchem o campo.
+  useEffect(() => {
+    if (!revSelecionado) return
+    if (!repNome && revSelecionado.representante) setRepNome(revSelecionado.representante)
+    if (!repTelefone && revSelecionado.representante_telefone) {
+      setRepTelefone(revSelecionado.representante_telefone)
+    }
+    if (!repEmail && revSelecionado.representante_email) {
+      setRepEmail(revSelecionado.representante_email)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revendedorId])
+
+  const total = useMemo(
+    () => itens.reduce((s, it) => s + (it.quantidade || 0) * (it.valor_unitario || 0), 0),
+    [itens],
+  )
+
+  const escolherDoCatalogo = (chave: string, catalogoId: string) => {
+    const c = catalogo.find((x) => x.id === catalogoId)
+    setItens((atual) =>
+      atual.map((it) =>
+        it.chave === chave
+          ? {
+              ...it,
+              catalog_item_id: catalogoId,
+              descricao: c ? c.name : it.descricao,
+              valor_unitario: c && c.price ? c.price : it.valor_unitario,
+            }
+          : it,
+      ),
+    )
+  }
+
+  const atualizar = (chave: string, campo: keyof ItemForm, valor: string | number) => {
+    setItens((atual) => atual.map((it) => (it.chave === chave ? { ...it, [campo]: valor } : it)))
+  }
+
+  const salvar = async (imprimirDepois: boolean) => {
+    if (!negociacaoId) return
+    const validos = itens.filter((it) => it.descricao.trim() && it.quantidade > 0)
+    if (!validos.length) {
+      toast.error('Adicione pelo menos um item com descrição.')
+      return
+    }
+    setSalvando(true)
+    setErro('')
+    const r = await crmService.salvarOrcamento({
+      negociacao_id: negociacaoId,
+      itens: validos.map((it) => ({
+        catalog_item_id: it.catalog_item_id || undefined,
+        descricao: it.descricao.trim(),
+        quantidade: it.quantidade,
+        valor_unitario: it.valor_unitario,
+        observacao: it.observacao || undefined,
+      })),
+      revendedor_id: revendedorId || null,
+      validade: validade || undefined,
+      condicoes: condicoes || undefined,
+      observacoes: observacoes || undefined,
+      representante_nome: repNome || undefined,
+      representante_telefone: repTelefone || undefined,
+      representante_email: repEmail || undefined,
+    })
+    setSalvando(false)
+
+    if (!r.ok || !r.id) {
+      setErro(r.erro || 'Não foi possível salvar.')
+      toast.error(r.erro || 'Não foi possível salvar.')
+      return
+    }
+
+    setProposta({ id: r.id, numero: r.numero || '' })
+    toast.success(`Orçamento ${r.numero} salvo.`)
+
+    if (imprimirDepois) {
+      await abrirPdf(r.id)
+    }
+  }
+
+  const abrirPdf = async (id: string) => {
+    try {
+      const dados: DadosOrcamento = await crmService.dadosOrcamento(id)
+      abrirOrcamentoPdf(dados)
+    } catch (e) {
+      toast.error((e as Error).message || 'Não foi possível abrir o PDF.')
+    }
+  }
+
+  if (carregando) {
+    return (
+      <div className="flex items-center gap-2 text-[11px] text-slate-400 py-8">
+        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Carregando...
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => navigate(`/comercial/negociacao/${negociacaoId}`)}
+            className="text-slate-400 h-8 w-8"
+            aria-label="Voltar"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </Button>
+          <div>
+            <h1 className="text-lg font-bold text-white flex items-center gap-2">
+              <FileText className="w-5 h-5 text-[#81C64D]" />
+              Orçamento
+            </h1>
+            <p className="text-[11px] text-slate-400">
+              {revendedorId
+                ? 'Sai com a logo da Perferro e a do revendedor.'
+                : 'Vendedor interno: sai só com a logo da Perferro.'}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-bold text-[#81C64D]">{moeda(total)}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => salvar(false)}
+            disabled={salvando}
+            className="border-slate-700 bg-slate-900 text-slate-300 text-[11px] h-8"
+          >
+            {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Salvar'}
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => salvar(true)}
+            disabled={salvando}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold text-[11px] h-8"
+          >
+            Salvar e gerar PDF
+          </Button>
+        </div>
+      </div>
+
+      {erro && (
+        <Card className="bg-rose-950/30 border-rose-900/50 p-3 flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          <p className="text-[11px] text-rose-200">{erro}</p>
+        </Card>
+      )}
+
+      {proposta && (
+        <Card className="bg-emerald-950/20 border-emerald-900/40 p-2.5 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[11px] text-emerald-200">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            Orçamento <strong className="font-mono">{proposta.numero}</strong> salvo.
+          </div>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => abrirPdf(proposta.id)}
+            className="text-emerald-300 text-[10px] h-7"
+          >
+            Abrir PDF
+          </Button>
+        </Card>
+      )}
+
+      <div className="grid gap-3 lg:grid-cols-3">
+        <div className="lg:col-span-2 space-y-3">
+          {/* ---------- itens ---------- */}
+          <Card className="bg-[#121926] border-slate-800 p-3 sm:p-4 space-y-2">
+            <div className="flex items-center justify-between">
+              <h2 className="text-xs font-bold text-white">Itens</h2>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setItens((a) => [...a, novoItem()])}
+                className="border-slate-700 bg-slate-900 text-slate-300 text-[10px] h-7"
+              >
+                <Plus className="w-3 h-3 mr-1" /> Item
+              </Button>
+            </div>
+
+            {itens.map((it, idx) => (
+              <div
+                key={it.chave}
+                className="rounded-lg border border-slate-800 bg-slate-900/40 p-2.5 space-y-1.5"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] text-slate-500">Item {idx + 1}</span>
+                  {itens.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => setItens((a) => a.filter((x) => x.chave !== it.chave))}
+                      className="text-slate-500 hover:text-rose-400"
+                      aria-label="Remover item"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-[10px] text-slate-400">
+                    Do catálogo (traz a foto do modelo e o preço)
+                  </Label>
+                  <Select
+                    value={it.catalog_item_id}
+                    onValueChange={(v) => escolherDoCatalogo(it.chave, v)}
+                  >
+                    <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-white h-8">
+                      <SelectValue placeholder="Buscar item do catálogo" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {catalogo.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {c.name}
+                          {c.temFoto ? ' · com foto' : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="grid grid-cols-12 gap-1.5">
+                  <div className="col-span-6 space-y-1">
+                    <Label className="text-[10px] text-slate-400">Descrição</Label>
+                    <Input
+                      value={it.descricao}
+                      onChange={(e) => atualizar(it.chave, 'descricao', e.target.value)}
+                      placeholder="Ex.: Bomba submersa 2.700 L/h"
+                      className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+                    />
+                  </div>
+                  <div className="col-span-2 space-y-1">
+                    <Label className="text-[10px] text-slate-400">Qtd</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      value={it.quantidade}
+                      onChange={(e) =>
+                        atualizar(it.chave, 'quantidade', Number(e.target.value) || 0)
+                      }
+                      className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+                    />
+                  </div>
+                  <div className="col-span-4 space-y-1">
+                    <Label className="text-[10px] text-slate-400">Valor unitário</Label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={it.valor_unitario}
+                      onChange={(e) =>
+                        atualizar(it.chave, 'valor_unitario', Number(e.target.value) || 0)
+                      }
+                      className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </Card>
+
+          {/* ---------- condições ---------- */}
+          <Card className="bg-[#121926] border-slate-800 p-3 sm:p-4 space-y-2">
+            <h2 className="text-xs font-bold text-white">Condições e observações</h2>
+            <div className="space-y-1">
+              <Label className="text-[10px] text-slate-400">Condições de pagamento</Label>
+              <Textarea
+                value={condicoes}
+                onChange={(e) => setCondicoes(e.target.value)}
+                rows={3}
+                className="bg-slate-900 border-slate-700 text-xs text-white resize-none"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[10px] text-slate-400">Observações</Label>
+              <Textarea
+                value={observacoes}
+                onChange={(e) => setObservacoes(e.target.value)}
+                rows={2}
+                placeholder="Ex.: inclui deslocamento até o local"
+                className="bg-slate-900 border-slate-700 text-xs text-white resize-none"
+              />
+            </div>
+          </Card>
+        </div>
+
+        {/* ---------- lateral ---------- */}
+        <div className="space-y-3">
+          <Card className="bg-[#121926] border-slate-800 p-3 space-y-2">
+            <h2 className="text-xs font-bold text-white flex items-center gap-1.5">
+              <Building2 className="w-3.5 h-3.5 text-slate-500" />
+              Quem emite
+            </h2>
+            <div className="space-y-1">
+              <Label className="text-[10px] text-slate-400">Revendedor (opcional)</Label>
+              <Select value={revendedorId} onValueChange={setRevendedorId}>
+                <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-white h-8">
+                  <SelectValue placeholder="Perferro (venda interna)" />
+                </SelectTrigger>
+                <SelectContent>
+                  {revendedores.map((r) => (
+                    <SelectItem key={r.id} value={r.id}>
+                      {r.nome}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-[10px] text-slate-500">
+                {revendedorId
+                  ? `Sai com a logo de ${revSelecionado?.nome || 'revendedor'} e a da Perferro.`
+                  : 'Venda direta da Perferro: sai só com a logo da Perferro.'}
+              </p>
+            </div>
+
+            {revendedorId && !revSelecionado?.logo && (
+              <div className="text-[10px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1.5 flex items-start gap-1">
+                <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" />
+                Este revendedor não tem logo cadastrada — o orçamento sairá só com a Perferro.
+              </div>
+            )}
+          </Card>
+
+          <Card className="bg-[#121926] border-slate-800 p-3 space-y-2">
+            <h2 className="text-xs font-bold text-white flex items-center gap-1.5">
+              <User className="w-3.5 h-3.5 text-slate-500" />
+              Atendimento
+            </h2>
+            <div className="space-y-1">
+              <Label className="text-[10px] text-slate-400">Representante</Label>
+              <Input
+                value={repNome}
+                onChange={(e) => setRepNome(e.target.value)}
+                placeholder="Quem atende o cliente"
+                className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[10px] text-slate-400">Telefone</Label>
+              <Input
+                value={repTelefone}
+                onChange={(e) => setRepTelefone(e.target.value)}
+                className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[10px] text-slate-400">E-mail</Label>
+              <Input
+                value={repEmail}
+                onChange={(e) => setRepEmail(e.target.value)}
+                className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[10px] text-slate-400">Válido até</Label>
+              <Input
+                type="date"
+                value={validade}
+                onChange={(e) => setValidade(e.target.value)}
+                className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+              />
+            </div>
+          </Card>
+
+          <Card className="bg-[#121926] border-slate-800 p-3 space-y-1.5">
+            <h2 className="text-xs font-bold text-white flex items-center gap-1.5">
+              <Paperclip className="w-3.5 h-3.5 text-slate-500" />
+              Projeto e simulação 3D
+            </h2>
+            <p className="text-[10px] text-slate-500">
+              Anexe a planta, a simulação 3D do ambiente ou o memorial. As fotos dos equipamentos já
+              entram sozinhas, vindas do cadastro do modelo.
+            </p>
+            {proposta ? (
+              <p className="text-[10px] text-slate-400">
+                Anexos se adicionam depois de salvar o orçamento — a próxima etapa traz o envio de
+                arquivo.
+              </p>
+            ) : (
+              <p className="text-[10px] text-amber-300">
+                Salve o orçamento primeiro para poder anexar arquivos.
+              </p>
+            )}
+          </Card>
+        </div>
+      </div>
+    </div>
+  )
+}

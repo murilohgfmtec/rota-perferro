@@ -38,6 +38,7 @@ import {
   CheckSquare,
   Clock,
   TrendingUp,
+  FileText,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import TarefasComerciais from '@/components/comercial/TarefasComerciais'
@@ -316,20 +317,32 @@ export default function NegociacaoDetalhe() {
               </div>
             )}
 
-            {/* Ação principal: ganhou, cria a OS daqui. */}
-            {podeCriarOs && !dados.os && (
-              <div className="mt-3 pt-3 border-t border-slate-800">
+            {/* Duas ações que fecham o ciclo: orçamento e OS. */}
+            <div className="mt-3 pt-3 border-t border-slate-800 grid gap-2 sm:grid-cols-2">
+              <Button
+                variant="outline"
+                onClick={() => navigate(`/comercial/negociacao/${n.id}/orcamento`)}
+                className="border-slate-700 bg-slate-900 text-slate-200 font-semibold h-9"
+              >
+                <FileText className="w-4 h-4 mr-1.5" />
+                Orçamento em PDF
+              </Button>
+              {podeCriarOs && !dados.os ? (
                 <Button
                   onClick={() =>
                     navigate(`/comercial/agendar?cliente=${dados.cliente.id}&negociacao=${n.id}`)
                   }
-                  className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-9"
+                  className="bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-9"
                 >
                   <CalendarPlus className="w-4 h-4 mr-1.5" />
-                  Criar OS desta negociação
+                  Criar OS
                 </Button>
-              </div>
-            )}
+              ) : (
+                <div className="flex items-center justify-center text-[10px] text-slate-500 border border-dashed border-slate-800 rounded-lg h-9">
+                  {dados.os ? 'OS já criada' : 'Criar OS ao ganhar'}
+                </div>
+              )}
+            </div>
 
             {dados.os && (
               <div className="mt-3 pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
