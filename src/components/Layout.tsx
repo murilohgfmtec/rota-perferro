@@ -84,8 +84,18 @@ export default function Layout() {
   return (
     <div className="flex h-[100dvh] w-full bg-[#0d131f] text-slate-100 overflow-hidden font-sans">
       {/* Sidebar Desktop - Spotify modern aesthetic */}
-      <aside className="hidden md:flex flex-col w-64 border-r border-slate-800/80 bg-[#121926] p-4 justify-between select-none">
-        <div className="space-y-6">
+      {/* ESTRUTURA QUE AGUENTA CRESCER
+          O menu do comercial levou a lista de 9 para 12 itens e, como o aside
+          era `justify-between` sem rolagem, os últimos itens (Assistente) e o
+          rodapé (Instalar aplicativo / Sair) saíram para fora da tela — sem
+          acesso e sem como sair do sistema.
+          Correção: três blocos com papéis fixos —
+            topo   (logo + perfil)  = shrink-0, nunca encolhe;
+            meio   (navegação)      = flex-1 + overflow-y-auto, rola sozinho;
+            rodapé (ações)          = shrink-0, sempre visível.
+          Assim, adicionar item ao menu nunca mais esconde o "Sair". */}
+      <aside className="hidden md:flex flex-col w-64 border-r border-slate-800/80 bg-[#121926] p-4 select-none">
+        <div className="space-y-6 shrink-0">
           {/* Logo & Company branding */}
           <div className="flex items-center gap-3 px-2 py-1">
             <img
@@ -128,34 +138,37 @@ export default function Layout() {
               </div>
             )}
           </div>
-
-          {/* Nav Links */}
-          <nav className="space-y-1">
-            {navItems.map((item) => {
-              const Icon = item.icon
-              return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.to === '/'}
-                  className={({ isActive }) =>
-                    `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all ${
-                      isActive
-                        ? 'bg-[#81C64D] text-[#121926] font-semibold shadow-md shadow-[#81C64D]/15'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
-                    }`
-                  }
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
-                </NavLink>
-              )
-            })}
-          </nav>
         </div>
 
-        {/* Bottom actions */}
-        <div className="space-y-2 pt-4 border-t border-slate-800/80">
+        {/* Meio: a navegação rola sozinha. `min-h-0` é o que permite o
+            overflow funcionar dentro de um flex column — sem ele o filho
+            cresce e empurra tudo de novo. */}
+        <nav className="flex-1 min-h-0 overflow-y-auto space-y-1 -mx-1 px-1 py-1">
+          {navItems.map((item) => {
+            const Icon = item.icon
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.to === '/'}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all ${
+                    isActive
+                      ? 'bg-[#81C64D] text-[#121926] font-semibold shadow-md shadow-[#81C64D]/15'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                  }`
+                }
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{item.label}</span>
+              </NavLink>
+            )
+          })}
+        </nav>
+
+        {/* Rodapé: shrink-0 garante que "Instalar aplicativo" e "Sair"
+            estejam sempre visíveis, não importa o tamanho do menu. */}
+        <div className="space-y-2 pt-4 mt-2 border-t border-slate-800/80 shrink-0">
           <InstallAppButton />
           <Button
             variant="ghost"
