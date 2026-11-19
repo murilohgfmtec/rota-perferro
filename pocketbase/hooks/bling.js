@@ -146,6 +146,65 @@ routerAdd('GET', '/backend/v1/bling/callback', (e) => {
   }
 })
 
+/**
+ * Autoteste da cifra — NÃO toca no Bling.
+ *
+ * Existe por um motivo específico: antes de deixar a renovação gravar um token
+ * novo (o que invalida o anterior no Bling), precisamos saber que a gravação
+ * cifrada funciona. Se o encrypt falhar depois de a renovação ter girado o
+ * token, perdemos a autorização e o administrador precisa autorizar de novo.
+ *
+ * Este teste cifra e decifra uma string local. Não chama a API do Bling.
+ */
+routerAdd('GET', '/backend/v1/bling/autoteste-cifra', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+  if (e.auth.getString('role') !== 'admin') return e.forbiddenError('Apenas admin.')
+
+  const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+  if (!segredo) return e.json(500, { error: 'BLING_CLIENT_SECRET ausente.' })
+
+  const chave = $security.sha256(segredo).slice(0, 32)
+  const amostra = 'teste-de-cifra-' + Date.now()
+  let cifrado = ''
+  let decifrado = ''
+  let erro = ''
+
+  try {
+    cifrado = $security.encrypt(amostra, chave)
+    decifrado = $security.decrypt(cifrado, chave)
+  } catch (err) {
+    erro = String(err)
+  }
+
+  // Confere também que o registro aceita gravar e reler o campo, sem chamar
+  // o Bling: é a mesma operação que a renovação fará.
+  let gravacaoOk = false
+  let erroGravacao = ''
+  try {
+    const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    const anterior = cfg.getString('access_token_cifrado') || ''
+    cfg.set('access_token_cifrado', cifrado)
+    $app.save(cfg)
+    const relido = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    const voltou = relido.getString('access_token_cifrado') || ''
+    gravacaoOk = $security.decrypt(voltou, chave) === amostra
+    // Restaura o valor original para não estragar nada.
+    cfg.set('access_token_cifrado', anterior)
+    $app.save(cfg)
+  } catch (err) {
+    erroGravacao = String(err)
+  }
+
+  return e.json(200, {
+    tamanho_chave: chave.length,
+    cifra_funciona: !!cifrado && decifrado === amostra,
+    gravacao_e_leitura_ok: gravacaoOk,
+    erro: erro,
+    erro_gravacao: erroGravacao,
+  })
+})
+
 routerAdd('GET', '/backend/v1/bling/status', (e) => {
   const userId = e.auth?.id
   if (!userId) return e.unauthorizedError('auth required')
