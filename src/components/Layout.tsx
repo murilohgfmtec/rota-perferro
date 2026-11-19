@@ -15,6 +15,7 @@ import {
   X,
   ExternalLink,
   Sparkles,
+  TrendingUp,
 } from 'lucide-react'
 import { useState } from 'react'
 import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
@@ -41,7 +42,14 @@ export default function Layout() {
   }
 
   const navItems = [
+    // A agenda comercial vem primeiro para quem vende: é o que organiza o dia.
+    ...(canView('crm') && !isAdmin && !isTechnician
+      ? [{ to: '/comercial', label: 'Agenda Comercial', icon: CalendarDays }]
+      : []),
     { to: '/', label: 'Painel & Calendário', icon: CalendarDays },
+    ...(canView('crm') && isAdmin
+      ? [{ to: '/comercial', label: 'Agenda Comercial', icon: TrendingUp }]
+      : []),
     ...(canView('service_orders')
       ? [{ to: '/servicos', label: 'Ordens de Serviço', icon: ClipboardList }]
       : []),

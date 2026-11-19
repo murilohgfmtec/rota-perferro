@@ -11,6 +11,7 @@ export type AreaName =
   | 'service_orders'
   | 'technicians'
   | 'settings'
+  | 'crm'
 
 interface AuthContextType {
   user: User | null
@@ -174,6 +175,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const isAdmin = user?.role === 'admin' || !user?.role
   const isTechnician = user?.role === 'technician'
+  /**
+   * Vendedor: papel próprio (`sales`), não é admin nem técnico.
+   *
+   * Enxerga a área comercial e o cadastro de clientes; NÃO enxerga OS de
+   * campo, estoque, técnicos nem configurações. A agenda dele vem de uma rota
+   * própria que devolve só horário — nunca a coleção de OS.
+   */
+  const isSales = user?.role === 'sales'
 
   // Permission helpers
   const canView = (area: AreaName): boolean => {
@@ -183,6 +192,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Technicians can view their dashboard, service orders, clients & equipments list, catalog, stock
       if (area === 'technicians' || area === 'settings') return false
       return true
+    }
+    if (isSales) {
+      // Vendedor: comercial e clientes. Nunca estoque, técnicos ou configurações.
+      if (area === 'crm' || area === 'clients') return true
+      return false
     }
     // Custom user permissions
     const perms = user.permissions?.[area]

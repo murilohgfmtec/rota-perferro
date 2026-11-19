@@ -19,6 +19,7 @@ import Technicians from './pages/Technicians'
 import Settings from './pages/Settings'
 import PublicEquipmentHistory from './pages/PublicEquipmentHistory'
 import Assistente from './pages/Assistente'
+import ComercialAgenda from './pages/comercial/ComercialAgenda'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 
@@ -80,6 +81,27 @@ const App = () => (
             {/* Chat com o Assistente Rota: qualquer usuário logado. O agente age
                 com o próprio acesso dele, então não precisa de área específica. */}
             <Route path="/assistente" element={<Assistente />} />
+
+            {/* Módulo comercial (CRM). A agenda é a porta de entrada do
+                vendedor: ele se organiza pelo calendário antes de tocar a
+                negociação. A rota exige a área `crm`, que o papel `sales`
+                tem e o técnico não. */}
+            <Route
+              path="/comercial"
+              element={
+                <ProtectedRoute requiredArea="crm">
+                  <ComercialAgenda />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/comercial/agenda"
+              element={
+                <ProtectedRoute requiredArea="crm">
+                  <ComercialAgenda />
+                </ProtectedRoute>
+              }
+            />
             <Route
               path="/servicos"
               element={
