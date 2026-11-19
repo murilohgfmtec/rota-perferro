@@ -102,15 +102,10 @@ routerAdd(
           tipo: regs[i].getString('tipo'),
           texto: regs[i].getString('texto'),
           autor_nome: regs[i].getString('autor_nome'),
-          // Campo autodate NÃO sai em getString: precisa de getDateTime e
-          // conversão explícita. Sem isso a data vinha vazia na tela.
-          when: (function () {
-            try {
-              return regs[i].getDateTime('created').string()
-            } catch (_) {
-              return ''
-            }
-          })(),
+          // `created` é autodate e não sai legível aqui (getString vazio,
+          // getDateTime também). Por isso a data é gravada num campo de texto
+          // próprio no momento da criação — `quando`.
+          when: regs[i].getString('quando'),
         })
       }
       // Mais recente primeiro.
@@ -243,6 +238,7 @@ routerAdd(
     // de outro.
     const nomeAutor = e.auth.getString('name') || e.auth.email()
 
+    const agora = new Date().toISOString()
     try {
       const col = $app.findCollectionByNameOrId('crm_interacoes')
       const reg = new Record(col)
@@ -251,13 +247,15 @@ routerAdd(
       reg.set('texto', texto)
       reg.set('autor_id', userId)
       reg.set('autor_nome', nomeAutor)
+      // Data explícita: `created` é autodate e não sai legível no hook.
+      reg.set('quando', agora)
       $app.save(reg)
     } catch (err) {
       return e.json(400, { error: 'Não foi possível registrar: ' + String(err) })
     }
 
     // Registrar interação renova o relógio do "esfriando".
-    neg.set('ultima_interacao', new Date().toISOString())
+    neg.set('ultima_interacao', agora)
     try {
       $app.save(neg)
     } catch (_) {}

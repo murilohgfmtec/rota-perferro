@@ -288,6 +288,7 @@ routerAdd(
       inter.set('texto', 'Negociação criada por ' + nomeCriador + '.')
       inter.set('autor_id', userId)
       inter.set('autor_nome', nomeCriador)
+      inter.set('quando', new Date().toISOString())
       $app.save(inter)
     } catch (_) {}
 
@@ -385,6 +386,7 @@ routerAdd(
       inter.set('texto', 'Etapa: ' + (etapaAnterior || '—') + ' → ' + etapa.getString('nome'))
       inter.set('autor_id', userId)
       inter.set('autor_nome', nomeAutor)
+      inter.set('quando', new Date().toISOString())
       $app.save(inter)
     } catch (_) {}
 
