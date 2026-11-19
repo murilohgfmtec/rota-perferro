@@ -716,21 +716,25 @@ function CartaoNegociacao({
       {/* Duas ações explícitas. "Abrir" leva ao dossiê (histórico, tarefas,
           orçamento e OS); "Mover etapa" muda de coluna. Antes havia só a
           segunda, e a primeira ficava invisível. */}
+      {/* Alvos de toque: 36px de altura minima.
+          O teste de celular mediu estes botoes em 24 px no telefone — metade do
+          que o dedo acerta sem errar. Sao as acoes principais do cartao, e o
+          vendedor opera isso em pe, com o celular numa mao. */}
       <div className="grid grid-cols-2 gap-1">
         <button
           type="button"
           onClick={onAbrir}
-          className="flex items-center justify-center gap-1 text-[9px] font-semibold rounded py-1 bg-[#81C64D] text-[#121926] hover:bg-[#72b442]"
+          className="flex items-center justify-center gap-1 text-[10px] font-semibold rounded py-1.5 min-h-[36px] bg-[#81C64D] text-[#121926] hover:bg-[#72b442]"
         >
-          <FileText className="w-2.5 h-2.5" />
+          <FileText className="w-3 h-3" />
           Abrir
         </button>
         <button
           type="button"
           onClick={onMover}
-          className={`flex items-center justify-center gap-1 text-[9px] font-semibold rounded py-1 border ${c.borda} ${c.fundo} text-slate-300 hover:text-white`}
+          className={`flex items-center justify-center gap-1 text-[10px] font-semibold rounded py-1.5 min-h-[36px] border ${c.borda} ${c.fundo} text-slate-300 hover:text-white`}
         >
-          <ArrowRight className="w-2.5 h-2.5" />
+          <ArrowRight className="w-3 h-3" />
           Mover
         </button>
       </div>
@@ -741,9 +745,9 @@ function CartaoNegociacao({
         <button
           type="button"
           onClick={onOrcamento}
-          className="w-full flex items-center justify-center gap-1 text-[9px] font-semibold rounded py-1 border border-slate-700 text-slate-300 hover:text-[#81C64D] hover:border-[#81C64D]/40"
+          className="w-full flex items-center justify-center gap-1 text-[10px] font-semibold rounded py-1.5 min-h-[36px] border border-slate-700 text-slate-300 hover:text-[#81C64D] hover:border-[#81C64D]/40"
         >
-          <FileSpreadsheet className="w-2.5 h-2.5" />
+          <FileSpreadsheet className="w-3 h-3" />
           Orçamento
         </button>
       )}

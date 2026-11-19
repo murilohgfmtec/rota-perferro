@@ -454,14 +454,16 @@ export default function ClientsList() {
                   )}
                 </div>
 
-                <div className="pt-3 border-t border-slate-800 flex items-center justify-between">
+                <div className="pt-3 border-t border-slate-800">
+                  {/* min-h-[40px] e largura cheia: no celular este era um link
+                      de 32 px — o técnico errava o toque na lista. Agora é um
+                      alvo de 40 px de ponta a ponta do cartão. */}
                   <Button
                     variant="ghost"
-                    size="sm"
                     onClick={() => navigate(`/clientes/${client.id}`)}
-                    className="text-xs text-slate-300 hover:text-white p-0 h-8"
+                    className="w-full justify-center text-xs text-slate-200 hover:text-white hover:bg-slate-800/60 min-h-[40px]"
                   >
-                    Ver Ficha Completa & Equipamentos →
+                    Ver ficha e equipamentos
                   </Button>
                 </div>
               </div>
