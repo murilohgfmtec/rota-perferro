@@ -195,18 +195,33 @@ routerAdd(
     }
 
     // Etapa inicial: a primeira do funil, se não vier informada.
+    //
+    // Usa findRecordsByFilter com sort+limit em vez de findFirstRecordByFilter:
+    // a assinatura do "first" com parâmetros não aceita a ordenação do jeito
+    // esperado e a consulta voltava vazia (o erro era engolido pelo catch e
+    // aparecia como "funil sem etapas", escondendo a causa).
     let etapaId = String(body.etapa_id || '')
     if (!etapaId) {
+      let primeira = null
       try {
-        const primeira = $app.findFirstRecordByFilter(
+        const achadas = $app.findRecordsByFilter(
           'crm_etapas',
           'ativo = true && eh_perdido = false',
           'ordem',
+          1,
+          0,
         )
-        etapaId = primeira.id
+        if (achadas.length) primeira = achadas[0]
       } catch (_) {
-        return e.json(400, { error: 'O funil não tem etapas configuradas.' })
+        primeira = null
       }
+      if (!primeira) {
+        return e.json(400, {
+          error:
+            'O funil não tem etapas configuradas. Cadastre as etapas em Configurações do comercial.',
+        })
+      }
+      etapaId = primeira.id
     }
 
     // Responsável: quem cria, salvo se admin indicar outro.
