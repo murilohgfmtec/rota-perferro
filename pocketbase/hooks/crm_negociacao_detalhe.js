@@ -87,16 +87,15 @@ routerAdd(
     }
 
     // ---------- histórico ----------
+    // `-created` NÃO é aceito como sort nessas consultas do hook ("invalid
+    // sort field") e o erro caía no catch: o histórico gravava mas a tela
+    // mostrava vazio. Ordena em memória, que é barato para 100 linhas.
     const interacoes = []
+    let falhaInteracoes = ''
     try {
-      const regs = $app.findRecordsByFilter(
-        'crm_interacoes',
-        'negociacao_id = {:n}',
-        '-created',
-        100,
-        0,
-        { n: id },
-      )
+      const regs = $app.findRecordsByFilter('crm_interacoes', 'negociacao_id = {:n}', '', 200, 0, {
+        n: id,
+      })
       for (let i = 0; i < regs.length; i++) {
         interacoes.push({
           id: regs[i].id,
@@ -106,7 +105,13 @@ routerAdd(
           when: regs[i].getString('created'),
         })
       }
-    } catch (_) {}
+      // Mais recente primeiro.
+      interacoes.sort(function (a, b) {
+        return a.when < b.when ? 1 : a.when > b.when ? -1 : 0
+      })
+    } catch (err) {
+      falhaInteracoes = String(err)
+    }
 
     // ---------- tarefas da negociação ----------
     const tarefas = []
@@ -195,6 +200,7 @@ routerAdd(
       interacoes: interacoes,
       tarefas: tarefas,
       os: osLigada,
+      aviso: falhaInteracoes ? 'Não foi possível carregar o histórico: ' + falhaInteracoes : '',
     })
   },
   $apis.requireAuth(),
