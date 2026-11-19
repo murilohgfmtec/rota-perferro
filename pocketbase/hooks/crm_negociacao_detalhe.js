@@ -102,7 +102,15 @@ routerAdd(
           tipo: regs[i].getString('tipo'),
           texto: regs[i].getString('texto'),
           autor_nome: regs[i].getString('autor_nome'),
-          when: regs[i].getString('created'),
+          // Campo autodate NÃO sai em getString: precisa de getDateTime e
+          // conversão explícita. Sem isso a data vinha vazia na tela.
+          when: (function () {
+            try {
+              return regs[i].getDateTime('created').string()
+            } catch (_) {
+              return ''
+            }
+          })(),
         })
       }
       // Mais recente primeiro.
