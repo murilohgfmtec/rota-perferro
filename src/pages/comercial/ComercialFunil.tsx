@@ -1,0 +1,617 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
+import { crmService, type EtapaFunil, type Negociacao } from '@/services/crm'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  TrendingUp,
+  Plus,
+  Loader2,
+  AlertTriangle,
+  User,
+  Clock,
+  Search,
+  X,
+  CheckCircle2,
+  ArrowRight,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import pb from '@/lib/pocketbase/client'
+
+/**
+ * Funil de vendas.
+ *
+ * Mesma ideia do funil do RD Station, mas com o que ele não tem: a negociação
+ * carrega o CLIENTE do Rota e, quando ganha, pode gerar a OS direto.
+ *
+ * Duas decisões de tela:
+ *  - No desktop é Kanban com colunas por etapa. No celular vira lista por
+ *    etapa — arrastar cartão em 390 px não funciona, e a linha inteira é botão.
+ *  - Mover de etapa abre um seletor; arrastar fica para quando houver mouse.
+ *    Preferi o seletor porque funciona em qualquer aparelho e não exige
+ *    precisão de mira.
+ */
+
+const CORES: Record<string, { dot: string; borda: string; fundo: string }> = {
+  sky: { dot: 'bg-sky-400', borda: 'border-sky-500/30', fundo: 'bg-sky-500/10' },
+  amber: { dot: 'bg-amber-400', borda: 'border-amber-500/30', fundo: 'bg-amber-500/10' },
+  emerald: {
+    dot: 'bg-emerald-400',
+    borda: 'border-emerald-500/30',
+    fundo: 'bg-emerald-500/10',
+  },
+  slate: { dot: 'bg-slate-400', borda: 'border-slate-600', fundo: 'bg-slate-700/30' },
+  rose: { dot: 'bg-rose-400', borda: 'border-rose-500/30', fundo: 'bg-rose-500/10' },
+  violet: {
+    dot: 'bg-violet-400',
+    borda: 'border-violet-500/30',
+    fundo: 'bg-violet-500/10',
+  },
+}
+
+function cor(nome: string) {
+  return CORES[nome] || CORES.sky
+}
+
+function diasParado(iso: string): number {
+  if (!iso) return 0
+  const d = new Date(iso.replace(' ', 'T'))
+  if (isNaN(d.getTime())) return 0
+  return Math.floor((Date.now() - d.getTime()) / 86400000)
+}
+
+function moeda(v: number): string {
+  return (v || 0).toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'BRL',
+    maximumFractionDigits: 0,
+  })
+}
+
+export default function ComercialFunil() {
+  const navigate = useNavigate()
+  const [etapas, setEtapas] = useState<EtapaFunil[]>([])
+  const [negociacoes, setNegociacoes] = useState<Negociacao[]>([])
+  const [motivos, setMotivos] = useState<Array<{ id: string; nome: string }>>([])
+  const [carregando, setCarregando] = useState(true)
+  const [erro, setErro] = useState('')
+  const [busca, setBusca] = useState('')
+  const [mostrarFinalizadas, setMostrarFinalizadas] = useState(false)
+
+  // modal de nova negociação
+  const [novaAberta, setNovaAberta] = useState(false)
+  const [clientes, setClientes] = useState<Array<{ id: string; name: string; city: string }>>([])
+  const [buscaCliente, setBuscaCliente] = useState('')
+  const [fTitulo, setFTitulo] = useState('')
+  const [fCliente, setFCliente] = useState('')
+  const [fValor, setFValor] = useState('')
+  const [fTipo, setFTipo] = useState('preventiva')
+  const [fContato, setFContato] = useState('')
+  const [fTelefone, setFTelefone] = useState('')
+  const [fDesc, setFDesc] = useState('')
+  const [salvando, setSalvando] = useState(false)
+
+  // modal de mover
+  const [moverNeg, setMoverNeg] = useState<Negociacao | null>(null)
+  const [moverEtapa, setMoverEtapa] = useState('')
+  const [moverMotivo, setMoverMotivo] = useState('')
+  const [moverTexto, setMoverTexto] = useState('')
+  const [movendo, setMovendo] = useState(false)
+
+  const carregar = () => {
+    setCarregando(true)
+    setErro('')
+    Promise.all([crmService.etapas(), crmService.negociacoes(), crmService.motivosPerda()])
+      .then(([et, neg, mot]) => {
+        setEtapas(et)
+        setNegociacoes(neg)
+        setMotivos(mot)
+      })
+      .catch((e: Error) => setErro(e.message))
+      .finally(() => setCarregando(false))
+  }
+
+  useEffect(() => {
+    carregar()
+  }, [])
+
+  // busca de cliente no modal
+  useEffect(() => {
+    if (!novaAberta) return
+    let ativo = true
+    const t = setTimeout(() => {
+      const termo = buscaCliente.trim()
+      const filtro = termo
+        ? `(name ~ "${termo.replace(/"/g, '')}" || document ~ "${termo.replace(/"/g, '')}")`
+        : ''
+      pb.collection('clients')
+        .getList<{ id: string; name: string; city: string }>(1, 20, {
+          filter: filtro,
+          sort: 'name',
+        })
+        .then((r) => {
+          if (ativo) setClientes(r.items)
+        })
+        .catch(() => {
+          if (ativo) setClientes([])
+        })
+    }, 300)
+    return () => {
+      ativo = false
+      clearTimeout(t)
+    }
+  }, [buscaCliente, novaAberta])
+
+  const filtradas = useMemo(() => {
+    const termo = busca.trim().toLowerCase()
+    return negociacoes.filter((n) => {
+      if (!mostrarFinalizadas && n.status !== 'aberta') return false
+      if (!termo) return true
+      return (
+        n.titulo.toLowerCase().includes(termo) ||
+        n.cliente.toLowerCase().includes(termo) ||
+        (n.contato_nome || '').toLowerCase().includes(termo)
+      )
+    })
+  }, [negociacoes, busca, mostrarFinalizadas])
+
+  const porEtapa = (etapaId: string) => filtradas.filter((n) => n.etapa_id === etapaId)
+
+  const totalEmJogo = filtradas
+    .filter((n) => n.status === 'aberta')
+    .reduce((s, n) => s + (n.valor || 0), 0)
+
+  const criar = async () => {
+    if (!fTitulo.trim()) {
+      toast.error('Dê um título à negociação.')
+      return
+    }
+    if (!fCliente) {
+      toast.error('Escolha o cliente.')
+      return
+    }
+    setSalvando(true)
+    const r = await crmService.criarNegociacao({
+      titulo: fTitulo.trim(),
+      client_id: fCliente,
+      valor: fValor ? Number(fValor.replace(',', '.')) : undefined,
+      tipo_servico: fTipo,
+      contato_nome: fContato || undefined,
+      contato_telefone: fTelefone || undefined,
+      descricao: fDesc || undefined,
+    })
+    setSalvando(false)
+    if (!r.ok) {
+      toast.error(r.erro || 'Não foi possível criar.')
+      return
+    }
+    toast.success('Negociação criada.')
+    setNovaAberta(false)
+    setFTitulo('')
+    setFCliente('')
+    setFValor('')
+    setFContato('')
+    setFTelefone('')
+    setFDesc('')
+    carregar()
+  }
+
+  const confirmarMover = async () => {
+    if (!moverNeg || !moverEtapa) return
+    setMovendo(true)
+    const r = await crmService.moverNegociacao(moverNeg.id, moverEtapa, {
+      motivo_perda_id: moverMotivo || undefined,
+      motivo_perda_texto: moverTexto || undefined,
+    })
+    setMovendo(false)
+    if (!r.ok) {
+      toast.error(r.erro || 'Não foi possível mover.')
+      return
+    }
+    toast.success('Negociação movida.')
+    setMoverNeg(null)
+    setMoverEtapa('')
+    setMoverMotivo('')
+    setMoverTexto('')
+    carregar()
+  }
+
+  const etapaDestino = etapas.find((e) => e.id === moverEtapa)
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-bold text-white flex items-center gap-2">
+            <TrendingUp className="w-5 h-5 text-[#81C64D]" />
+            Funil de vendas
+          </h1>
+          <p className="text-[11px] text-slate-400">
+            {filtradas.filter((n) => n.status === 'aberta').length} negociação(ões) aberta(s) ·{' '}
+            <span className="text-[#81C64D] font-semibold">{moeda(totalEmJogo)}</span> em jogo
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Input
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              placeholder="Buscar negociação ou cliente"
+              className="bg-slate-900 border-slate-700 text-xs text-white h-8 pl-8 w-56"
+            />
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setMostrarFinalizadas((v) => !v)}
+            className="border-slate-700 bg-slate-900 text-slate-300 text-[10px] h-8"
+          >
+            {mostrarFinalizadas ? 'Só abertas' : 'Mostrar ganhas/perdidas'}
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => setNovaAberta(true)}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold text-[11px] h-8"
+          >
+            <Plus className="w-3.5 h-3.5 mr-1" />
+            Nova negociação
+          </Button>
+        </div>
+      </div>
+
+      {erro && (
+        <Card className="bg-rose-950/30 border-rose-900/50 p-3 flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+          <p className="text-[11px] text-rose-200">{erro}</p>
+        </Card>
+      )}
+
+      {carregando ? (
+        <div className="flex items-center gap-2 text-[11px] text-slate-400">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Carregando funil...
+        </div>
+      ) : (
+        <>
+          {/* ---------- Kanban (desktop) ---------- */}
+          <div className="hidden lg:flex gap-3 overflow-x-auto pb-2">
+            {etapas.map((etapa) => {
+              const lista = porEtapa(etapa.id)
+              const c = cor(etapa.cor)
+              const soma = lista.reduce((s, n) => s + (n.valor || 0), 0)
+              return (
+                <div
+                  key={etapa.id}
+                  className="w-[260px] shrink-0 flex flex-col rounded-xl border border-slate-800 bg-[#0f1624]"
+                >
+                  <div className="px-3 py-2 border-b border-slate-800">
+                    <div className="flex items-center gap-1.5">
+                      <span className={`w-2 h-2 rounded-full ${c.dot}`} />
+                      <span className="text-[11px] font-bold text-white truncate">
+                        {etapa.nome}
+                      </span>
+                      <span className="text-[10px] text-slate-500 ml-auto shrink-0">
+                        {lista.length}
+                      </span>
+                    </div>
+                    {soma > 0 && (
+                      <div className="text-[10px] text-slate-400 mt-0.5">{moeda(soma)}</div>
+                    )}
+                  </div>
+                  <div className="p-2 space-y-2 flex-1 min-h-[120px] max-h-[62vh] overflow-y-auto">
+                    {lista.length === 0 && (
+                      <p className="text-[10px] text-slate-600 px-1 py-2">Vazio</p>
+                    )}
+                    {lista.map((n) => (
+                      <CartaoNegociacao
+                        key={n.id}
+                        neg={n}
+                        etapa={etapa}
+                        onAbrir={() => navigate(`/comercial/negociacao/${n.id}`)}
+                        onMover={() => {
+                          setMoverNeg(n)
+                          setMoverEtapa('')
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          {/* ---------- Lista por etapa (celular) ---------- */}
+          <div className="lg:hidden space-y-3">
+            {etapas.map((etapa) => {
+              const lista = porEtapa(etapa.id)
+              if (lista.length === 0) return null
+              const c = cor(etapa.cor)
+              return (
+                <Card key={etapa.id} className="bg-[#121926] border-slate-800 p-2.5">
+                  <div className="flex items-center gap-1.5 mb-2">
+                    <span className={`w-2 h-2 rounded-full ${c.dot}`} />
+                    <span className="text-[11px] font-bold text-white">{etapa.nome}</span>
+                    <span className="text-[10px] text-slate-500 ml-auto">{lista.length}</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {lista.map((n) => (
+                      <CartaoNegociacao
+                        key={n.id}
+                        neg={n}
+                        etapa={etapa}
+                        onAbrir={() => navigate(`/comercial/negociacao/${n.id}`)}
+                        onMover={() => {
+                          setMoverNeg(n)
+                          setMoverEtapa('')
+                        }}
+                      />
+                    ))}
+                  </div>
+                </Card>
+              )
+            })}
+            {filtradas.length === 0 && (
+              <p className="text-[11px] text-slate-500 py-4 text-center">
+                Nenhuma negociação. Comece registrando um chamado.
+              </p>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* ---------- modal: nova negociação ---------- */}
+      <Dialog open={novaAberta} onOpenChange={setNovaAberta}>
+        <DialogContent className="bg-[#121926] border-slate-800 text-white max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-sm">Nova negociação</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-2.5">
+            <div className="space-y-1">
+              <Label className="text-[11px] text-slate-400">O que está sendo vendido</Label>
+              <Input
+                value={fTitulo}
+                onChange={(e) => setFTitulo(e.target.value)}
+                placeholder="Ex.: Preventiva semestral 3 aparelhos"
+                className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-[11px] text-slate-400">Cliente</Label>
+              <Input
+                value={buscaCliente}
+                onChange={(e) => setBuscaCliente(e.target.value)}
+                placeholder="Buscar por nome ou CNPJ"
+                className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+              />
+              <Select value={fCliente} onValueChange={setFCliente}>
+                <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-white h-9">
+                  <SelectValue placeholder="Escolha o cliente" />
+                </SelectTrigger>
+                <SelectContent>
+                  {clientes.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.name}
+                      {c.city ? ` — ${c.city}` : ''}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label className="text-[11px] text-slate-400">Valor estimado</Label>
+                <Input
+                  value={fValor}
+                  onChange={(e) => setFValor(e.target.value)}
+                  placeholder="0,00"
+                  className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[11px] text-slate-400">Tipo</Label>
+                <Select value={fTipo} onValueChange={setFTipo}>
+                  <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-white h-9">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="preventiva">Preventiva</SelectItem>
+                    <SelectItem value="corretiva">Corretiva</SelectItem>
+                    <SelectItem value="instalacao">Instalação</SelectItem>
+                    <SelectItem value="laudo">Visita / laudo</SelectItem>
+                    <SelectItem value="peca">Peça</SelectItem>
+                    <SelectItem value="contrato">Contrato</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <Label className="text-[11px] text-slate-400">Contato</Label>
+                <Input
+                  value={fContato}
+                  onChange={(e) => setFContato(e.target.value)}
+                  placeholder="Quem atende"
+                  className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-[11px] text-slate-400">Telefone</Label>
+                <Input
+                  value={fTelefone}
+                  onChange={(e) => setFTelefone(e.target.value)}
+                  placeholder="(44) 99999-9999"
+                  className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-[11px] text-slate-400">Observação</Label>
+              <Textarea
+                value={fDesc}
+                onChange={(e) => setFDesc(e.target.value)}
+                rows={2}
+                className="bg-slate-900 border-slate-700 text-xs text-white resize-none"
+              />
+            </div>
+
+            <Button
+              onClick={criar}
+              disabled={salvando}
+              className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-9"
+            >
+              {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Criar negociação'}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* ---------- modal: mover de etapa ---------- */}
+      <Dialog open={!!moverNeg} onOpenChange={(v) => !v && setMoverNeg(null)}>
+        <DialogContent className="bg-[#121926] border-slate-800 text-white max-w-sm">
+          <DialogHeader>
+            <DialogTitle className="text-sm">Mover negociação</DialogTitle>
+          </DialogHeader>
+          {moverNeg && (
+            <div className="space-y-3">
+              <div className="text-[11px] text-slate-300">
+                <p className="font-semibold">{moverNeg.titulo}</p>
+                <p className="text-slate-500">
+                  {moverNeg.cliente} · etapa atual: {moverNeg.etapa}
+                </p>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-[11px] text-slate-400">Mover para</Label>
+                <Select value={moverEtapa} onValueChange={setMoverEtapa}>
+                  <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-white h-9">
+                    <SelectValue placeholder="Escolha a etapa" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {etapas
+                      .filter((e) => e.id !== moverNeg.etapa_id)
+                      .map((e) => (
+                        <SelectItem key={e.id} value={e.id}>
+                          {e.nome}
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Perder exige motivo — o relatório depende disso. */}
+              {etapaDestino?.eh_perdido && (
+                <div className="space-y-2 rounded-lg border border-rose-800/50 bg-rose-950/20 p-2.5">
+                  <Label className="text-[11px] text-rose-200">
+                    Por que foi perdida? (obrigatório)
+                  </Label>
+                  <Select value={moverMotivo} onValueChange={setMoverMotivo}>
+                    <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-white h-9">
+                      <SelectValue placeholder="Escolha o motivo" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {motivos.map((m) => (
+                        <SelectItem key={m.id} value={m.id}>
+                          {m.nome}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    value={moverTexto}
+                    onChange={(e) => setMoverTexto(e.target.value)}
+                    placeholder="Detalhe (opcional)"
+                    className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+                  />
+                </div>
+              )}
+
+              {etapaDestino?.eh_ganho && (
+                <div className="text-[11px] text-emerald-300 bg-emerald-500/10 border border-emerald-500/30 rounded-lg px-2.5 py-2 flex items-start gap-1.5">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  Ao ganhar, você poderá criar a OS direto da negociação.
+                </div>
+              )}
+
+              <Button
+                onClick={confirmarMover}
+                disabled={!moverEtapa || movendo}
+                className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-9"
+              >
+                {movendo ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Mover'}
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}
+
+function CartaoNegociacao({
+  neg,
+  etapa,
+  onAbrir,
+  onMover,
+}: {
+  neg: Negociacao
+  etapa: EtapaFunil
+  onAbrir: () => void
+  onMover: () => void
+}) {
+  const dias = diasParado(neg.ultima_interacao || neg.updated)
+  const esfriando = etapa.dias_alerta > 0 && dias >= etapa.dias_alerta && neg.status === 'aberta'
+  const c = cor(etapa.cor)
+
+  return (
+    <div
+      className={`rounded-lg border bg-slate-900/70 p-2 space-y-1.5 ${
+        esfriando ? 'border-amber-600/50' : 'border-slate-800'
+      }`}
+    >
+      <button type="button" onClick={onAbrir} className="w-full text-left">
+        <div className="text-[11px] font-semibold text-white leading-tight line-clamp-2">
+          {neg.titulo}
+        </div>
+        <div className="text-[10px] text-slate-400 truncate">{neg.cliente || 'sem cliente'}</div>
+        <div className="flex items-center justify-between gap-1 mt-1">
+          <span className="text-[11px] font-bold text-[#81C64D]">{moeda(neg.valor)}</span>
+          {neg.responsavel && (
+            <span className="text-[9px] text-slate-500 flex items-center gap-0.5 truncate">
+              <User className="w-2.5 h-2.5" />
+              {neg.responsavel.split(' ')[0]}
+            </span>
+          )}
+        </div>
+        {esfriando && (
+          <div className="text-[9px] text-amber-300 flex items-center gap-1 pt-0.5">
+            <Clock className="w-2.5 h-2.5" />
+            {dias} dias sem contato
+          </div>
+        )}
+      </button>
+      <button
+        type="button"
+        onClick={onMover}
+        className={`w-full flex items-center justify-center gap-1 text-[9px] font-semibold rounded py-1 border ${c.borda} ${c.fundo} text-slate-300 hover:text-white`}
+      >
+        <ArrowRight className="w-2.5 h-2.5" />
+        Mover etapa
+      </button>
+    </div>
+  )
+}

@@ -94,6 +94,45 @@ export interface Disponibilidade {
   horarios_livres: number
 }
 
+export interface EtapaFunil {
+  id: string
+  nome: string
+  ordem: number
+  cor: string
+  probabilidade: number
+  dias_alerta: number
+  eh_ganho: boolean
+  eh_perdido: boolean
+  descricao: string
+}
+
+export interface Negociacao {
+  id: string
+  titulo: string
+  client_id: string
+  cliente: string
+  etapa_id: string
+  etapa: string
+  responsavel_id: string
+  responsavel: string
+  valor: number
+  status: 'aberta' | 'ganha' | 'perdida'
+  tipo_servico: string
+  contato_nome: string
+  contato_telefone: string
+  descricao: string
+  previsao_fechamento: string
+  ultima_interacao: string
+  os_id: string
+  pedido_bling: string
+  motivo_perda_id: string
+  motivo_perda: string
+  motivo_perda_texto: string
+  criado_por_nome: string
+  created: string
+  updated: string
+}
+
 export interface TarefaCrm {
   id: string
   titulo: string
@@ -186,6 +225,84 @@ export const crmService = {
       return { ok: false, erro: corpo.error || 'Não foi possível agendar.' }
     }
     return { ok: true, os: corpo.os as OsAgendada }
+  },
+
+  /** Etapas do funil, na ordem. */
+  async etapas(): Promise<EtapaFunil[]> {
+    const res = await comAuth(`${baseUrl}/backend/v1/crm/etapas`)
+    if (!res.ok) throw new Error('Não foi possível carregar o funil.')
+    const d = (await res.json()) as { etapas: EtapaFunil[] }
+    return d.etapas || []
+  },
+
+  async motivosPerda(): Promise<Array<{ id: string; nome: string }>> {
+    const res = await comAuth(`${baseUrl}/backend/v1/crm/motivos-perda`)
+    if (!res.ok) return []
+    const d = (await res.json()) as { motivos: Array<{ id: string; nome: string }> }
+    return d.motivos || []
+  },
+
+  /** Negociações. Vendedor recebe só as dele — o filtro é do servidor. */
+  async negociacoes(filtros?: {
+    status?: string
+    etapa?: string
+    q?: string
+  }): Promise<Negociacao[]> {
+    const p = new URLSearchParams()
+    if (filtros?.status) p.set('status', filtros.status)
+    if (filtros?.etapa) p.set('etapa', filtros.etapa)
+    if (filtros?.q) p.set('q', filtros.q)
+    const res = await comAuth(`${baseUrl}/backend/v1/crm/negociacoes?${p.toString()}`)
+    if (!res.ok) {
+      const corpo = await res.json().catch(() => ({}))
+      throw new Error(corpo.error || 'Não foi possível carregar as negociações.')
+    }
+    const d = (await res.json()) as { negociacoes: Negociacao[] }
+    return d.negociacoes || []
+  },
+
+  async criarNegociacao(dados: {
+    titulo: string
+    client_id: string
+    valor?: number
+    tipo_servico?: string
+    origem_id?: string
+    contato_nome?: string
+    contato_telefone?: string
+    descricao?: string
+    previsao_fechamento?: string
+    responsavel_id?: string
+  }): Promise<{ ok: boolean; erro?: string; id?: string }> {
+    const res = await fetch(`${baseUrl}/backend/v1/crm/negociacoes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
+      body: JSON.stringify(dados),
+    })
+    const corpo = await res.json().catch(() => ({}))
+    if (!res.ok) return { ok: false, erro: corpo.error || 'Não foi possível criar.' }
+    return { ok: true, id: corpo.negociacao?.id }
+  },
+
+  /** Move de etapa. O histórico é registrado pelo servidor. */
+  async moverNegociacao(
+    id: string,
+    etapaId: string,
+    extra?: { motivo_perda_id?: string; motivo_perda_texto?: string },
+  ): Promise<{ ok: boolean; erro?: string; exigeMotivo?: boolean }> {
+    const res = await fetch(`${baseUrl}/backend/v1/crm/negociacoes/${id}/mover`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
+      body: JSON.stringify({ etapa_id: etapaId, ...extra }),
+    })
+    const corpo = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      return {
+        ok: false,
+        erro: corpo.error || 'Não foi possível mover.',
+        exigeMotivo: corpo.exige_motivo === true,
+      }
+    }
+    return { ok: true }
   },
 
   /** Tarefas do período. Admin vê todas; os demais veem a equipe. */
