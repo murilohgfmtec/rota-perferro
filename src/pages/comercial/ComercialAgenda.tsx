@@ -17,6 +17,7 @@ import {
   UserX,
   CheckSquare,
   AlertTriangle,
+  CalendarPlus,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -200,12 +201,12 @@ export default function ComercialAgenda() {
               </>
             )}
             <Button
-              variant="ghost"
               size="sm"
-              onClick={() => navigate(`/comercial/funil`)}
-              className="text-[#81C64D] text-[10px] h-7"
+              onClick={() => navigate(`/comercial/agendar`)}
+              className="bg-[#81C64D] hover:bg-[#72b442] text-[#121926] text-[10px] font-semibold h-7"
             >
-              Ir para o funil
+              <CalendarPlus className="w-3 h-3 mr-1" />
+              Agendar serviço
             </Button>
           </div>
         </div>

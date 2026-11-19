@@ -20,6 +20,7 @@ import Settings from './pages/Settings'
 import PublicEquipmentHistory from './pages/PublicEquipmentHistory'
 import Assistente from './pages/Assistente'
 import ComercialAgenda from './pages/comercial/ComercialAgenda'
+import ComercialAgendarOs from './pages/comercial/AgendarOs'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 
@@ -99,6 +100,14 @@ const App = () => (
               element={
                 <ProtectedRoute requiredArea="crm">
                   <ComercialAgenda />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/comercial/agendar"
+              element={
+                <ProtectedRoute requiredArea="crm">
+                  <ComercialAgendarOs />
                 </ProtectedRoute>
               }
             />

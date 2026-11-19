@@ -88,11 +88,84 @@ export interface Disponibilidade {
   horarios_livres: number
 }
 
+/** Conflito devolvido pelo servidor quando o técnico já tem serviço na hora. */
+export interface ConflitoAgenda {
+  os_numero: string
+  os_id: string
+  hora: string
+  data: string
+}
+
+export interface OsAgendada {
+  id: string
+  numero: string
+  data: string
+  hora: string
+  status: string
+  cliente: string
+  equipamentos: string[]
+  link: string
+}
+
 async function comAuth(url: string): Promise<Response> {
   return fetch(url, { headers: { Authorization: pb.authStore.token } })
 }
 
 export const crmService = {
+  /** Técnicos ativos, para o seletor de agendamento. */
+  async tecnicos(): Promise<Array<{ id: string; nome: string; telefone: string }>> {
+    const res = await comAuth(`${baseUrl}/backend/v1/crm/tecnicos`)
+    if (!res.ok) throw new Error('Não foi possível carregar os técnicos.')
+    const d = (await res.json()) as {
+      tecnicos: Array<{ id: string; nome: string; telefone: string }>
+    }
+    return d.tecnicos || []
+  },
+
+  /**
+   * Cria a OS validando tudo no servidor.
+   *
+   * A validação NÃO fica na tela: conflito de horário do técnico, equipamento
+   * que não é do cliente e cliente inexistente são barrados no backend. Regra
+   * que só existe no navegador é contornável.
+   */
+  async agendar(dados: {
+    client_id: string
+    equipment_ids: string[]
+    scheduled_date: string
+    scheduled_time?: string
+    technician_id?: string
+    service_type: string
+    title?: string
+    description?: string
+    valor?: number
+    negociacao_id?: string
+    forcar?: boolean
+  }): Promise<
+    { ok: true; os: OsAgendada } | { ok: false; erro: string; conflito?: ConflitoAgenda }
+  > {
+    const res = await fetch(`${baseUrl}/backend/v1/crm/agendar`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: pb.authStore.token,
+      },
+      body: JSON.stringify(dados),
+    })
+    const corpo = await res.json().catch(() => ({}))
+    if (res.status === 409) {
+      return {
+        ok: false,
+        erro: corpo.error || 'Esse técnico já tem serviço nesse horário.',
+        conflito: corpo.conflito,
+      }
+    }
+    if (!res.ok) {
+      return { ok: false, erro: corpo.error || 'Não foi possível agendar.' }
+    }
+    return { ok: true, os: corpo.os as OsAgendada }
+  },
+
   /** OS e tarefas do período, para o calendário. */
   async agenda(de: string, ate: string): Promise<Agenda> {
     const res = await comAuth(
