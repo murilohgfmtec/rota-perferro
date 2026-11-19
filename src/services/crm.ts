@@ -397,6 +397,42 @@ export const crmService = {
     return corpo as DetalheNegociacao
   },
 
+  /** Exclui uma tarefa. Só a própria ou admin. */
+  async excluirTarefa(id: string): Promise<{ ok: boolean; erro?: string }> {
+    const res = await fetch(`${baseUrl}/backend/v1/crm/tarefas/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: pb.authStore.token },
+    })
+    const corpo = await res.json().catch(() => ({}))
+    if (!res.ok) return { ok: false, erro: corpo.error || 'Não foi possível apagar.' }
+    return { ok: true }
+  },
+
+  /**
+   * Exclui uma negociação.
+   *
+   * O servidor recusa quando existe OS ligada: a OS é serviço real, com técnico
+   * marcado, e sem a negociação ela ficaria sem origem.
+   */
+  async excluirNegociacao(
+    id: string,
+  ): Promise<{ ok: boolean; erro?: string; osLigada?: boolean; osNumero?: string }> {
+    const res = await fetch(`${baseUrl}/backend/v1/crm/negociacoes/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: pb.authStore.token },
+    })
+    const corpo = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      return {
+        ok: false,
+        erro: corpo.error || 'Não foi possível apagar.',
+        osLigada: corpo.os_ligada === true,
+        osNumero: corpo.os_numero,
+      }
+    }
+    return { ok: true }
+  },
+
   /** Registra nota, ligação, e-mail ou visita no histórico. */
   async registrarInteracao(
     negociacaoId: string,

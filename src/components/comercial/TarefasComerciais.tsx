@@ -25,6 +25,7 @@ import {
   AlertTriangle,
   CalendarClock,
   X,
+  Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import pb from '@/lib/pocketbase/client'
@@ -156,6 +157,19 @@ export default function TarefasComerciais({ negociacaoId, somenteLista }: Props)
       toast.error(r.erro || 'Não foi possível concluir.')
       return
     }
+    carregar()
+  }
+
+  // Excluir tarefa: não tem desfazer, então a confirmação mostra o título —
+  // evita apagar a tarefa errada da lista.
+  const excluir = async (id: string, tituloTarefa: string) => {
+    if (!confirm(`Apagar a tarefa "${tituloTarefa}"? Não tem como desfazer.`)) return
+    const r = await crmService.excluirTarefa(id)
+    if (!r.ok) {
+      toast.error(r.erro || 'Não foi possível apagar.')
+      return
+    }
+    toast.success('Tarefa apagada.')
     carregar()
   }
 
@@ -292,7 +306,12 @@ export default function TarefasComerciais({ negociacaoId, somenteLista }: Props)
               {t} ({lista.length})
             </div>
             {lista.map((tarefa) => (
-              <LinhaTarefa key={tarefa.id} tarefa={tarefa} onConcluir={concluir} />
+              <LinhaTarefa
+                key={tarefa.id}
+                tarefa={tarefa}
+                onConcluir={concluir}
+                onExcluir={excluir}
+              />
             ))}
           </div>
         ),
@@ -305,7 +324,12 @@ export default function TarefasComerciais({ negociacaoId, somenteLista }: Props)
           </summary>
           <div className="space-y-1 mt-1.5">
             {feitas.slice(0, 10).map((tarefa) => (
-              <LinhaTarefa key={tarefa.id} tarefa={tarefa} onConcluir={concluir} />
+              <LinhaTarefa
+                key={tarefa.id}
+                tarefa={tarefa}
+                onConcluir={concluir}
+                onExcluir={excluir}
+              />
             ))}
           </div>
         </details>
@@ -317,9 +341,11 @@ export default function TarefasComerciais({ negociacaoId, somenteLista }: Props)
 function LinhaTarefa({
   tarefa,
   onConcluir,
+  onExcluir,
 }: {
   tarefa: TarefaCrm
   onConcluir: (id: string) => void
+  onExcluir?: (id: string, titulo: string) => void
 }) {
   const Icone = iconeDoTipo(tarefa.tipo)
   const atrasada = !tarefa.concluida && (tarefa.prazo || '').slice(0, 10) < hojeIso()
@@ -383,6 +409,20 @@ function LinhaTarefa({
           )}
         </div>
       </div>
+
+      {/* Excluir: pedido do dono (19/11/2026). Fica no fim da linha, discreto,
+          para não competir com o "concluir" — que é a ação do dia a dia. */}
+      {onExcluir && (
+        <button
+          type="button"
+          onClick={() => onExcluir(tarefa.id, tarefa.titulo)}
+          title="Apagar tarefa"
+          aria-label="Apagar tarefa"
+          className="shrink-0 text-slate-600 hover:text-rose-400 p-1 -m-1"
+        >
+          <Trash2 className="w-3 h-3" />
+        </button>
+      )}
     </div>
   )
 }

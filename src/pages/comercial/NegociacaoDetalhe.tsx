@@ -39,6 +39,7 @@ import {
   Clock,
   TrendingUp,
   FileText,
+  Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import TarefasComerciais from '@/components/comercial/TarefasComerciais'
@@ -147,6 +148,28 @@ export default function NegociacaoDetalhe() {
     carregar()
   }
 
+  const excluirNegociacao = async () => {
+    if (!id || !dados) return
+    const aviso = dados.os
+      ? `Esta negociação gerou a OS ${dados.os.numero}. Apagar a negociação deixaria a OS sem origem — o sistema vai recusar. Continuar?`
+      : `Apagar a negociação "${dados.negociacao.titulo}"? O histórico, as tarefas e os orçamentos dela vão junto. Não tem como desfazer.`
+    if (!confirm(aviso)) return
+
+    const r = await crmService.excluirNegociacao(id)
+    if (!r.ok) {
+      if (r.osLigada) {
+        toast.error(
+          `Não dá para apagar: ela gerou a OS ${r.osNumero || ''}. Cancele a OS primeiro.`,
+        )
+      } else {
+        toast.error(r.erro || 'Não foi possível apagar.')
+      }
+      return
+    }
+    toast.success('Negociação apagada.')
+    navigate('/comercial/funil')
+  }
+
   const mover = async () => {
     if (!id || !moverEtapa) return
     setMovendo(true)
@@ -240,6 +263,19 @@ export default function NegociacaoDetalhe() {
           >
             <ArrowRight className="w-3.5 h-3.5 mr-1" />
             Mover etapa
+          </Button>
+          {/* Excluir negociação: pedido do dono (19/11/2026). O servidor recusa
+              quando existe OS ligada — OS é serviço real e não pode ficar sem
+              origem. */}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={excluirNegociacao}
+            title="Apagar negociação"
+            aria-label="Apagar negociação"
+            className="text-slate-500 hover:text-rose-400 h-8 w-8 p-0"
+          >
+            <Trash2 className="w-4 h-4" />
           </Button>
         </div>
       </div>
