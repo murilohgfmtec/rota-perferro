@@ -121,21 +121,39 @@ routerAdd(
     // O item guarda `catalog_item_id` quando veio do catálogo. A foto vem do
     // cadastro, não do orçamento: assim atualizar a foto do modelo atualiza
     // todos os orçamentos futuros.
-    // ATENÇÃO: campo JSON do PocketBase chega como STRING serializada em
-    // `get()`, não como array. Iterar a string gera um "item" por caractere —
-    // foi o que aconteceu na primeira versão (137 itens "Item", total zero).
-    // Por isso: se for string, `JSON.parse`; se já for array, usa direto.
+    // ATENÇÃO: campo JSON não chega como array JS simples. O valor bruto pode
+    // ser Go slice, struct ou string JSON. A leitura abaixo cobre os três
+    // formatos e ainda tenta `getString` como último recurso.
+    const brutoJson = prop.get('itens')
     let itens = []
-    try {
-      const bruto = prop.get('itens')
-      if (Array.isArray(bruto)) {
-        itens = bruto
-      } else if (bruto) {
-        const convertido = JSON.parse(String(bruto))
-        itens = Array.isArray(convertido) ? convertido : []
+
+    function tentarConverter(valor) {
+      if (!valor) return null
+      if (Array.isArray(valor)) return valor
+      // Objeto com `length` numérico mas não array: pode ser Go slice.
+      if (typeof valor === 'object' && typeof valor.length === 'number' && valor.length >= 0) {
+        const comoArray = []
+        for (let i = 0; i < valor.length; i++) comoArray.push(valor[i])
+        if (comoArray.length && comoArray[0] !== undefined) return comoArray
       }
-    } catch (_) {
-      itens = []
+      if (typeof valor === 'string') {
+        try {
+          const c = JSON.parse(valor)
+          if (Array.isArray(c)) return c
+        } catch (_) {
+          return null
+        }
+      }
+      return null
+    }
+
+    itens = tentarConverter(brutoJson) || []
+    if (!itens.length) {
+      // Último recurso: o texto do campo.
+      try {
+        const c = JSON.parse(prop.getString('itens'))
+        if (Array.isArray(c)) itens = c
+      } catch (_) {}
     }
 
     const itensFinais = []
@@ -212,6 +230,13 @@ routerAdd(
       },
       itens: itensFinais,
       anexos: anexos,
+      // Diagnóstico temporário: mostra como o campo JSON chegou ao hook.
+      _debug: {
+        tipo: typeof brutoJson,
+        ehArrayJs: Array.isArray(brutoJson),
+        temLength: brutoJson && typeof brutoJson.length === 'number' ? brutoJson.length : -1,
+        stringInicio: String(brutoJson).slice(0, 120),
+      },
     })
   },
   $apis.requireAuth(),
