@@ -95,28 +95,22 @@ export default function Layout() {
             rodapé (ações)          = shrink-0, sempre visível.
           Assim, adicionar item ao menu nunca mais esconde o "Sair". */}
       <aside className="hidden md:flex flex-col w-64 border-r border-slate-800/80 bg-[#121926] p-4 select-none">
-        <div className="space-y-6 shrink-0">
+        {/* Topo compacto: com 12 itens no menu, cada 20 px contam. O bloco
+            "Rota / Gestão de Campo" saiu porque repetia o que a logo já diz. */}
+        <div className="space-y-3 shrink-0">
           {/* Logo & Company branding */}
-          <div className="flex items-center gap-3 px-2 py-1">
+          <div className="flex items-center gap-3 px-2">
             <img
               src={logoPerferro}
               alt="Perferro Climatizadores"
-              className="h-11 w-auto max-w-[80%] object-contain"
+              className="h-10 w-auto max-w-[80%] object-contain"
             />
-          </div>
-          <div className="px-2 space-y-0.5">
-            <div className="font-extrabold text-base tracking-tight text-white font-display">
-              Rota
-            </div>
-            <div className="text-[11px] font-medium text-slate-400 tracking-wide">
-              Gestão de Campo
-            </div>
           </div>
 
           {/* Current profile indicator */}
-          <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3">
-            <div className="flex items-center gap-2.5 mb-2">
-              <div className="w-8 h-8 rounded-full bg-[#314366] border border-slate-700 flex items-center justify-center text-xs font-bold text-white">
+          <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-2.5">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-full bg-[#314366] border border-slate-700 flex items-center justify-center text-xs font-bold text-white shrink-0">
                 {user?.name ? user.name.slice(0, 2).toUpperCase() : 'US'}
               </div>
               <div className="overflow-hidden">
