@@ -121,11 +121,19 @@ routerAdd(
     // O item guarda `catalog_item_id` quando veio do catálogo. A foto vem do
     // cadastro, não do orçamento: assim atualizar a foto do modelo atualiza
     // todos os orçamentos futuros.
+    // ATENÇÃO: campo JSON do PocketBase chega como STRING serializada em
+    // `get()`, não como array. Iterar a string gera um "item" por caractere —
+    // foi o que aconteceu na primeira versão (137 itens "Item", total zero).
+    // Por isso: se for string, `JSON.parse`; se já for array, usa direto.
     let itens = []
     try {
       const bruto = prop.get('itens')
-      if (Array.isArray(bruto)) itens = bruto
-      else if (typeof bruto === 'string' && bruto) itens = JSON.parse(bruto)
+      if (Array.isArray(bruto)) {
+        itens = bruto
+      } else if (bruto) {
+        const convertido = JSON.parse(String(bruto))
+        itens = Array.isArray(convertido) ? convertido : []
+      }
     } catch (_) {
       itens = []
     }
@@ -234,7 +242,19 @@ routerAdd(
       return e.json(400, { error: 'Negociação não encontrada.' })
     }
 
-    const itens = Array.isArray(body.itens) ? body.itens : []
+    // O corpo pode chegar com `itens` como array (o normal) ou como string
+    // JSON, dependendo de como a tela envia. Os dois casos valem.
+    let itens = []
+    if (Array.isArray(body.itens)) {
+      itens = body.itens
+    } else if (typeof body.itens === 'string' && body.itens) {
+      try {
+        const convertido = JSON.parse(body.itens)
+        itens = Array.isArray(convertido) ? convertido : []
+      } catch (_) {
+        itens = []
+      }
+    }
     if (!itens.length) return e.json(400, { error: 'O orçamento precisa de pelo menos um item.' })
 
     const col = $app.findCollectionByNameOrId('crm_propostas')
