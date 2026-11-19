@@ -163,6 +163,9 @@ routerAdd(
       })
     }
 
+    if (erroListagem) {
+      return e.json(400, { error: 'Falha ao listar negociações: ' + erroListagem })
+    }
     return e.json(200, { negociacoes: lista, total: lista.length })
   },
   $apis.requireAuth(),
