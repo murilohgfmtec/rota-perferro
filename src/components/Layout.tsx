@@ -146,7 +146,10 @@ export default function Layout() {
                 to={item.to}
                 end={item.to === '/'}
                 className={({ isActive }) =>
-                  `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium transition-all ${
+                  // py-2 (em vez de py-2.5) e gap-2.5: com 12 itens, isso
+                  // devolve ~60 px e faz o menu inteiro caber num notebook
+                  // de 1366x620 sem rolar.
+                  `flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all ${
                     isActive
                       ? 'bg-[#81C64D] text-[#121926] font-semibold shadow-md shadow-[#81C64D]/15'
                       : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
