@@ -147,18 +147,29 @@ routerAdd(
         tecnico: tecnicos[r.getString('technician_id')] || '',
         cliente_id: r.getString('client_id'),
         cliente: clientes[r.getString('client_id')] || '',
+        // Quem criou: o técnico e os outros vendedores precisam saber com quem
+        // falar quando algo não bate no atendimento.
+        criado_por: r.getString('criado_por'),
+        criado_por_nome: r.getString('criado_por_nome'),
         // Sem descrição, sem valor, sem peça: é agenda.
         sem_tecnico: !r.getString('technician_id'),
       })
     }
 
-    // 2) Tarefas do vendedor no período (as dele; admin vê todas).
+    // 2) Tarefas do período.
+    //
+    // O técnico precisa ver a tarefa também: é ele quem vai ao cliente e
+    // precisa saber quem criou a OS. Por isso `technician` entra na lista de
+    // quem vê tudo no período (é a agenda da empresa, não o dado comercial).
     let tarefas = []
     try {
-      const filtroTarefa =
-        role === 'admin'
-          ? 'prazo >= {:de} && prazo <= {:ate}'
-          : 'prazo >= {:de} && prazo <= {:ate} && responsavel_id = {:u}'
+      const veTodas =
+        role === 'admin' ||
+        role === 'technician' ||
+        e.auth.getBool('permissions', 'crm', 'view') === true
+      const filtroTarefa = veTodas
+        ? 'prazo >= {:de} && prazo <= {:ate}'
+        : 'prazo >= {:de} && prazo <= {:ate} && responsavel_id = {:u}'
       const paramsT = { de: inicio, ate: fim, u: userId }
       const regsT = $app.findRecordsByFilter('crm_tarefas', filtroTarefa, 'prazo', 200, 0, paramsT)
       for (let i = 0; i < regsT.length; i++) {
@@ -170,6 +181,11 @@ routerAdd(
           prazo: t.getString('prazo'),
           concluida: !!t.getString('concluida_em'),
           negociacao_id: t.getString('negociacao_id'),
+          responsavel_id: t.getString('responsavel_id'),
+          responsavel: tecnicos[t.getString('responsavel_id')] || '',
+          criado_por: t.getString('criado_por'),
+          criado_por_nome: t.getString('criado_por_nome'),
+          observacoes: t.getString('observacoes'),
         })
       }
     } catch (_) {

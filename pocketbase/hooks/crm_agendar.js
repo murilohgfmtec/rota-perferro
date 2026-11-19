@@ -215,6 +215,12 @@ routerAdd(
     }
     if (observacoes) reg.set('description', observacoes)
 
+    // Quem criou: nome do vendedor que agendou. Fica gravado no registro para
+    // que admin, outros vendedores e técnicos saibam com quem falar.
+    const nomeCriador = e.auth.getString('name') || e.auth.email()
+    reg.set('criado_por', userId)
+    reg.set('criado_por_nome', nomeCriador)
+
     try {
       $app.save(reg)
     } catch (err) {
@@ -254,6 +260,7 @@ routerAdd(
         status: 'open',
         cliente: cliente.getString('name'),
         equipamentos: nomesEquip,
+        criado_por: nomeCriador,
         link: '/servicos/' + reg.id,
       },
       aviso_tecnico: tecnicoId
