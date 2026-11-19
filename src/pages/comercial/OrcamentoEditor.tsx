@@ -92,6 +92,8 @@ export default function OrcamentoEditor() {
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
   const [proposta, setProposta] = useState<{ id: string; numero: string } | null>(null)
+  const [anexosAtuais, setAnexosAtuais] = useState<Array<{ nome: string }>>([])
+  const [enviandoAnexo, setEnviandoAnexo] = useState(false)
 
   useEffect(() => {
     Promise.all([crmService.revendedores(), crmService.etapas()])
@@ -205,6 +207,34 @@ export default function OrcamentoEditor() {
 
     if (imprimirDepois) {
       await abrirPdf(r.id)
+    }
+  }
+
+  const enviarAnexos = async (arquivos: FileList | null) => {
+    if (!arquivos || !arquivos.length || !proposta) return
+    setEnviandoAnexo(true)
+    try {
+      // Um FormData por lote: o PocketBase acumula os arquivos no campo.
+      const fd = new FormData()
+      for (let i = 0; i < arquivos.length; i++) {
+        fd.append('anexos', arquivos[i])
+      }
+      const atualizado = await pb.collection('crm_propostas').update(proposta.id, fd)
+      const nomes = String(atualizado.anexos || '')
+        .split(',')
+        .filter(Boolean)
+        .map((n) => ({ nome: n.trim() }))
+      setAnexosAtuais(nomes)
+      toast.success(`${arquivos.length} arquivo(s) anexado(s).`)
+    } catch (err) {
+      const msg = (err as { message?: string })?.message || ''
+      toast.error(
+        msg.includes('permission') || msg.includes('403')
+          ? 'Seu perfil não pode anexar neste orçamento.'
+          : 'Não foi possível anexar. Tente um arquivo menor.',
+      )
+    } finally {
+      setEnviandoAnexo(false)
     }
   }
 
@@ -504,10 +534,37 @@ export default function OrcamentoEditor() {
               entram sozinhas, vindas do cadastro do modelo.
             </p>
             {proposta ? (
-              <p className="text-[10px] text-slate-400">
-                Anexos se adicionam depois de salvar o orçamento — a próxima etapa traz o envio de
-                arquivo.
-              </p>
+              <div className="space-y-1.5">
+                <input
+                  type="file"
+                  multiple
+                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                  onChange={(e) => enviarAnexos(e.target.files)}
+                  disabled={enviandoAnexo}
+                  className="block w-full text-[10px] text-slate-400 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-semibold file:bg-[#81C64D] file:text-[#121926] hover:file:bg-[#72b442]"
+                />
+                {enviandoAnexo && (
+                  <p className="text-[10px] text-slate-400 flex items-center gap-1">
+                    <Loader2 className="w-3 h-3 animate-spin" /> Enviando...
+                  </p>
+                )}
+                {anexosAtuais.length > 0 && (
+                  <div className="space-y-0.5">
+                    {anexosAtuais.map((a) => (
+                      <div
+                        key={a.nome}
+                        className="text-[10px] text-slate-300 flex items-center gap-1 truncate"
+                      >
+                        <Paperclip className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                        {a.nome}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="text-[9px] text-slate-500">
+                  JPG, PNG, WebP ou PDF. Cada arquivo até 20 MB. Entram como página no PDF.
+                </p>
+              </div>
             ) : (
               <p className="text-[10px] text-amber-300">
                 Salve o orçamento primeiro para poder anexar arquivos.
