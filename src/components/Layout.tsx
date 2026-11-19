@@ -19,6 +19,7 @@ import {
   Filter,
   CheckSquare,
   Building2,
+  ChevronDown,
 } from 'lucide-react'
 import { useState } from 'react'
 import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
@@ -32,6 +33,9 @@ export default function Layout() {
   const navigate = useNavigate()
   const location = useLocation()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  // Grupo "Comercial" fechado por padrão: assim o menu cabe na tela e o
+  // "Assistente" fica sempre visível. Abre sozinho na tela do grupo.
+  const [abrirComercial, setAbrirComercial] = useState(false)
 
   // If we are on public QR code page or login page, do not render layout chrome
   if (location.pathname.startsWith('/public/') || location.pathname === '/login') {
@@ -53,11 +57,6 @@ export default function Layout() {
     ...(canView('crm') && isAdmin
       ? [{ to: '/comercial', label: 'Agenda Comercial', icon: TrendingUp }]
       : []),
-    ...(canView('crm') ? [{ to: '/comercial/funil', label: 'Funil de Vendas', icon: Filter }] : []),
-    ...(canView('crm') ? [{ to: '/comercial/tarefas', label: 'Tarefas', icon: CheckSquare }] : []),
-    ...(canView('crm')
-      ? [{ to: '/comercial/revendedores', label: 'Revendedores', icon: Building2 }]
-      : []),
     ...(canView('service_orders')
       ? [{ to: '/servicos', label: 'Ordens de Serviço', icon: ClipboardList }]
       : []),
@@ -72,14 +71,30 @@ export default function Layout() {
     ...(canView('settings')
       ? [{ to: '/configuracoes', label: 'Configurações', icon: Settings }]
       : []),
-    // Assistente por último: é apoio, não a tarefa principal do dia.
-    // O nome segue o perfil: quem só vende abre o Comercial, o resto abre Campo.
-    {
-      to: '/assistente',
-      label: isAdmin || isTechnician ? 'Assistente Rota' : 'Assistente Comercial',
-      icon: Sparkles,
-    },
   ]
+
+  // Submenu "Comercial": com 12 itens o menu não cabia numa tela de notebook
+  // (1366x620) e o "Assistente" ficava escondido atrás da rolagem — foi o que
+  // o dono relatou. Agrupar o comercial devolve ~120 px sem tirar acesso a
+  // nada. A Agenda Comercial fica FORA do grupo: é a tela inicial do vendedor.
+  const itensComerciais = [
+    ...(canView('crm') ? [{ to: '/comercial/funil', label: 'Funil de Vendas', icon: Filter }] : []),
+    ...(canView('crm') ? [{ to: '/comercial/tarefas', label: 'Tarefas', icon: CheckSquare }] : []),
+    ...(canView('crm')
+      ? [{ to: '/comercial/revendedores', label: 'Revendedores', icon: Building2 }]
+      : []),
+  ]
+
+  const assistenteItem = {
+    to: '/assistente',
+    label: isAdmin || isTechnician ? 'Assistente Rota' : 'Assistente Comercial',
+    icon: Sparkles,
+  }
+
+  // Abre sozinho quando o usuário já está numa das telas do grupo.
+  const noComercial = ['/comercial/funil', '/comercial/tarefas', '/comercial/revendedores'].some(
+    (p) => location.pathname.startsWith(p),
+  )
 
   return (
     <div className="flex h-[100dvh] w-full bg-[#0d131f] text-slate-100 overflow-hidden font-sans">
@@ -138,6 +153,53 @@ export default function Layout() {
             overflow funcionar dentro de um flex column — sem ele o filho
             cresce e empurra tudo de novo. */}
         <nav className="flex-1 min-h-0 overflow-y-auto space-y-1 -mx-1 px-1 py-1">
+          {/* Comercial: grupo recolhível, entre a agenda e as OS. */}
+          {itensComerciais.length > 0 && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setAbrirComercial((v) => !v)}
+                aria-expanded={abrirComercial || noComercial}
+                className={`w-full flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all ${
+                  noComercial
+                    ? 'text-[#81C64D]'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+                }`}
+              >
+                <TrendingUp className="w-4 h-4 shrink-0" />
+                <span className="flex-1 text-left">Comercial</span>
+                <ChevronDown
+                  className={`w-3 h-3 shrink-0 transition-transform ${
+                    abrirComercial || noComercial ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {(abrirComercial || noComercial) && (
+                <div className="mt-1 ml-3 pl-2 border-l border-slate-800 space-y-0.5">
+                  {itensComerciais.map((sub) => {
+                    const SubIcone = sub.icon
+                    return (
+                      <NavLink
+                        key={sub.to}
+                        to={sub.to}
+                        className={({ isActive }) =>
+                          `flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] transition-colors ${
+                            isActive
+                              ? 'bg-[#81C64D]/15 text-[#81C64D] font-semibold'
+                              : 'text-slate-400 hover:text-white hover:bg-slate-800/50'
+                          }`
+                        }
+                      >
+                        <SubIcone className="w-3 h-3 shrink-0" />
+                        <span>{sub.label}</span>
+                      </NavLink>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
           {navItems.map((item) => {
             const Icon = item.icon
             return (
@@ -146,9 +208,7 @@ export default function Layout() {
                 to={item.to}
                 end={item.to === '/'}
                 className={({ isActive }) =>
-                  // py-2 (em vez de py-2.5) e gap-2.5: com 12 itens, isso
-                  // devolve ~60 px e faz o menu inteiro caber num notebook
-                  // de 1366x620 sem rolar.
+                  // py-2 em vez de py-2.5: com o menu cheio, cada item conta.
                   `flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all ${
                     isActive
                       ? 'bg-[#81C64D] text-[#121926] font-semibold shadow-md shadow-[#81C64D]/15'
@@ -161,6 +221,21 @@ export default function Layout() {
               </NavLink>
             )
           })}
+
+          {/* Assistente: por último e sempre visível. */}
+          <NavLink
+            to={assistenteItem.to}
+            className={({ isActive }) =>
+              `flex items-center gap-2.5 px-3.5 py-2 rounded-xl text-xs font-medium transition-all ${
+                isActive
+                  ? 'bg-[#81C64D] text-[#121926] font-semibold shadow-md shadow-[#81C64D]/15'
+                  : 'text-slate-300 hover:text-white hover:bg-slate-800/60'
+              }`
+            }
+          >
+            <assistenteItem.icon className="w-4 h-4 shrink-0" />
+            <span>{assistenteItem.label}</span>
+          </NavLink>
         </nav>
 
         {/* Rodapé: shrink-0 garante que "Instalar aplicativo" e "Sair"
