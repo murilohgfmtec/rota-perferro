@@ -290,11 +290,15 @@ routerAdd(
         tituloInicial = limpo.length > 60 ? limpo.slice(0, 57).trimEnd() + '…' : limpo
       }
 
-      const conv = agent.getOrCreateConversation({
-        user_id: userId,
-        id: body.conversation_id || null,
-        ...(tituloInicial ? { title: tituloInicial } : {}),
-      })
+      // O runtime do PocketBase não suporta espalhamento condicional
+      // (`...cond ? {a} : {}` falha com "is not defined"). Por isso os dois
+      // caminhos são explícitos.
+      const pedido =
+        (body.conversation_id || null) === null
+          ? { user_id: userId, title: tituloInicial || 'Conversa' }
+          : { user_id: userId, id: body.conversation_id }
+
+      const conv = agent.getOrCreateConversation(pedido)
       const iter = agent.chat({
         user_id: userId,
         conversation_id: conv.id,
