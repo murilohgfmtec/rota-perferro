@@ -235,6 +235,20 @@ routerAdd(
         tipo: typeof brutoJson,
         ehArrayJs: Array.isArray(brutoJson),
         temLength: brutoJson && typeof brutoJson.length === 'number' ? brutoJson.length : -1,
+        elem0: (function () {
+          try {
+            return JSON.stringify(brutoJson[0]).slice(0, 200)
+          } catch (_) {
+            return 'erro'
+          }
+        })(),
+        elem1: (function () {
+          try {
+            return JSON.stringify(brutoJson[1]).slice(0, 200)
+          } catch (_) {
+            return 'erro'
+          }
+        })(),
         stringInicio: String(brutoJson).slice(0, 120),
       },
     })
