@@ -193,18 +193,27 @@ routerAdd(
     }
 
     // ---------- anexos do vendedor ----------
+    // Campo `file` não sai em getString (volta vazio). A leitura correta é
+    // getStringSlice, que devolve a lista de nomes. Custou uma versão: o anexo
+    // subia e ficava gravado, mas nunca chegava ao PDF.
     const anexos = []
-    const arquivosAnexo = prop.getString('anexos')
-    if (arquivosAnexo) {
-      const lista = String(arquivosAnexo).split(',')
-      for (let i = 0; i < lista.length; i++) {
-        const nome = lista[i].trim()
-        if (!nome) continue
-        anexos.push({
-          nome: nome,
-          url: '/api/files/' + prop.collection().id + '/' + prop.id + '/' + nome,
-        })
-      }
+    let nomesAnexo = []
+    try {
+      const viaSlice = prop.getStringSlice('anexos')
+      if (viaSlice && viaSlice.length) nomesAnexo = viaSlice
+    } catch (_) {}
+    if (!nomesAnexo.length) {
+      // Recurso de compatibilidade: se algum runtime devolver em texto.
+      const bruto = prop.getString('anexos')
+      if (bruto) nomesAnexo = String(bruto).split(',')
+    }
+    for (let i = 0; i < nomesAnexo.length; i++) {
+      const nome = String(nomesAnexo[i]).trim()
+      if (!nome) continue
+      anexos.push({
+        nome: nome,
+        url: '/api/files/' + prop.collection().id + '/' + prop.id + '/' + encodeURIComponent(nome),
+      })
     }
 
     const total = itensFinais.reduce(function (s, it) {
