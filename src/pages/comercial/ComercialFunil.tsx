@@ -433,6 +433,10 @@ export default function ComercialFunil() {
                           setMoverNeg(n)
                           setMoverEtapa('')
                         }}
+                        // No celular o atalho de orçamento também é necessário:
+                        // o vendedor em campo é quem mais monta orçamento. Antes
+                        // o cartão mobile não recebia esta ação e o botão sumia.
+                        onOrcamento={() => navigate(`/comercial/negociacao/${n.id}/orcamento`)}
                       />
                     ))}
                   </div>
