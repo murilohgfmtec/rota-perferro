@@ -25,6 +25,8 @@ import {
   X,
   CheckCircle2,
   ArrowRight,
+  FileText,
+  FileSpreadsheet,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import pb from '@/lib/pocketbase/client'
@@ -323,6 +325,7 @@ export default function ComercialFunil() {
                           setMoverNeg(n)
                           setMoverEtapa('')
                         }}
+                        onOrcamento={() => navigate(`/comercial/negociacao/${n.id}/orcamento`)}
                       />
                     ))}
                   </div>
@@ -567,11 +570,13 @@ function CartaoNegociacao({
   etapa,
   onAbrir,
   onMover,
+  onOrcamento,
 }: {
   neg: Negociacao
   etapa: EtapaFunil
   onAbrir: () => void
   onMover: () => void
+  onOrcamento?: () => void
 }) {
   const dias = diasParado(neg.ultima_interacao || neg.updated)
   const esfriando = etapa.dias_alerta > 0 && dias >= etapa.dias_alerta && neg.status === 'aberta'
@@ -583,7 +588,17 @@ function CartaoNegociacao({
         esfriando ? 'border-amber-600/50' : 'border-slate-800'
       }`}
     >
-      <button type="button" onClick={onAbrir} className="w-full text-left">
+      {/* O cartão INTEIRO é um botão de abrir. A borda esquerda verde e o
+          "Abrir negociação" embaixo são a pista visual: antes o cartão só
+          mostrava "Mover etapa", e quem chegava no funil não descobria que
+          era ali que se abria a negociação — e portanto não achava o
+          orçamento. */}
+      <button
+        type="button"
+        onClick={onAbrir}
+        className="w-full text-left border-l-2 border-l-[#81C64D] pl-1.5 -ml-0.5 hover:bg-slate-800/40 rounded-r transition-colors"
+        title="Abrir a negociação"
+      >
         <div className="text-[11px] font-semibold text-white leading-tight line-clamp-2">
           {neg.titulo}
         </div>
@@ -604,14 +619,41 @@ function CartaoNegociacao({
           </div>
         )}
       </button>
-      <button
-        type="button"
-        onClick={onMover}
-        className={`w-full flex items-center justify-center gap-1 text-[9px] font-semibold rounded py-1 border ${c.borda} ${c.fundo} text-slate-300 hover:text-white`}
-      >
-        <ArrowRight className="w-2.5 h-2.5" />
-        Mover etapa
-      </button>
+
+      {/* Duas ações explícitas. "Abrir" leva ao dossiê (histórico, tarefas,
+          orçamento e OS); "Mover etapa" muda de coluna. Antes havia só a
+          segunda, e a primeira ficava invisível. */}
+      <div className="grid grid-cols-2 gap-1">
+        <button
+          type="button"
+          onClick={onAbrir}
+          className="flex items-center justify-center gap-1 text-[9px] font-semibold rounded py-1 bg-[#81C64D] text-[#121926] hover:bg-[#72b442]"
+        >
+          <FileText className="w-2.5 h-2.5" />
+          Abrir
+        </button>
+        <button
+          type="button"
+          onClick={onMover}
+          className={`flex items-center justify-center gap-1 text-[9px] font-semibold rounded py-1 border ${c.borda} ${c.fundo} text-slate-300 hover:text-white`}
+        >
+          <ArrowRight className="w-2.5 h-2.5" />
+          Mover
+        </button>
+      </div>
+
+      {/* Atalho direto ao orçamento: é a ação mais usada na venda, e antes
+          exigia abrir a negociação para descobrir o botão. */}
+      {onOrcamento && (
+        <button
+          type="button"
+          onClick={onOrcamento}
+          className="w-full flex items-center justify-center gap-1 text-[9px] font-semibold rounded py-1 border border-slate-700 text-slate-300 hover:text-[#81C64D] hover:border-[#81C64D]/40"
+        >
+          <FileSpreadsheet className="w-2.5 h-2.5" />
+          Orçamento
+        </button>
+      )}
     </div>
   )
 }
