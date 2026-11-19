@@ -239,6 +239,51 @@ routerAdd(
 )
 
 routerAdd(
+  'GET',
+  '/backend/v1/crm/revendedores',
+  (e) => {
+    const userId = e.auth?.id
+    if (!userId) return e.unauthorizedError('auth required')
+
+    const role = e.auth.getString('role')
+    const pode =
+      role === 'admin' || role === 'sales' || e.auth.getBool('permissions', 'crm', 'view') === true
+    if (!pode) return e.forbiddenError('Sem acesso aos revendedores.')
+
+    let regs = []
+    try {
+      regs = $app.findRecordsByFilter('crm_revendedores', 'ativo = true', 'nome', 100, 0)
+    } catch (_) {
+      regs = []
+    }
+
+    const lista = []
+    for (let i = 0; i < regs.length; i++) {
+      const r = regs[i]
+      const logo = r.getString('logo')
+      lista.push({
+        id: r.id,
+        nome: r.getString('nome'),
+        razao_social: r.getString('razao_social'),
+        cnpj: r.getString('cnpj'),
+        telefone: r.getString('telefone'),
+        email: r.getString('email'),
+        cidade: r.getString('cidade'),
+        representante: r.getString('representante'),
+        representante_telefone: r.getString('representante_telefone'),
+        representante_email: r.getString('representante_email'),
+        logo: logo
+          ? '/api/files/' + r.collection().id + '/' + r.id + '/' + encodeURIComponent(logo)
+          : '',
+        ativo: r.getBool('ativo'),
+      })
+    }
+    return e.json(200, { revendedores: lista })
+  },
+  $apis.requireAuth(),
+)
+
+routerAdd(
   'POST',
   '/backend/v1/crm/propostas',
   (e) => {

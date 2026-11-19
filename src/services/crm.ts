@@ -133,6 +133,56 @@ export interface Negociacao {
   updated: string
 }
 
+export interface Revendedor {
+  id: string
+  nome: string
+  razao_social: string
+  cnpj: string
+  telefone: string
+  email: string
+  cidade: string
+  representante: string
+  representante_telefone: string
+  representante_email: string
+  logo: string
+  ativo: boolean
+}
+
+export interface DadosOrcamento {
+  proposta: {
+    id: string
+    numero: string
+    validade: string
+    status: string
+    condicoes: string
+    observacoes: string
+    /** 'revendedor' = duas logos; 'interno' = só Perferro. */
+    modo: 'revendedor' | 'interno'
+    total: number
+  }
+  cliente: {
+    nome: string
+    documento: string
+    endereco: string
+    cidade: string
+    telefone: string
+    email: string
+  }
+  revendedor: Revendedor | null
+  representante: { nome: string; telefone: string; email: string }
+  negociacao: { id: string; titulo: string; tipo_servico: string }
+  itens: Array<{
+    descricao: string
+    quantidade: number
+    valor_unitario: number
+    total: number
+    foto: string
+    especificacoes: string
+    observacao: string
+  }>
+  anexos: Array<{ nome: string; url: string }>
+}
+
 export interface Interacao {
   id: string
   tipo: string
@@ -275,6 +325,52 @@ export const crmService = {
       return { ok: false, erro: corpo.error || 'Não foi possível agendar.' }
     }
     return { ok: true, os: corpo.os as OsAgendada }
+  },
+
+  async revendedores(): Promise<Revendedor[]> {
+    const res = await comAuth(`${baseUrl}/backend/v1/crm/revendedores`)
+    if (!res.ok) return []
+    const d = (await res.json()) as { revendedores: Revendedor[] }
+    return d.revendedores || []
+  },
+
+  /** Tudo que o orçamento em PDF precisa. */
+  async dadosOrcamento(propostaId: string): Promise<DadosOrcamento> {
+    const res = await comAuth(`${baseUrl}/backend/v1/crm/propostas/${propostaId}/dados`)
+    const corpo = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(corpo.error || 'Não foi possível abrir o orçamento.')
+    return corpo as DadosOrcamento
+  },
+
+  async salvarOrcamento(dados: {
+    negociacao_id: string
+    itens: Array<{
+      catalog_item_id?: string
+      descricao: string
+      quantidade: number
+      valor_unitario: number
+      observacao?: string
+    }>
+    revendedor_id?: string | null
+    validade?: string
+    condicoes?: string
+    observacoes?: string
+    representante_nome?: string
+    representante_telefone?: string
+    representante_email?: string
+  }): Promise<{ ok: boolean; erro?: string; id?: string; numero?: string }> {
+    const res = await fetch(`${baseUrl}/backend/v1/crm/propostas`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
+      body: JSON.stringify(dados),
+    })
+    const corpo = await res.json().catch(() => ({}))
+    if (!res.ok) return { ok: false, erro: corpo.error || 'Não foi possível salvar.' }
+    return {
+      ok: true,
+      id: corpo.proposta?.id,
+      numero: corpo.proposta?.numero,
+    }
   },
 
   /** Dossiê completo de uma negociação. */
