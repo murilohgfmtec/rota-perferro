@@ -23,6 +23,7 @@ import ComercialAgenda from './pages/comercial/ComercialAgenda'
 import ComercialAgendarOs from './pages/comercial/AgendarOs'
 import ComercialFunil from './pages/comercial/ComercialFunil'
 import ComercialTarefas from './pages/comercial/ComercialTarefas'
+import NegociacaoDetalhe from './pages/comercial/NegociacaoDetalhe'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 
@@ -126,6 +127,14 @@ const App = () => (
               element={
                 <ProtectedRoute requiredArea="crm">
                   <ComercialTarefas />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/comercial/negociacao/:id"
+              element={
+                <ProtectedRoute requiredArea="crm">
+                  <NegociacaoDetalhe />
                 </ProtectedRoute>
               }
             />

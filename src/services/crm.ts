@@ -133,6 +133,56 @@ export interface Negociacao {
   updated: string
 }
 
+export interface Interacao {
+  id: string
+  tipo: string
+  texto: string
+  autor_nome: string
+  when: string
+}
+
+export interface DetalheNegociacao {
+  negociacao: Negociacao & {
+    responsavel: string
+    motivo_perda: string
+    criado_por_nome: string
+  }
+  etapa: {
+    id: string
+    nome: string
+    cor: string
+    dias_alerta: number
+    eh_ganho: boolean
+    eh_perdido: boolean
+  }
+  cliente: {
+    id: string
+    nome: string
+    cidade: string
+    documento: string
+    telefone: string
+    email: string
+  }
+  equipamentos: Array<{
+    id: string
+    code: string
+    name: string
+    type: string
+    location_area: string
+  }>
+  interacoes: Interacao[]
+  tarefas: Array<{
+    id: string
+    titulo: string
+    tipo: string
+    prazo: string
+    concluida: boolean
+    criado_por_nome: string
+  }>
+  os: { id: string; numero: string; data: string; hora: string; status: string } | null
+  aviso?: string
+}
+
 export interface TarefaCrm {
   id: string
   titulo: string
@@ -225,6 +275,30 @@ export const crmService = {
       return { ok: false, erro: corpo.error || 'Não foi possível agendar.' }
     }
     return { ok: true, os: corpo.os as OsAgendada }
+  },
+
+  /** Dossiê completo de uma negociação. */
+  async detalheNegociacao(id: string): Promise<DetalheNegociacao> {
+    const res = await comAuth(`${baseUrl}/backend/v1/crm/negociacoes/${id}`)
+    const corpo = await res.json().catch(() => ({}))
+    if (!res.ok) throw new Error(corpo.error || 'Não foi possível abrir a negociação.')
+    return corpo as DetalheNegociacao
+  },
+
+  /** Registra nota, ligação, e-mail ou visita no histórico. */
+  async registrarInteracao(
+    negociacaoId: string,
+    texto: string,
+    tipo = 'nota',
+  ): Promise<{ ok: boolean; erro?: string }> {
+    const res = await fetch(`${baseUrl}/backend/v1/crm/negociacoes/${negociacaoId}/interacao`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
+      body: JSON.stringify({ texto, tipo }),
+    })
+    const corpo = await res.json().catch(() => ({}))
+    if (!res.ok) return { ok: false, erro: corpo.error || 'Não foi possível registrar.' }
+    return { ok: true }
   },
 
   /** Etapas do funil, na ordem. */
