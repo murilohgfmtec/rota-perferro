@@ -58,9 +58,6 @@ export default function Layout() {
     ...(canView('crm')
       ? [{ to: '/comercial/revendedores', label: 'Revendedores', icon: Building2 }]
       : []),
-    ...(canView('crm')
-      ? [{ to: '/comercial/revendedores', label: 'Revendedores', icon: Building2 }]
-      : []),
     ...(canView('service_orders')
       ? [{ to: '/servicos', label: 'Ordens de Serviço', icon: ClipboardList }]
       : []),
@@ -76,7 +73,12 @@ export default function Layout() {
       ? [{ to: '/configuracoes', label: 'Configurações', icon: Settings }]
       : []),
     // Assistente por último: é apoio, não a tarefa principal do dia.
-    { to: '/assistente', label: 'Assistente Rota', icon: Sparkles },
+    // O nome segue o perfil: quem só vende abre o Comercial, o resto abre Campo.
+    {
+      to: '/assistente',
+      label: isAdmin || isTechnician ? 'Assistente Rota' : 'Assistente Comercial',
+      icon: Sparkles,
+    },
   ]
 
   return (
