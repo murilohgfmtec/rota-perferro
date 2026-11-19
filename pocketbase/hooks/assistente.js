@@ -279,9 +279,21 @@ routerAdd(
     const agent = $ai.agent('assistente-rota')
 
     try {
+      // Título a partir da primeira mensagem.
+      //
+      // Sem isso o agente não nomeia a conversa e a lista vira uma parede de
+      // "Conversa de 19/11 12:13". O SDK só aceita `title` na CRIAÇÃO, então
+      // só passa quando a conversa ainda não existe.
+      let tituloInicial = null
+      if (!body.conversation_id) {
+        const limpo = mensagem.replace(/\s+/g, ' ').trim()
+        tituloInicial = limpo.length > 60 ? limpo.slice(0, 57).trimEnd() + '…' : limpo
+      }
+
       const conv = agent.getOrCreateConversation({
         user_id: userId,
         id: body.conversation_id || null,
+        ...(tituloInicial ? { title: tituloInicial } : {}),
       })
       const iter = agent.chat({
         user_id: userId,
@@ -317,39 +329,90 @@ routerAdd(
 )
 
 /**
- * Diagnóstico: as coleções internas do agente são alcançáveis pelo app?
- * Isso decide se o expurgo automático é possível ou se só o runtime pode
- * apagar conversa. Não altera nada.
+ * Expurgo do histórico — dado pessoal e de cliente não fica para sempre.
+ *
+ * Por que existe: uma conversa pode conter nome, CNPJ, endereço e o que foi
+ * dito sobre o atendimento de um cliente. Guardar isso indefinidamente, sem
+ * finalidade e sem prazo, é passivo de LGPD: ninguém revisa, e num incidente
+ * é justamente o que vaza.
+ *
+ * Regra: conversa parada há mais de RETENCAO_DIAS é apagada junto com as
+ * mensagens. Roda uma vez por dia pelo cron. Não apaga nada recente e nunca
+ * apaga conversa ativa.
  */
-routerAdd(
-  'GET',
-  '/backend/v1/assistente/diag-armazenamento',
-  (e) => {
-    const userId = e.auth?.id
-    if (!userId) return e.unauthorizedError('auth required')
-    if (e.auth.getString('role') !== 'admin') return e.forbiddenError('Apenas admin.')
+routerAdd('POST', '/backend/v1/assistente/expurgar', (e) => {
+  // Admin, ou o cron (que não tem sessão de usuário).
+  const userId = e.auth?.id
+  const viaCron = !userId
+  if (userId && e.auth.getString('role') !== 'admin') {
+    return e.forbiddenError('Apenas admin.')
+  }
+  if (viaCron) {
+    const sentinela = e.request.header.get('X-Cron-Secret') || ''
+    const esperado = $secrets.get('CRON_SECRET') || ''
+    if (!esperado || sentinela !== esperado) {
+      return e.unauthorizedError('auth required')
+    }
+  }
 
-    const nomes = [
+  const RETENCAO_DIAS = 90
+  const corte = new Date(Date.now() - RETENCAO_DIAS * 86400000)
+    .toISOString()
+    .replace('T', ' ')
+    .slice(0, 19)
+
+  let conversasApagadas = 0
+  let mensagensApagadas = 0
+  const erros = []
+
+  // Mensagens órfãs primeiro: se apagar só a conversa, as mensagens ficam.
+  try {
+    const antigas = $app.findRecordsByFilter(
       '_agent_conversations',
-      '_agent_messages',
-      '_agents',
-      '_agent_tools',
-      '_agent_memory_sources',
-    ]
-    const resultado = {}
-    for (let i = 0; i < nomes.length; i++) {
-      const nome = nomes[i]
+      'updated < {:corte}',
+      '',
+      500,
+      0,
+      { corte: corte },
+    )
+    for (let i = 0; i < antigas.length; i++) {
+      const conv = antigas[i]
       try {
-        const col = $app.findCollectionByNameOrId(nome)
-        resultado[nome] = { existe: !!col, total: $app.countRecords(nome), id: col.id }
+        const msgs = $app.findRecordsByFilter(
+          '_agent_messages',
+          'conversation_id = {:cid}',
+          '',
+          1000,
+          0,
+          { cid: conv.id },
+        )
+        for (let j = 0; j < msgs.length; j++) {
+          try {
+            $app.delete(msgs[j])
+            mensagensApagadas++
+          } catch (err) {
+            erros.push('mensagem ' + msgs[j].id + ': ' + String(err))
+          }
+        }
+        $app.delete(conv)
+        conversasApagadas++
       } catch (err) {
-        resultado[nome] = { existe: false, erro: String(err) }
+        erros.push('conversa ' + conv.id + ': ' + String(err))
       }
     }
-    return e.json(200, resultado)
-  },
-  $apis.requireAuth(),
-)
+  } catch (err) {
+    erros.push('busca: ' + String(err))
+  }
+
+  return e.json(200, {
+    ok: true,
+    retencao_dias: RETENCAO_DIAS,
+    corte: corte,
+    conversas_apagadas: conversasApagadas,
+    mensagens_apagadas: mensagensApagadas,
+    erros: erros.slice(0, 10),
+  })
+})
 
 routerAdd(
   'GET',
