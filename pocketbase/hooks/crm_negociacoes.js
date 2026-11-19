@@ -257,8 +257,25 @@ routerAdd(
     reg.set('etapa_id', etapaId)
     reg.set('status', 'aberta')
     reg.set('responsavel_id', responsavelId)
+    // Valor: número, nunca negativo.
+    //
+    // ACHADO PELO TESTE ADVERSÁRIO (19/11/2026): valor -500 era aceito e
+    // gravado como null (o `Number(x) || 0` engolia o negativo), então a
+    // negociação aparecia com valor vazio sem ninguém entender por quê.
+    // Negociação com valor negativo derruba qualquer relatório de previsão.
     if (body.valor !== undefined && body.valor !== '' && body.valor !== null) {
-      reg.set('valor', Number(body.valor) || 0)
+      const v = Number(body.valor)
+      if (isNaN(v) || v < 0) {
+        return e.json(400, {
+          error: 'O valor estimado não pode ser negativo. Recebi: ' + body.valor,
+        })
+      }
+      if (v > 100000000) {
+        return e.json(400, {
+          error: 'Valor acima de R$ 100 milhões. Confira o número digitado.',
+        })
+      }
+      reg.set('valor', v)
     }
     if (body.tipo_servico) reg.set('tipo_servico', String(body.tipo_servico))
     if (body.origem_id) reg.set('origem_id', String(body.origem_id))

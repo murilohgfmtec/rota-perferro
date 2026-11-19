@@ -332,6 +332,39 @@ routerAdd(
     }
     if (!itens.length) return e.json(400, { error: 'O orçamento precisa de pelo menos um item.' })
 
+    // ---------- valores impossíveis ----------
+    //
+    // ACHADO PELO TESTE ADVERSÁRIO (19/11/2026): quantidade -3 com valor -100
+    // gerava total POSITIVO de R$ 300 (menos com menos dá mais), e o orçamento
+    // era salvo. Um erro de digitação virava documento com valor inventado.
+    //
+    // Aqui a conta é feita com o que o usuário DE FATO digitou, e o servidor
+    // recusa o impossível em vez de tentar consertar sozinho: preço negativo
+    // não é decisão do sistema, é erro de quem digitou.
+    for (let i = 0; i < itens.length; i++) {
+      const it = itens[i] || {}
+      const qtd = Number(it.quantidade)
+      const unit = Number(it.valor_unitario)
+      const linha = 'Item ' + (i + 1) + ' ("' + String(it.descricao || '').slice(0, 30) + '"): '
+      if (isNaN(qtd) || qtd <= 0) {
+        return e.json(400, {
+          error: linha + 'a quantidade precisa ser maior que zero. Recebi: ' + it.quantidade,
+        })
+      }
+      if (isNaN(unit) || unit < 0) {
+        return e.json(400, {
+          error: linha + 'o valor unitário não pode ser negativo. Recebi: ' + it.valor_unitario,
+        })
+      }
+      // Trava de sanidade: 1 milhão por item é muito acima de qualquer
+      // climatizador; acima disso é dedo escorregado no teclado.
+      if (unit > 1000000) {
+        return e.json(400, {
+          error: linha + 'o valor unitário passou de R$ 1.000.000,00. Confira o valor digitado.',
+        })
+      }
+    }
+
     const col = $app.findCollectionByNameOrId('crm_propostas')
 
     // Reaproveita o rascunho SÓ se ele for do mesmo modo (revendedor x interno).
