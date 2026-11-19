@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-19T13:42:24.073Z",
+  "generatedAt": "2026-11-19T13:43:13.050Z",
   "collections": [
     {
       "name": "users",
@@ -381,8 +381,8 @@
       "name": "stock_items",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != ''",
-        "view": "@request.auth.id != ''",
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.role = 'technician' || @request.auth.permissions.stock.view = true)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.role = 'technician' || @request.auth.permissions.stock.view = true)",
         "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.stock.create = true)",
         "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.stock.edit = true)",
         "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.stock.delete = true)"
@@ -467,8 +467,8 @@
       "name": "service_orders",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || technician_id = @request.auth.id || @request.auth.permissions.service_orders.view = true)",
-        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || technician_id = @request.auth.id || @request.auth.permissions.service_orders.view = true)",
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.role = 'technician' && technician_id = @request.auth.id || @request.auth.permissions.service_orders.view = true)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.role = 'technician' && technician_id = @request.auth.id || @request.auth.permissions.service_orders.view = true)",
         "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.create = true)",
         "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || technician_id = @request.auth.id || @request.auth.permissions.service_orders.edit = true)",
         "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.delete = true)"
@@ -615,8 +615,8 @@
       "name": "service_reports",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.view = true || service_order_id.technician_id = @request.auth.id)",
-        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.view = true || service_order_id.technician_id = @request.auth.id)",
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.view = true)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.view = true)",
         "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.edit = true || service_order_id.technician_id = @request.auth.id)",
         "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.edit = true || service_order_id.technician_id = @request.auth.id)",
         "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.delete = true)"
