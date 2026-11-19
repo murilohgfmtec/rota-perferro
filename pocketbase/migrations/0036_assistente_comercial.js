@@ -136,9 +136,13 @@ migrate(
         { collection: 'bling_pedidos', perms: { list: true, read: true } },
         { collection: 'users', perms: { list: true, read: true } },
       ],
-      // Cada fonte de memória é `{ payload: { text } }` — `{type, text}` é
-      // recusado com "memory[0].payload must be an object".
-      memory: [{ payload: { text: memoriaNegocio } }, { payload: { text: memoriaProblemas } }],
+      // A fonte de memória exige AS DUAS coisas: `type` e `payload.text`.
+      // Sem `type` → "memory[0].type is required".
+      // Sem `payload` → "memory[0].payload must be an object".
+      memory: [
+        { type: 'text', payload: { text: memoriaNegocio } },
+        { type: 'text', payload: { text: memoriaProblemas } },
+      ],
     })
   },
   (app) => {
