@@ -153,11 +153,28 @@ routerAdd(
       if (catId) {
         try {
           const ci = $app.findRecordById('catalog_items', catId)
-          const arquivos = ci.getString('fotos')
-          if (!foto && arquivos) {
-            // Campo file pode ter mais de um; usa o primeiro.
-            const primeiro = String(arquivos).split(',')[0].trim()
-            foto = '/api/files/' + ci.collection().id + '/' + ci.id + '/' + primeiro
+          // Campo `file` não sai em getString: precisa de getStringSlice, que
+          // devolve a lista de nomes de arquivo.
+          let nomes = []
+          try {
+            const viaSlice = ci.getStringSlice('fotos')
+            if (viaSlice && viaSlice.length) nomes = viaSlice
+          } catch (_) {}
+          if (!nomes.length) {
+            const brutoArquivo = ci.getString('fotos')
+            if (brutoArquivo) nomes = String(brutoArquivo).split(',')
+          }
+          if (!foto && nomes.length) {
+            const primeiro = String(nomes[0]).trim()
+            if (primeiro) {
+              foto =
+                '/api/files/' +
+                ci.collection().id +
+                '/' +
+                ci.id +
+                '/' +
+                encodeURIComponent(primeiro)
+            }
           }
           if (!especificacoes) especificacoes = ci.getString('especificacoes')
           if (!descricao) descricao = ci.getString('description')
@@ -263,18 +280,27 @@ routerAdd(
 
     const col = $app.findCollectionByNameOrId('crm_propostas')
 
-    // Atualiza a proposta da negociação se já existir uma em rascunho; senão cria.
+    // Reaproveita o rascunho SÓ se ele for do mesmo modo (revendedor x interno).
+    // Sem isso, salvar um orçamento interno depois de um de revendedor herdava
+    // a logo e os dados do revendedor — o documento sairia com a marca errada.
+    const revendedorPedido = String(body.revendedor_id || '')
     let prop = null
     try {
       const existentes = $app.findRecordsByFilter(
         'crm_propostas',
         'negociacao_id = {:n} && status = {:s}',
         '',
-        1,
+        20,
         0,
         { n: negociacaoId, s: 'rascunho' },
       )
-      if (existentes.length) prop = existentes[0]
+      for (let i = 0; i < existentes.length; i++) {
+        const revDoRascunho = existentes[i].getString('revendedor_id')
+        if ((revDoRascunho || '') === revendedorPedido) {
+          prop = existentes[i]
+          break
+        }
+      }
     } catch (_) {}
     if (!prop) prop = new Record(col)
 
@@ -311,8 +337,20 @@ routerAdd(
       prop.set('representante_telefone', String(body.representante_telefone))
     }
     if (body.representante_email) prop.set('representante_email', String(body.representante_email))
-    // Revendedor é OPCIONAL: vazio significa orçamento interno.
-    if (body.revendedor_id) prop.set('revendedor_id', String(body.revendedor_id))
+    // Revendedor é OPCIONAL: vazio significa orçamento interno, e nesse caso o
+    // campo é LIMPO (não herda o do rascunho anterior).
+    prop.set('revendedor_id', revendedorPedido)
+    if (!revendedorPedido) {
+      // Sem revendedor, o representante é quem vendeu pela Perferro.
+      const respId = neg.getString('responsavel_id')
+      if (respId && !body.representante_nome) {
+        try {
+          const u = $app.findRecordById('users', respId)
+          prop.set('representante_nome', u.getString('name'))
+          prop.set('representante_telefone', u.getString('phone'))
+        } catch (_) {}
+      }
+    }
 
     try {
       $app.save(prop)
