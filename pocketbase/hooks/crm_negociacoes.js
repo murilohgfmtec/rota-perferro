@@ -77,7 +77,10 @@ routerAdd(
     let regs = []
     let falhaListagem = ''
     try {
-      regs = $app.findRecordsByFilter('crm_negociacoes', filtro, '-updated', 300, 0, params)
+      // `-updated` é recusado ("invalid sort field"): os campos de data
+      // automática não entram nessa ordenação. `-created` funciona e a tela
+      // reordena por última interação, que é o que importa no Kanban.
+      regs = $app.findRecordsByFilter('crm_negociacoes', filtro, '-created', 300, 0, params)
     } catch (err) {
       falhaListagem = String(err)
       regs = []
