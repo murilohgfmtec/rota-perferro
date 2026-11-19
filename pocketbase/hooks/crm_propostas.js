@@ -356,6 +356,13 @@ routerAdd(
           error: linha + 'o valor unitário não pode ser negativo. Recebi: ' + it.valor_unitario,
         })
       }
+      // Descrição vazia vira "Item" no documento final — o cliente recebe um
+      // orçamento com "Item 1, Item 2" e não sabe o que está comprando.
+      if (!String(it.descricao || '').trim()) {
+        return e.json(400, {
+          error: linha + 'escreva a descrição do que está sendo vendido.',
+        })
+      }
       // Trava de sanidade: 1 milhão por item é muito acima de qualquer
       // climatizador; acima disso é dedo escorregado no teclado.
       if (unit > 1000000) {
