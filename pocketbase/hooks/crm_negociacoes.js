@@ -38,7 +38,10 @@ routerAdd(
     const responsavelQ = q.get('responsavel') || ''
     const busca = (q.get('q') || '').trim()
 
-    const verTudo = podeVerTudo(e)
+    // Toda lógica dentro do callback: o JSVM do PocketBase executa cada
+    // callback em outro VM, então função declarada no topo do arquivo não é
+    // visível aqui (ReferenceError em tempo de execução).
+    const verTudo = role === 'admin' || e.auth.getBool('permissions', 'crm', 'view') === true
     // Vendedor vê as dele; quem não é do comercial não vê negociação.
     if (!verTudo && role !== 'sales' && role !== 'technician') {
       return e.forbiddenError('Sem acesso ao comercial.')
