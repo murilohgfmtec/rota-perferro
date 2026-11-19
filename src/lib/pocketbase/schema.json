@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-18T21:13:05.956Z",
+  "generatedAt": "2026-11-19T13:41:20.798Z",
   "collections": [
     {
       "name": "users",
@@ -29,21 +29,29 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "role",
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["admin", "technician"]
+          "selectValues": [
+            "admin",
+            "technician"
+          ]
         },
         {
           "name": "vehicle",
@@ -157,17 +165,24 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
-      "indexes": ["CREATE INDEX idx_clients_name ON clients (name)"]
+      "indexes": [
+        "CREATE INDEX idx_clients_name ON clients (name)"
+      ]
     },
     {
       "name": "catalog_items",
@@ -191,7 +206,11 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["product", "part", "service"]
+          "selectValues": [
+            "product",
+            "part",
+            "service"
+          ]
         },
         {
           "name": "unit",
@@ -228,14 +247,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "active",
@@ -332,14 +356,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -370,7 +399,10 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["team", "technician"]
+          "selectValues": [
+            "team",
+            "technician"
+          ]
         },
         {
           "name": "team_name",
@@ -408,14 +440,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -486,7 +523,12 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["low", "medium", "high", "urgent"]
+          "selectValues": [
+            "low",
+            "medium",
+            "high",
+            "urgent"
+          ]
         },
         {
           "name": "description",
@@ -505,28 +547,46 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "service_type",
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["preventive", "corrective", "installation", "inspection", "preventiva"]
+          "selectValues": [
+            "preventive",
+            "corrective",
+            "installation",
+            "inspection",
+            "preventiva"
+          ]
         },
         {
           "name": "status",
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["open", "in_progress", "finished", "canceled", "delayed", "paused"]
+          "selectValues": [
+            "open",
+            "in_progress",
+            "finished",
+            "canceled",
+            "delayed",
+            "paused"
+          ]
         },
         {
           "name": "equipment_ids",
@@ -640,14 +700,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "equipment_sections",
@@ -668,7 +733,9 @@
           "system": false
         }
       ],
-      "indexes": ["CREATE INDEX idx_report_so ON service_reports (service_order_id)"]
+      "indexes": [
+        "CREATE INDEX idx_report_so ON service_reports (service_order_id)"
+      ]
     },
     {
       "name": "questionnaire_templates",
@@ -717,14 +784,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "target",
@@ -739,7 +811,9 @@
           "system": false
         }
       ],
-      "indexes": ["CREATE INDEX idx_qt_service_type ON questionnaire_templates (service_type)"]
+      "indexes": [
+        "CREATE INDEX idx_qt_service_type ON questionnaire_templates (service_type)"
+      ]
     },
     {
       "name": "bling_config",
@@ -813,7 +887,9 @@
           "system": false
         }
       ],
-      "indexes": ["CREATE UNIQUE INDEX idx_bling_config_chave ON bling_config (chave)"]
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_bling_config_chave ON bling_config (chave)"
+      ]
     },
     {
       "name": "bling_pedidos",
@@ -963,6 +1039,596 @@
         "CREATE UNIQUE INDEX idx_bling_pedido_id ON bling_pedidos (bling_id)",
         "CREATE INDEX idx_bling_pedido_numero ON bling_pedidos (numero)",
         "CREATE INDEX idx_bling_pedido_contato ON bling_pedidos (contato_id)"
+      ]
+    },
+    {
+      "name": "crm_etapas",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.role = 'admin'",
+        "update": "@request.auth.role = 'admin'",
+        "delete": "@request.auth.role = 'admin'"
+      },
+      "fields": [
+        {
+          "name": "nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "ordem",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "cor",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "probabilidade",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "dias_alerta",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "eh_ganho",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "eh_perdido",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_crm_etapas_ordem ON crm_etapas (ordem)"
+      ]
+    },
+    {
+      "name": "crm_origens",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.role = 'admin'",
+        "update": "@request.auth.role = 'admin'",
+        "delete": "@request.auth.role = 'admin'"
+      },
+      "fields": [
+        {
+          "name": "nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_crm_origens_nome ON crm_origens (nome)"
+      ]
+    },
+    {
+      "name": "crm_motivos_perda",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.role = 'admin'",
+        "update": "@request.auth.role = 'admin'",
+        "delete": "@request.auth.role = 'admin'"
+      },
+      "fields": [
+        {
+          "name": "nome",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_crm_motivos_nome ON crm_motivos_perda (nome)"
+      ]
+    },
+    {
+      "name": "crm_negociacoes",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.view = true)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.view = true)",
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.create = true)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.edit = true)",
+        "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.delete = true)"
+      },
+      "fields": [
+        {
+          "name": "titulo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "client_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "clients"
+        },
+        {
+          "name": "etapa_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "crm_etapas"
+        },
+        {
+          "name": "origem_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "crm_origens"
+        },
+        {
+          "name": "motivo_perda_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "crm_motivos_perda"
+        },
+        {
+          "name": "responsavel_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "aberta",
+            "ganha",
+            "perdida"
+          ]
+        },
+        {
+          "name": "tipo_servico",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "preventiva",
+            "corretiva",
+            "instalacao",
+            "laudo",
+            "peca",
+            "contrato"
+          ]
+        },
+        {
+          "name": "contato_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "contato_telefone",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "previsao_fechamento",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ultima_interacao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "os_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "service_orders"
+        },
+        {
+          "name": "pedido_bling",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "motivo_perda_texto",
+          "type": "text",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_crm_neg_etapa ON crm_negociacoes (etapa_id)",
+        "CREATE INDEX idx_crm_neg_client ON crm_negociacoes (client_id)",
+        "CREATE INDEX idx_crm_neg_resp ON crm_negociacoes (responsavel_id)",
+        "CREATE INDEX idx_crm_neg_status ON crm_negociacoes (status)"
+      ]
+    },
+    {
+      "name": "crm_negociacao_equipamentos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.create = true)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.edit = true)",
+        "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.edit = true)"
+      },
+      "fields": [
+        {
+          "name": "negociacao_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "crm_negociacoes"
+        },
+        {
+          "name": "equipment_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "equipments"
+        },
+        {
+          "name": "descricao",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "quantidade",
+          "type": "number",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_crm_negequip_neg ON crm_negociacao_equipamentos (negociacao_id)"
+      ]
+    },
+    {
+      "name": "crm_interacoes",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != ''",
+        "view": "@request.auth.id != ''",
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.create = true)",
+        "update": "@request.auth.role = 'admin'",
+        "delete": "@request.auth.role = 'admin'"
+      },
+      "fields": [
+        {
+          "name": "negociacao_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "crm_negociacoes"
+        },
+        {
+          "name": "tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "nota",
+            "ligacao",
+            "email",
+            "whatsapp",
+            "visita",
+            "etapa",
+            "proposta",
+            "os"
+          ]
+        },
+        {
+          "name": "texto",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "autor_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "autor_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_crm_inter_neg ON crm_interacoes (negociacao_id)"
+      ]
+    },
+    {
+      "name": "crm_tarefas",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.view = true)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.view = true)",
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.create = true)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.edit = true)",
+        "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.edit = true)"
+      },
+      "fields": [
+        {
+          "name": "negociacao_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "crm_negociacoes"
+        },
+        {
+          "name": "client_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "clients"
+        },
+        {
+          "name": "titulo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "tipo",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "ligacao",
+            "visita",
+            "email",
+            "whatsapp",
+            "outro"
+          ]
+        },
+        {
+          "name": "prazo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "responsavel_id",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "concluida_em",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_crm_tarefa_prazo ON crm_tarefas (prazo)",
+        "CREATE INDEX idx_crm_tarefa_resp ON crm_tarefas (responsavel_id)"
+      ]
+    },
+    {
+      "name": "crm_propostas",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.view = true)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.view = true)",
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.create = true)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.edit = true)",
+        "delete": "@request.auth.role = 'admin'"
+      },
+      "fields": [
+        {
+          "name": "negociacao_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "crm_negociacoes"
+        },
+        {
+          "name": "numero",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "itens",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "valor_total",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "validade",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "status",
+          "type": "select",
+          "required": false,
+          "system": false,
+          "selectValues": [
+            "rascunho",
+            "enviada",
+            "aceita",
+            "recusada"
+          ]
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "enviada_em",
+          "type": "text",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_crm_proposta_numero ON crm_propostas (numero)"
+      ]
+    },
+    {
+      "name": "crm_contratos",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.view = true)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.view = true)",
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.create = true)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.edit = true)",
+        "delete": "@request.auth.role = 'admin'"
+      },
+      "fields": [
+        {
+          "name": "client_id",
+          "type": "relation",
+          "required": true,
+          "system": false,
+          "collectionRef": "clients"
+        },
+        {
+          "name": "nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "periodicidade_meses",
+          "type": "number",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "valor",
+          "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "equipamentos",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "inicio",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "fim",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "proxima_visita",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "ativo",
+          "type": "bool",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": [
+        "CREATE INDEX idx_crm_contrato_client ON crm_contratos (client_id)",
+        "CREATE INDEX idx_crm_contrato_prox ON crm_contratos (proxima_visita)"
       ]
     }
   ]

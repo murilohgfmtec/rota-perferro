@@ -22,7 +22,7 @@
 migrate(
   (app) => {
     // ---------- funil e etapas ----------
-    const etapas = new collection.Collection({
+    const etapas = new Collection({
       name: 'crm_etapas',
       type: 'base',
       listRule: "@request.auth.id != ''",
@@ -46,7 +46,7 @@ migrate(
     app.save(etapas)
 
     // ---------- origens e motivos de perda ----------
-    const origens = new collection.Collection({
+    const origens = new Collection({
       name: 'crm_origens',
       type: 'base',
       listRule: "@request.auth.id != ''",
@@ -62,7 +62,7 @@ migrate(
     })
     app.save(origens)
 
-    const motivos = new collection.Collection({
+    const motivos = new Collection({
       name: 'crm_motivos_perda',
       type: 'base',
       listRule: "@request.auth.id != ''",
@@ -79,7 +79,7 @@ migrate(
     app.save(motivos)
 
     // ---------- negociações ----------
-    const negociacoes = new collection.Collection({
+    const negociacoes = new Collection({
       name: 'crm_negociacoes',
       type: 'base',
       // Vendedor vê as dele; admin e quem tem crm.view vê todas.
@@ -132,7 +132,7 @@ migrate(
     app.save(negociacoes)
 
     // ---------- equipamentos da negociação (o diferencial) ----------
-    const negEquip = new collection.Collection({
+    const negEquip = new Collection({
       name: 'crm_negociacao_equipamentos',
       type: 'base',
       listRule: "@request.auth.id != ''",
@@ -166,7 +166,7 @@ migrate(
     app.save(negEquip)
 
     // ---------- interações (histórico) ----------
-    const interacoes = new collection.Collection({
+    const interacoes = new Collection({
       name: 'crm_interacoes',
       type: 'base',
       listRule: "@request.auth.id != ''",
@@ -198,7 +198,7 @@ migrate(
     app.save(interacoes)
 
     // ---------- tarefas ----------
-    const tarefas = new collection.Collection({
+    const tarefas = new Collection({
       name: 'crm_tarefas',
       type: 'base',
       listRule:
@@ -245,7 +245,7 @@ migrate(
     app.save(tarefas)
 
     // ---------- propostas ----------
-    const propostas = new collection.Collection({
+    const propostas = new Collection({
       name: 'crm_propostas',
       type: 'base',
       listRule:
@@ -284,7 +284,7 @@ migrate(
     app.save(propostas)
 
     // ---------- contratos recorrentes ----------
-    const contratos = new collection.Collection({
+    const contratos = new Collection({
       name: 'crm_contratos',
       type: 'base',
       listRule:
