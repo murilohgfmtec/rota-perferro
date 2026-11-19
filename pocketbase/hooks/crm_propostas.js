@@ -1,0 +1,305 @@
+/// <reference path="../pb_data/types.d.ts" />
+
+/**
+ * Orçamento (proposta) — montar, salvar e emitir.
+ *
+ * O documento tem DOIS modos, e o mesmo código serve para os dois:
+ *
+ *   REVENDEDOR: logo da Perferro + logo do revendedor, e os dados do
+ *               representante de quem atendeu.
+ *   INTERNO:    só a logo da Perferro.
+ *
+ * O modo é decidido pelo campo `revendedor_id` da proposta — não por uma tela
+ * diferente. Isso evita duas telas para manter e dois PDFs para consertar.
+ *
+ * FOTOS
+ *  - cada item do orçamento carrega a foto do MODELO, vinda do cadastro do
+ *    catálogo (`catalog_items.fotos`). O vendedor não procura arquivo.
+ *  - o vendedor ainda pode anexar projeto, simulação 3D, planta ou memorial
+ *    (`crm_propostas.anexos`), que entram como página de anexo no PDF.
+ *
+ * Rotas:
+ *   GET  /backend/v1/crm/propostas/{id}/dados   — tudo que o PDF precisa
+ *   POST /backend/v1/crm/propostas              — cria ou atualiza a proposta
+ */
+
+routerAdd(
+  'GET',
+  '/backend/v1/crm/propostas/{id}/dados',
+  (e) => {
+    const userId = e.auth?.id
+    if (!userId) return e.unauthorizedError('auth required')
+
+    const id = e.request.pathValue('id')
+    let prop = null
+    try {
+      prop = $app.findRecordById('crm_propostas', id)
+    } catch (_) {
+      return e.json(404, { error: 'Orçamento não encontrado.' })
+    }
+
+    // Permissão: quem vê a negociação vê o orçamento dela.
+    const negId = prop.getString('negociacao_id')
+    let neg = null
+    try {
+      neg = $app.findRecordById('crm_negociacoes', negId)
+    } catch (_) {
+      return e.json(404, { error: 'A negociação deste orçamento não existe mais.' })
+    }
+    const role = e.auth.getString('role')
+    const verTudo = role === 'admin' || e.auth.getBool('permissions', 'crm', 'view') === true
+    const dono = neg.getString('responsavel_id') === userId
+    if (!verTudo && !dono) {
+      return e.forbiddenError('Você só vê os orçamentos que pode acompanhar.')
+    }
+
+    // ---------- cliente ----------
+    const clienteId = neg.getString('client_id')
+    let cliente = { nome: '', documento: '', endereco: '', cidade: '', telefone: '', email: '' }
+    if (clienteId) {
+      try {
+        const c = $app.findRecordById('clients', clienteId)
+        cliente = {
+          nome: c.getString('name'),
+          documento: c.getString('document'),
+          endereco: c.getString('address'),
+          cidade: [c.getString('city'), c.getString('state')].filter(Boolean).join(' / '),
+          telefone: c.getString('phone'),
+          email: c.getString('email'),
+        }
+      } catch (_) {}
+    }
+
+    // ---------- revendedor (opcional) ----------
+    // Sem revendedor, o orçamento é interno: só a marca Perferro.
+    const revId = prop.getString('revendedor_id')
+    let revendedor = null
+    if (revId) {
+      try {
+        const r = $app.findRecordById('crm_revendedores', revId)
+        revendedor = {
+          id: r.id,
+          nome: r.getString('nome'),
+          razao_social: r.getString('razao_social'),
+          cnpj: r.getString('cnpj'),
+          telefone: r.getString('telefone'),
+          email: r.getString('email'),
+          cidade: r.getString('cidade'),
+          logo: r.getString('logo')
+            ? '/api/files/' + r.collection().id + '/' + r.id + '/' + r.getString('logo')
+            : '',
+          // Representante: o cadastrado no revendedor serve de padrão; o da
+          // proposta sobrepõe quando o vendedor preencheu.
+          representante: r.getString('representante'),
+          representante_telefone: r.getString('representante_telefone'),
+          representante_email: r.getString('representante_email'),
+        }
+      } catch (_) {}
+    }
+
+    const representante = {
+      nome: prop.getString('representante_nome') || (revendedor ? revendedor.representante : ''),
+      telefone:
+        prop.getString('representante_telefone') ||
+        (revendedor ? revendedor.representante_telefone : ''),
+      email:
+        prop.getString('representante_email') || (revendedor ? revendedor.representante_email : ''),
+    }
+    // Se ninguém preencheu, usa quem criou a negociação.
+    if (!representante.nome) {
+      const respId = neg.getString('responsavel_id')
+      if (respId) {
+        try {
+          const u = $app.findRecordById('users', respId)
+          representante.nome = u.getString('name')
+          representante.telefone = u.getString('phone')
+        } catch (_) {}
+      }
+    }
+
+    // ---------- itens com foto do modelo ----------
+    // O item guarda `catalog_item_id` quando veio do catálogo. A foto vem do
+    // cadastro, não do orçamento: assim atualizar a foto do modelo atualiza
+    // todos os orçamentos futuros.
+    let itens = []
+    try {
+      const bruto = prop.get('itens')
+      if (Array.isArray(bruto)) itens = bruto
+      else if (typeof bruto === 'string' && bruto) itens = JSON.parse(bruto)
+    } catch (_) {
+      itens = []
+    }
+
+    const itensFinais = []
+    for (let i = 0; i < itens.length; i++) {
+      const it = itens[i] || {}
+      let foto = it.foto_url || ''
+      let especificacoes = it.especificacoes || ''
+      let descricao = it.descricao || ''
+
+      const catId = it.catalog_item_id || ''
+      if (catId) {
+        try {
+          const ci = $app.findRecordById('catalog_items', catId)
+          const arquivos = ci.getString('fotos')
+          if (!foto && arquivos) {
+            // Campo file pode ter mais de um; usa o primeiro.
+            const primeiro = String(arquivos).split(',')[0].trim()
+            foto = '/api/files/' + ci.collection().id + '/' + ci.id + '/' + primeiro
+          }
+          if (!especificacoes) especificacoes = ci.getString('especificacoes')
+          if (!descricao) descricao = ci.getString('description')
+        } catch (_) {}
+      }
+
+      itensFinais.push({
+        descricao: it.descricao || descricao || it.nome || 'Item',
+        quantidade: Number(it.quantidade || 1),
+        valor_unitario: Number(it.valor_unitario || it.valor || 0),
+        total: Number(it.quantidade || 1) * Number(it.valor_unitario || it.valor || 0),
+        foto: foto,
+        especificacoes: especificacoes,
+        observacao: it.observacao || '',
+      })
+    }
+
+    // ---------- anexos do vendedor ----------
+    const anexos = []
+    const arquivosAnexo = prop.getString('anexos')
+    if (arquivosAnexo) {
+      const lista = String(arquivosAnexo).split(',')
+      for (let i = 0; i < lista.length; i++) {
+        const nome = lista[i].trim()
+        if (!nome) continue
+        anexos.push({
+          nome: nome,
+          url: '/api/files/' + prop.collection().id + '/' + prop.id + '/' + nome,
+        })
+      }
+    }
+
+    const total = itensFinais.reduce(function (s, it) {
+      return s + it.total
+    }, 0)
+
+    return e.json(200, {
+      proposta: {
+        id: prop.id,
+        numero: prop.getString('numero'),
+        validade: prop.getString('validade'),
+        status: prop.getString('status'),
+        condicoes: prop.getString('condicoes'),
+        observacoes: prop.getString('observacoes'),
+        // 'revendedor' ou 'interno': é a tela que decide qual cabeçalho montar.
+        modo: revendedor ? 'revendedor' : 'interno',
+        total: total,
+      },
+      cliente: cliente,
+      revendedor: revendedor,
+      representante: representante,
+      negociacao: {
+        id: neg.id,
+        titulo: neg.getString('titulo'),
+        tipo_servico: neg.getString('tipo_servico'),
+      },
+      itens: itensFinais,
+      anexos: anexos,
+    })
+  },
+  $apis.requireAuth(),
+)
+
+routerAdd(
+  'POST',
+  '/backend/v1/crm/propostas',
+  (e) => {
+    const userId = e.auth?.id
+    if (!userId) return e.unauthorizedError('auth required')
+
+    const role = e.auth.getString('role')
+    const pode =
+      role === 'admin' ||
+      role === 'sales' ||
+      e.auth.getBool('permissions', 'crm', 'create') === true
+    if (!pode) return e.forbiddenError('Seu perfil não cria orçamento.')
+
+    const body = e.requestInfo().body || {}
+    const negociacaoId = String(body.negociacao_id || '')
+    if (!negociacaoId) return e.json(400, { error: 'Informe a negociação.' })
+
+    let neg = null
+    try {
+      neg = $app.findRecordById('crm_negociacoes', negociacaoId)
+    } catch (_) {
+      return e.json(400, { error: 'Negociação não encontrada.' })
+    }
+
+    const itens = Array.isArray(body.itens) ? body.itens : []
+    if (!itens.length) return e.json(400, { error: 'O orçamento precisa de pelo menos um item.' })
+
+    const col = $app.findCollectionByNameOrId('crm_propostas')
+
+    // Atualiza a proposta da negociação se já existir uma em rascunho; senão cria.
+    let prop = null
+    try {
+      const existentes = $app.findRecordsByFilter(
+        'crm_propostas',
+        'negociacao_id = {:n} && status = {:s}',
+        '',
+        1,
+        0,
+        { n: negociacaoId, s: 'rascunho' },
+      )
+      if (existentes.length) prop = existentes[0]
+    } catch (_) {}
+    if (!prop) prop = new Record(col)
+
+    if (!prop.getString('numero')) {
+      const ano = new Date().getFullYear()
+      let numero = ''
+      for (let t = 0; t < 12; t++) {
+        const cand = 'ORC-' + ano + '-' + Math.floor(1000 + Math.random() * 9000)
+        let existe = null
+        try {
+          existe = $app.findFirstRecordByFilter('crm_propostas', 'numero = {:n}', { n: cand })
+        } catch (_) {}
+        if (!existe) {
+          numero = cand
+          break
+        }
+      }
+      prop.set('numero', numero || 'ORC-' + ano + '-' + String(Date.now()).slice(-4))
+    }
+
+    const total = itens.reduce(function (s, it) {
+      return s + Number(it.quantidade || 1) * Number(it.valor_unitario || 0)
+    }, 0)
+
+    prop.set('negociacao_id', negociacaoId)
+    prop.set('itens', itens)
+    prop.set('valor_total', total)
+    prop.set('status', 'rascunho')
+    if (body.validade) prop.set('validade', String(body.validade))
+    if (body.condicoes) prop.set('condicoes', String(body.condicoes))
+    if (body.observacoes) prop.set('observacoes', String(body.observacoes))
+    if (body.representante_nome) prop.set('representante_nome', String(body.representante_nome))
+    if (body.representante_telefone) {
+      prop.set('representante_telefone', String(body.representante_telefone))
+    }
+    if (body.representante_email) prop.set('representante_email', String(body.representante_email))
+    // Revendedor é OPCIONAL: vazio significa orçamento interno.
+    if (body.revendedor_id) prop.set('revendedor_id', String(body.revendedor_id))
+
+    try {
+      $app.save(prop)
+    } catch (err) {
+      return e.json(400, { error: 'Não foi possível salvar o orçamento: ' + String(err) })
+    }
+
+    return e.json(200, {
+      ok: true,
+      proposta: { id: prop.id, numero: prop.getString('numero'), total: total },
+    })
+  },
+  $apis.requireAuth(),
+)
