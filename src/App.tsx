@@ -22,6 +22,7 @@ import Assistente from './pages/Assistente'
 import ComercialAgenda from './pages/comercial/ComercialAgenda'
 import ComercialAgendarOs from './pages/comercial/AgendarOs'
 import ComercialFunil from './pages/comercial/ComercialFunil'
+import ComercialTarefas from './pages/comercial/ComercialTarefas'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 
@@ -117,6 +118,14 @@ const App = () => (
               element={
                 <ProtectedRoute requiredArea="crm">
                   <ComercialFunil />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/comercial/tarefas"
+              element={
+                <ProtectedRoute requiredArea="crm">
+                  <ComercialTarefas />
                 </ProtectedRoute>
               }
             />

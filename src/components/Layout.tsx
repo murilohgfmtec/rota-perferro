@@ -17,6 +17,7 @@ import {
   Sparkles,
   TrendingUp,
   Filter,
+  CheckSquare,
 } from 'lucide-react'
 import { useState } from 'react'
 import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
@@ -52,6 +53,7 @@ export default function Layout() {
       ? [{ to: '/comercial', label: 'Agenda Comercial', icon: TrendingUp }]
       : []),
     ...(canView('crm') ? [{ to: '/comercial/funil', label: 'Funil de Vendas', icon: Filter }] : []),
+    ...(canView('crm') ? [{ to: '/comercial/tarefas', label: 'Tarefas', icon: CheckSquare }] : []),
     ...(canView('service_orders')
       ? [{ to: '/servicos', label: 'Ordens de Serviço', icon: ClipboardList }]
       : []),
