@@ -332,7 +332,7 @@ export default function AgendarOs() {
                     size="sm"
                     variant="outline"
                     onClick={() => navigate(`/clientes/${clienteId}`)}
-                    className="border-amber-500/40 text-amber-200 text-[10px] h-7"
+                    className="border-amber-500/40 text-amber-200 text-xs h-9 min-h-[36px] px-3"
                   >
                     Cadastrar o aparelho no cliente
                   </Button>
@@ -488,7 +488,7 @@ export default function AgendarOs() {
                   size="sm"
                   onClick={() => enviar(true)}
                   disabled={enviando}
-                  className="bg-rose-600 hover:bg-rose-500 text-white text-[10px] h-7"
+                  className="bg-rose-600 hover:bg-rose-500 text-white text-xs h-9 min-h-[36px] px-3"
                 >
                   Sim, agendar no mesmo horário
                 </Button>
@@ -496,7 +496,7 @@ export default function AgendarOs() {
                   size="sm"
                   variant="ghost"
                   onClick={() => setConflito(null)}
-                  className="text-slate-400 text-[10px] h-7"
+                  className="text-slate-400 text-xs h-9 min-h-[36px] px-3"
                 >
                   Escolher outro horário
                 </Button>

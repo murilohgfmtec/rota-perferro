@@ -556,7 +556,7 @@ export default function Settings() {
                         variant="ghost"
                         size="sm"
                         onClick={() => handleToggleActive(t)}
-                        className="text-[11px] text-slate-300 hover:text-white h-8"
+                        className="text-[11px] text-slate-300 hover:text-white h-9 min-h-[36px] px-2"
                       >
                         {t.active !== false ? 'Desativar' : 'Ativar'}
                       </Button>
