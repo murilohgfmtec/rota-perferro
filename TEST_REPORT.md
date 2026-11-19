@@ -792,6 +792,48 @@ Testado com uma OS **finalizada no mesmo mês** para comparação lado a lado: o
 
 ---
 
+## 15.15 Rodada completa de testes — pós 0.0.153 (2026-11-19)
+
+Executada **contra produção** (`gestao-de-campo-8fdb1.goskip.app`, versão 0.0.153). Três suítes + navegação real:
+
+| Suíte                                            | Resultado           |
+| ------------------------------------------------ | ------------------- |
+| API (`qa-rota-perferro.py`)                      | **45/45**, 0 falhas |
+| Interface 390×844 (`qa-ui-rota-perferro.py`)     | **12/12**, 0 falhas |
+| Recursos novos (`qa-novos-recursos.py`)          | **43/43**, 0 falhas |
+| Navegação por telas e botões (`qa-navegacao.py`) | **17/17**, 0 falhas |
+| **Total**                                        | **117/117**         |
+
+### Cobertura nova (recursos de nov/2026)
+
+`qa-novos-recursos.py` cobre o que não existia na rodada anterior:
+
+- **Frontend**: 6 rotas, manifest, service worker (exclusão de `/api` e `/backend` do cache), favicon.
+- **Feriados**: nomes no bundle publicado (5/5) e presença da hachura (`repeating-linear-gradient`).
+- **Bling**: status autorizado, `redirect_uri` no backend correto, 20 pedidos em cache, autoteste de cifra (32 bytes, gravação e leitura OK), lista e detalhe de pedido com cliente/documento/itens, e **as 3 rotas exigindo login** (401 sem token).
+- **Assistente**: conversas como lista, títulos preenchidos, mensagens como lista, chat em streaming com `X-Conversation-Id`, rota exigindo login.
+- **Permissões**: cria técnico temporário, confirma que ele **não vê** conversas do admin (0) e **não cria OS** (400), e remove o técnico ao final.
+- **Dados**: contagem mínima das 5 coleções principais.
+
+`qa-navegacao.py` abre as 9 telas do menu capturando erro de console e tela vazia, clica nos botões de visão do calendário (Mês/Semana/Dia), confere os 5 filtros por tipo em Clientes, o aviso de feriado na nova OS e o histórico do assistente com a retomada ao sair e voltar.
+
+### Defeitos da própria suíte corrigidos nesta rodada
+
+Registrados porque voltam a acontecer se ninguém souber:
+
+1. **`BASE_URL` já existe no ambiente** apontando para `maestro.adapta.one`. A suíte nova usava esse nome e batia no alvo errado — todas as rotas "falhavam" com 200. Renomeado para `QA_APP_URL`.
+2. **Service worker**: o teste procurava a _ausência_ de `/api` no `sw.js`, mas a string aparece justamente na linha de **exclusão** (`url.pathname.startsWith('/api')`). A checagem certa é encontrar a exclusão.
+3. **Bundle**: caminho montado com barra dupla (`//assets/...`) devolvia 48 bytes. Extrair com regex e usar o caminho completo.
+4. **`eval` do agent-browser em subprocesso**: com `split(" ", 1)` sem shell, o JS com espaços quebrava e o comando devolvia o próprio texto. Corrigido com `shell=True` e `json.dumps` na expressão.
+5. **Comparação por string com espaço**: `'"ok":true'` não casa com `{"ok": true}`. Passou a decodificar o JSON e comparar o valor.
+6. **Rate limit**: 6 logins seguidos em uma execução deram **429** na conta. Esperar ~90 s resolve. Suítes futuras devem reaproveitar o token.
+
+### Estado do banco ao final
+
+`clients` 111 · `equipments` 79 · `catalog_items` 13 · `stock_items` 7 · `users` 4 · `service_orders` 0 · `service_reports` 0 · `bling_pedidos` 20 — dados reais intactos; só as 3 OS de teste e o técnico temporário foram criados e apagados.
+
+---
+
 ## 16. Correções da rodada 6 (2026-11-16)
 
 | Achado                                                           | Status       | Causa e correção                                                                                                                                                                                                                                                                                                                 |
