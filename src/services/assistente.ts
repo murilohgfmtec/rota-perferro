@@ -25,11 +25,13 @@ export const assistenteService = {
   async enviar(params: {
     message: string
     conversationId?: string | null
+    /** 'assistente-rota' (campo) ou 'assistente-comercial' (vendas). */
+    agent?: string
     onChunk?: (pedaco: string, acumulado: string) => void
     onToolCall?: (nome: string) => void
     signal?: AbortSignal
   }): Promise<ChatResult> {
-    const { message, conversationId, onChunk, onToolCall, signal } = params
+    const { message, conversationId, agent, onChunk, onToolCall, signal } = params
 
     const res = await fetch(`${baseUrl}/backend/v1/assistente/chat`, {
       method: 'POST',
@@ -37,7 +39,11 @@ export const assistenteService = {
         'Content-Type': 'application/json',
         Authorization: pb.authStore.token,
       },
-      body: JSON.stringify({ message, conversation_id: conversationId || null }),
+      body: JSON.stringify({
+        message,
+        conversation_id: conversationId || null,
+        agent: agent || 'assistente-rota',
+      }),
       signal,
     })
 

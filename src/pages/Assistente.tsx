@@ -61,6 +61,18 @@ const NOME_FERRAMENTA: Record<string, string> = {
 
 export default function Assistente() {
   const { user } = useAuth()
+  // DOIS ASSISTENTES, UMA TELA (decisão do dono, 19/11/2026).
+  //
+  // Técnico cai no de Campo, vendedor cai no Comercial, sem escolher. O seletor
+  // só aparece para o admin, que precisa dos dois. O usuário não precisa saber
+  // que são dois agentes diferentes — mas cada um carrega só o que sabe.
+  const papel = (user?.role as string) || ''
+  const podeCampo = papel === 'admin' || papel === 'technician' || !papel
+  const podeComercial = papel === 'admin' || papel === 'sales'
+  const [agente, setAgente] = useState<string>(
+    papel === 'sales' ? 'assistente-comercial' : 'assistente-rota',
+  )
+  const mostrarSeletor = podeCampo && podeComercial && papel === 'admin'
   const [mensagens, setMensagens] = useState<Mensagem[]>([])
   const [texto, setTexto] = useState('')
   const [enviando, setEnviando] = useState(false)
@@ -144,6 +156,7 @@ export default function Assistente() {
       const res = await assistenteService.enviar({
         message: conteudo,
         conversationId: conversaId,
+        agent: agente,
         signal: controller.signal,
         onToolCall: (nome) => setFerramentaAtual(NOME_FERRAMENTA[nome] || 'consultando dados'),
         onChunk: (_pedaco, acumulado) => {
@@ -192,6 +205,7 @@ export default function Assistente() {
   const novaConversa = () => {
     setMensagens([])
     setConversaId(null)
+    // Conversa é por agente: trocar de assistente começa assunto novo.
     try {
       // Sem isto, sair e voltar reabriria a conversa antiga.
       localStorage.removeItem(`assistente:ultima:${user?.id || 'anon'}`)

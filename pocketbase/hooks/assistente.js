@@ -276,7 +276,29 @@ routerAdd(
     }
     // ---------- fim da sincronização ----------
 
-    const agent = $ai.agent('assistente-rota')
+    // ---------- qual assistente ----------
+    //
+    // DOIS ASSISTENTES, UMA TELA (decisão do dono, 19/11/2026).
+    // A tela manda o slug; o servidor valida contra o papel de quem pergunta.
+    // Sem essa validação, um técnico chamaria o comercial só trocando o campo
+    // no corpo da requisição.
+    const papel = e.auth.getString('role')
+    const pedido = String(body.agent || '')
+    let slug = 'assistente-rota'
+    if (pedido === 'assistente-comercial') slug = 'assistente-comercial'
+    else if (pedido === 'assistente-rota') slug = 'assistente-rota'
+    else if (papel === 'sales') slug = 'assistente-comercial'
+
+    const podeComercial = papel === 'admin' || papel === 'sales'
+    const podeCampo = papel === 'admin' || papel === 'technician'
+    if (slug === 'assistente-comercial' && !podeComercial) {
+      return e.forbiddenError('Seu perfil nao tem acesso ao assistente comercial.')
+    }
+    if (slug === 'assistente-rota' && !podeCampo) {
+      return e.forbiddenError('Seu perfil nao tem acesso ao assistente de campo.')
+    }
+
+    const agent = $ai.agent(slug)
 
     try {
       // Título a partir da primeira mensagem.
@@ -293,12 +315,14 @@ routerAdd(
       // O runtime do PocketBase não suporta espalhamento condicional
       // (`...cond ? {a} : {}` falha com "is not defined"). Por isso os dois
       // caminhos são explícitos.
-      const pedido =
+      // Nome diferente do `pedido` do topo do callback: os dois no mesmo
+      // arquivo confundem a leitura e o JSVM reclama de redeclaração.
+      const pedidoConversa =
         (body.conversation_id || null) === null
           ? { user_id: userId, title: tituloInicial || 'Conversa' }
           : { user_id: userId, id: body.conversation_id }
 
-      const conv = agent.getOrCreateConversation(pedido)
+      const conv = agent.getOrCreateConversation(pedidoConversa)
       const iter = agent.chat({
         user_id: userId,
         conversation_id: conv.id,
