@@ -47,16 +47,28 @@ routerAdd(
       params.ate = ate + (ate.length === 10 ? ' 23:59' : '')
     }
 
-    // Quem vê o quê: admin vê tudo; quem tem crm.view vê tudo; os demais veem
-    // só as próprias. Técnico vê as dele também (pode ser designado).
-    const veTudo = role === 'admin' || e.auth.getBool('permissions', 'crm', 'view') === true
-    if (!veTudo) {
-      if (responsavelQ && responsavelQ === userId) {
-        // pedindo as próprias: ok
-      } else {
-        filtros.push('responsavel_id = {:u}')
-        params.u = userId
-      }
+    // QUEM VÊ O QUÊ — decisão do dono, 19/11/2026
+    //
+    // "as tarefas agendadas e as OS criadas precisam aparecer o vendedor que
+    //  criou tanto para o administrador mas também para os outros vendedores e
+    //  técnicos, para entrar em contato com o vendedor correto"
+    //
+    // Por isso a TAREFA é visível para toda a equipe comercial e técnica: ela
+    // é o combinado de trabalho do dia, e esconder isso faz o time ligar para
+    // a pessoa errada. O que continua restrito é a NEGOCIAÇÃO (valor, cliente,
+    // proposta) — essa sim fica com o responsável.
+    //
+    // `responsavel` filtra por pessoa quando o usuário pede, mas não restringe
+    // o direito de ver.
+    const podeVerEquipe =
+      role === 'admin' ||
+      role === 'sales' ||
+      role === 'technician' ||
+      e.auth.getBool('permissions', 'crm', 'view') === true
+
+    if (!podeVerEquipe) {
+      filtros.push('responsavel_id = {:u}')
+      params.u = userId
     } else if (responsavelQ) {
       filtros.push('responsavel_id = {:u}')
       params.u = responsavelQ
