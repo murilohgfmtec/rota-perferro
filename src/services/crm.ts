@@ -22,6 +22,8 @@ export interface OsAgenda {
   tecnico: string
   cliente_id: string
   cliente: string
+  /** Quem criou a OS — técnico e outros vendedores precisam saber com quem falar. */
+  criado_por_nome?: string
   sem_tecnico: boolean
 }
 
@@ -32,6 +34,10 @@ export interface TarefaAgenda {
   prazo: string
   concluida: boolean
   negociacao_id: string
+  responsavel_id?: string
+  responsavel?: string
+  criado_por_nome?: string
+  observacoes?: string
 }
 
 export interface ResumoDia {
@@ -86,6 +92,22 @@ export interface Disponibilidade {
   total_horarios: number
   os_no_dia: number
   horarios_livres: number
+}
+
+export interface TarefaCrm {
+  id: string
+  titulo: string
+  tipo: string
+  prazo: string
+  concluida: boolean
+  concluida_em: string
+  negociacao_id: string
+  client_id: string
+  observacoes: string
+  responsavel_id: string
+  responsavel: string
+  criado_por: string
+  criado_por_nome: string
 }
 
 /** Conflito devolvido pelo servidor quando o técnico já tem serviço na hora. */
@@ -164,6 +186,48 @@ export const crmService = {
       return { ok: false, erro: corpo.error || 'Não foi possível agendar.' }
     }
     return { ok: true, os: corpo.os as OsAgendada }
+  },
+
+  /** Tarefas do período. Admin vê todas; os demais veem a equipe. */
+  async tarefas(de?: string, ate?: string, responsavel?: string): Promise<TarefaCrm[]> {
+    const p = new URLSearchParams()
+    if (de) p.set('de', de)
+    if (ate) p.set('ate', ate)
+    if (responsavel) p.set('responsavel', responsavel)
+    const res = await comAuth(`${baseUrl}/backend/v1/crm/tarefas?${p.toString()}`)
+    if (!res.ok) throw new Error('Não foi possível carregar as tarefas.')
+    const d = (await res.json()) as { tarefas: TarefaCrm[] }
+    return d.tarefas || []
+  },
+
+  /** Cria tarefa. Só o admin (ou quem tem crm.edit) cria para outra pessoa. */
+  async criarTarefa(dados: {
+    titulo: string
+    prazo: string
+    tipo?: string
+    responsavel_id?: string
+    negociacao_id?: string
+    client_id?: string
+    observacoes?: string
+  }): Promise<{ ok: boolean; erro?: string }> {
+    const res = await fetch(`${baseUrl}/backend/v1/crm/tarefas`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
+      body: JSON.stringify(dados),
+    })
+    const corpo = await res.json().catch(() => ({}))
+    if (!res.ok) return { ok: false, erro: corpo.error || 'Não foi possível criar a tarefa.' }
+    return { ok: true }
+  },
+
+  async concluirTarefa(id: string): Promise<{ ok: boolean; erro?: string }> {
+    const res = await fetch(`${baseUrl}/backend/v1/crm/tarefas/${id}/concluir`, {
+      method: 'POST',
+      headers: { Authorization: pb.authStore.token },
+    })
+    const corpo = await res.json().catch(() => ({}))
+    if (!res.ok) return { ok: false, erro: corpo.error || 'Não foi possível concluir.' }
+    return { ok: true }
   },
 
   /** OS e tarefas do período, para o calendário. */

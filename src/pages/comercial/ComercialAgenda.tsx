@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import { crmService, type Agenda, type OsAgenda, type TarefaAgenda } from '@/services/crm'
 import { CrmMonthGrid } from '@/components/comercial/CrmMonthGrid'
 import DisponibilidadePorTecnico from '@/components/comercial/DisponibilidadePorTecnico'
+import TarefasComerciais from '@/components/comercial/TarefasComerciais'
 import { STATUS_CONFIG, STATUS_LEGEND_ORDER } from '@/lib/schedule'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -227,6 +228,9 @@ export default function ComercialAgenda() {
         )}
       </Card>
 
+      {/* Tarefas: lista completa com quem criou, e o botão de nova tarefa. */}
+      <TarefasComerciais />
+
       {/* Disponibilidade por técnico: é o que o vendedor consulta antes de
           agendar uma instalação, preventiva ou visita. Mostra quem está livre
           em cada hora e quem está em qual OS. */}
@@ -274,6 +278,10 @@ function LinhaOs({ os, onClick }: { os: OsAgenda; onClick: () => void }) {
           ) : (
             ''
           )}
+          {/* Quem criou: o técnico precisa saber com quem falar. */}
+          {os.criado_por_nome && (
+            <span className="text-slate-500"> · criada por {os.criado_por_nome}</span>
+          )}
         </span>
       </span>
       <span
@@ -300,6 +308,7 @@ function LinhaTarefa({ tarefa }: { tarefa: TarefaAgenda }) {
         <span className="block text-[10px] text-slate-400">
           {tarefa.tipo || 'tarefa'}
           {tarefa.concluida ? ' · concluída' : ''}
+          {tarefa.criado_por_nome ? ` · por ${tarefa.criado_por_nome}` : ''}
         </span>
       </span>
       {tarefa.prazo && (
