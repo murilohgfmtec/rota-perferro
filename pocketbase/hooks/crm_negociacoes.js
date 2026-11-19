@@ -1,0 +1,420 @@
+/// <reference path="../pb_data/types.d.ts" />
+
+/**
+ * Negociações do funil.
+ *
+ * Por que uma rota, em vez de o frontend falar direto com a coleção:
+ *  1. o Kanban precisa de cliente, responsável e etapa resolvidos (nome) em
+ *     uma consulta só — a coleção devolve IDs e o navegador faria N+1;
+ *  2. mover de etapa precisa REGISTRAR no histórico da negociação. Se a tela
+ *     atualizasse o campo direto, a mudança aconteceria sem rastro e ninguém
+ *     saberia quando o negócio avançou — que é justamente o dado que o
+ *     relatório usa;
+ *  3. ganhar/perder precisa amarrar motivo (perda) e criar a OS (ganho) no
+ *     mesmo lugar, no servidor.
+ *
+ * Rotas:
+ *   GET  /backend/v1/crm/negociacoes?status=&etapa=&responsavel=&q=
+ *   POST /backend/v1/crm/negociacoes            — cria
+ *   POST /backend/v1/crm/negociacoes/{id}/mover — muda de etapa, com histórico
+ */
+
+function podeVerTudo(e) {
+  const role = e.auth.getString('role')
+  return role === 'admin' || e.auth.getBool('permissions', 'crm', 'view') === true
+}
+
+routerAdd(
+  'GET',
+  '/backend/v1/crm/negociacoes',
+  (e) => {
+    const userId = e.auth?.id
+    if (!userId) return e.unauthorizedError('auth required')
+
+    const role = e.auth.getString('role')
+    const q = e.request.url.query()
+    const statusQ = q.get('status') || ''
+    const etapaQ = q.get('etapa') || ''
+    const responsavelQ = q.get('responsavel') || ''
+    const busca = (q.get('q') || '').trim()
+
+    const verTudo = podeVerTudo(e)
+    // Vendedor vê as dele; quem não é do comercial não vê negociação.
+    if (!verTudo && role !== 'sales' && role !== 'technician') {
+      return e.forbiddenError('Sem acesso ao comercial.')
+    }
+
+    const filtros = []
+    const params = {}
+    if (statusQ) {
+      filtros.push('status = {:st}')
+      params.st = statusQ
+    }
+    if (etapaQ) {
+      filtros.push('etapa_id = {:et}')
+      params.et = etapaQ
+    }
+    if (responsavelQ) {
+      filtros.push('responsavel_id = {:r}')
+      params.r = responsavelQ
+    }
+    // Técnico não vê negociação (valor, proposta é do comercial). Só o nome
+    // da OS interessa a ele, e isso vem pela agenda.
+    if (role === 'technician' && !verTudo) {
+      return e.json(200, { negociacoes: [], total: 0 })
+    }
+    if (!verTudo) {
+      filtros.push('responsavel_id = {:u}')
+      params.u = userId
+    }
+    if (busca) {
+      filtros.push('titulo ~ {:q}')
+      params.q = busca
+    }
+
+    const filtro = filtros.length ? filtros.join(' && ') : ''
+    let regs = []
+    try {
+      regs = $app.findRecordsByFilter('crm_negociacoes', filtro, '-updated', 300, 0, params)
+    } catch (_) {
+      regs = []
+    }
+
+    // ---------- resolve nomes em bloco ----------
+    const clientes = {}
+    const usuarios = {}
+    const etapas = {}
+    const motivos = {}
+
+    const idsCli = []
+    const idsUsr = []
+    const idsEt = []
+    const idsMot = []
+    for (let i = 0; i < regs.length; i++) {
+      const c = regs[i].getString('client_id')
+      const u = regs[i].getString('responsavel_id')
+      const et = regs[i].getString('etapa_id')
+      const m = regs[i].getString('motivo_perda_id')
+      if (c && clientes[c] === undefined) idsCli.push(c)
+      if (u && usuarios[u] === undefined) idsUsr.push(u)
+      if (et && etapas[et] === undefined) idsEt.push(et)
+      if (m && motivos[m] === undefined) idsMot.push(m)
+    }
+
+    function resolver(colecao, ids, destino, campo) {
+      if (!ids.length) return
+      try {
+        const f = ids
+          .map(function (_, i) {
+            return 'id = {:i' + i + '}'
+          })
+          .join(' || ')
+        const p = {}
+        for (let i = 0; i < ids.length; i++) p['i' + i] = ids[i]
+        const rs = $app.findRecordsByFilter(colecao, f, '', ids.length, 0, p)
+        for (let i = 0; i < rs.length; i++) {
+          destino[rs[i].id] = rs[i].getString(campo)
+        }
+      } catch (_) {}
+      for (let i = 0; i < ids.length; i++) {
+        if (destino[ids[i]] === undefined) destino[ids[i]] = ''
+      }
+    }
+    resolver('clients', idsCli, clientes, 'name')
+    resolver('users', idsUsr, usuarios, 'name')
+    resolver('crm_etapas', idsEt, etapas, 'nome')
+    resolver('crm_motivos_perda', idsMot, motivos, 'nome')
+
+    const lista = []
+    for (let i = 0; i < regs.length; i++) {
+      const r = regs[i]
+      const cid = r.getString('client_id')
+      const rid = r.getString('responsavel_id')
+      const etd = r.getString('etapa_id')
+      const mid = r.getString('motivo_perda_id')
+      lista.push({
+        id: r.id,
+        titulo: r.getString('titulo'),
+        client_id: cid,
+        cliente: clientes[cid] || '',
+        etapa_id: etd,
+        etapa: etapas[etd] || '',
+        responsavel_id: rid,
+        responsavel: usuarios[rid] || '',
+        valor: r.get('valor') || 0,
+        status: r.getString('status') || 'aberta',
+        tipo_servico: r.getString('tipo_servico'),
+        contato_nome: r.getString('contato_nome'),
+        contato_telefone: r.getString('contato_telefone'),
+        descricao: r.getString('descricao'),
+        previsao_fechamento: r.getString('previsao_fechamento'),
+        ultima_interacao: r.getString('ultima_interacao'),
+        os_id: r.getString('os_id'),
+        pedido_bling: r.getString('pedido_bling'),
+        motivo_perda_id: mid,
+        motivo_perda: motivos[mid] || '',
+        motivo_perda_texto: r.getString('motivo_perda_texto'),
+        criado_por_nome: r.getString('criado_por_nome'),
+        created: r.getString('created'),
+        updated: r.getString('updated'),
+      })
+    }
+
+    return e.json(200, { negociacoes: lista, total: lista.length })
+  },
+  $apis.requireAuth(),
+)
+
+routerAdd(
+  'POST',
+  '/backend/v1/crm/negociacoes',
+  (e) => {
+    const userId = e.auth?.id
+    if (!userId) return e.unauthorizedError('auth required')
+
+    const role = e.auth.getString('role')
+    const podeCriar =
+      role === 'admin' ||
+      role === 'sales' ||
+      e.auth.getBool('permissions', 'crm', 'create') === true
+    if (!podeCriar) return e.forbiddenError('Seu perfil não cria negociação.')
+
+    const body = e.requestInfo().body || {}
+    const titulo = String(body.titulo || '').trim()
+    const clienteId = String(body.client_id || '')
+    if (!titulo) return e.json(400, { error: 'A negociação precisa de um título.' })
+    if (!clienteId) return e.json(400, { error: 'Escolha o cliente.' })
+
+    try {
+      $app.findRecordById('clients', clienteId)
+    } catch (_) {
+      return e.json(400, { error: 'Cliente não encontrado.' })
+    }
+
+    // Etapa inicial: a primeira do funil, se não vier informada.
+    let etapaId = String(body.etapa_id || '')
+    if (!etapaId) {
+      try {
+        const primeira = $app.findFirstRecordByFilter(
+          'crm_etapas',
+          'ativo = true && eh_perdido = false',
+          'ordem',
+        )
+        etapaId = primeira.id
+      } catch (_) {
+        return e.json(400, { error: 'O funil não tem etapas configuradas.' })
+      }
+    }
+
+    // Responsável: quem cria, salvo se admin indicar outro.
+    let responsavelId = String(body.responsavel_id || '') || userId
+    const podeAtribuir = role === 'admin' || e.auth.getBool('permissions', 'crm', 'edit') === true
+    if (responsavelId !== userId && !podeAtribuir) {
+      return e.forbiddenError('Só o administrador atribui negociação a outra pessoa.')
+    }
+    try {
+      $app.findRecordById('users', responsavelId)
+    } catch (_) {
+      return e.json(400, { error: 'Responsável não encontrado.' })
+    }
+
+    const col = $app.findCollectionByNameOrId('crm_negociacoes')
+    const reg = new Record(col)
+    reg.set('titulo', titulo)
+    reg.set('client_id', clienteId)
+    reg.set('etapa_id', etapaId)
+    reg.set('status', 'aberta')
+    reg.set('responsavel_id', responsavelId)
+    if (body.valor !== undefined && body.valor !== '' && body.valor !== null) {
+      reg.set('valor', Number(body.valor) || 0)
+    }
+    if (body.tipo_servico) reg.set('tipo_servico', String(body.tipo_servico))
+    if (body.origem_id) reg.set('origem_id', String(body.origem_id))
+    if (body.contato_nome) reg.set('contato_nome', String(body.contato_nome))
+    if (body.contato_telefone) reg.set('contato_telefone', String(body.contato_telefone))
+    if (body.descricao) reg.set('descricao', String(body.descricao))
+    if (body.previsao_fechamento) {
+      reg.set('previsao_fechamento', String(body.previsao_fechamento))
+    }
+    const nomeCriador = e.auth.getString('name') || e.auth.email()
+    reg.set('criado_por', userId)
+    reg.set('criado_por_nome', nomeCriador)
+    reg.set('ultima_interacao', new Date().toISOString())
+
+    try {
+      $app.save(reg)
+    } catch (err) {
+      return e.json(400, { error: 'Não foi possível criar: ' + String(err) })
+    }
+
+    // Histórico: a criação também é um fato que precisa ficar registrado.
+    try {
+      const colI = $app.findCollectionByNameOrId('crm_interacoes')
+      const inter = new Record(colI)
+      inter.set('negociacao_id', reg.id)
+      inter.set('tipo', 'nota')
+      inter.set('texto', 'Negociação criada por ' + nomeCriador + '.')
+      inter.set('autor_id', userId)
+      inter.set('autor_nome', nomeCriador)
+      $app.save(inter)
+    } catch (_) {}
+
+    return e.json(200, {
+      ok: true,
+      negociacao: { id: reg.id, titulo: titulo, etapa_id: etapaId },
+    })
+  },
+  $apis.requireAuth(),
+)
+
+routerAdd(
+  'POST',
+  '/backend/v1/crm/negociacoes/{id}/mover',
+  (e) => {
+    const userId = e.auth?.id
+    if (!userId) return e.unauthorizedError('auth required')
+
+    const id = e.request.pathValue('id')
+    const body = e.requestInfo().body || {}
+    const novaEtapaId = String(body.etapa_id || '')
+    if (!novaEtapaId) return e.json(400, { error: 'Informe a etapa de destino.' })
+
+    let neg = null
+    try {
+      neg = $app.findRecordById('crm_negociacoes', id)
+    } catch (_) {
+      return e.json(404, { error: 'Negociação não encontrada.' })
+    }
+
+    const role = e.auth.getString('role')
+    const dono = neg.getString('responsavel_id') === userId
+    const podeMover =
+      role === 'admin' || dono || e.auth.getBool('permissions', 'crm', 'edit') === true
+    if (!podeMover) return e.forbiddenError('Sem permissão para mover esta negociação.')
+
+    let etapa = null
+    try {
+      etapa = $app.findRecordById('crm_etapas', novaEtapaId)
+    } catch (_) {
+      return e.json(400, { error: 'Etapa não encontrada.' })
+    }
+
+    const etapaAnteriorId = neg.getString('etapa_id')
+    let etapaAnterior = ''
+    if (etapaAnteriorId) {
+      try {
+        etapaAnterior = $app.findRecordById('crm_etapas', etapaAnteriorId).getString('nome')
+      } catch (_) {}
+    }
+
+    const ehPerdido = etapa.getBool('eh_perdido')
+    const ehGanho = etapa.getBool('eh_ganho')
+
+    // Perder EXIGE motivo. Sem isso o relatório de motivos de perda não
+    // funciona, e é justamente ele que mostra por que a empresa perde venda.
+    if (
+      ehPerdido &&
+      !String(body.motivo_perda_id || '').trim() &&
+      !String(body.motivo_perda_texto || '').trim()
+    ) {
+      return e.json(400, {
+        error: 'Para marcar como perdida, informe o motivo.',
+        exige_motivo: true,
+      })
+    }
+
+    neg.set('etapa_id', novaEtapaId)
+    neg.set('ultima_interacao', new Date().toISOString())
+    if (ehGanho) {
+      neg.set('status', 'ganha')
+    } else if (ehPerdido) {
+      neg.set('status', 'perdida')
+      if (body.motivo_perda_id) neg.set('motivo_perda_id', String(body.motivo_perda_id))
+      if (body.motivo_perda_texto) {
+        neg.set('motivo_perda_texto', String(body.motivo_perda_texto))
+      }
+    } else {
+      neg.set('status', 'aberta')
+    }
+
+    try {
+      $app.save(neg)
+    } catch (err) {
+      return e.json(400, { error: 'Não foi possível mover: ' + String(err) })
+    }
+
+    // Histórico da mudança de etapa.
+    const nomeAutor = e.auth.getString('name') || e.auth.email()
+    try {
+      const colI = $app.findCollectionByNameOrId('crm_interacoes')
+      const inter = new Record(colI)
+      inter.set('negociacao_id', neg.id)
+      inter.set('tipo', 'etapa')
+      inter.set('texto', 'Etapa: ' + (etapaAnterior || '—') + ' → ' + etapa.getString('nome'))
+      inter.set('autor_id', userId)
+      inter.set('autor_nome', nomeAutor)
+      $app.save(inter)
+    } catch (_) {}
+
+    return e.json(200, {
+      ok: true,
+      etapa: { id: novaEtapaId, nome: etapa.getString('nome') },
+      status: neg.getString('status'),
+    })
+  },
+  $apis.requireAuth(),
+)
+
+routerAdd(
+  'GET',
+  '/backend/v1/crm/etapas',
+  (e) => {
+    const userId = e.auth?.id
+    if (!userId) return e.unauthorizedError('auth required')
+
+    let regs = []
+    try {
+      regs = $app.findRecordsByFilter('crm_etapas', 'ativo = true', 'ordem', 50, 0)
+    } catch (_) {
+      regs = []
+    }
+    const lista = []
+    for (let i = 0; i < regs.length; i++) {
+      const r = regs[i]
+      lista.push({
+        id: r.id,
+        nome: r.getString('nome'),
+        ordem: r.get('ordem') || 0,
+        cor: r.getString('cor'),
+        probabilidade: r.get('probabilidade') || 0,
+        dias_alerta: r.get('dias_alerta') || 0,
+        eh_ganho: r.getBool('eh_ganho'),
+        eh_perdido: r.getBool('eh_perdido'),
+        descricao: r.getString('descricao'),
+      })
+    }
+    return e.json(200, { etapas: lista })
+  },
+  $apis.requireAuth(),
+)
+
+routerAdd(
+  'GET',
+  '/backend/v1/crm/motivos-perda',
+  (e) => {
+    const userId = e.auth?.id
+    if (!userId) return e.unauthorizedError('auth required')
+    let regs = []
+    try {
+      regs = $app.findRecordsByFilter('crm_motivos_perda', 'ativo = true', 'nome', 50, 0)
+    } catch (_) {
+      regs = []
+    }
+    const lista = []
+    for (let i = 0; i < regs.length; i++) {
+      lista.push({ id: regs[i].id, nome: regs[i].getString('nome') })
+    }
+    return e.json(200, { motivos: lista })
+  },
+  $apis.requireAuth(),
+)
