@@ -28,6 +28,66 @@
 onRecordCreateRequest((e) => {
   const os = e.record
 
+  // ---------- número da OS quando não vier ----------
+  //
+  // O campo `order_number` é obrigatório e NÃO tem geração automática na
+  // coleção. Quem cria pela tela digita ou usa o gerador do app; quem cria
+  // pelo AGENTE não tem essa tela e a criação era recusada por campo vazio —
+  // no teste, o agente teve que "inventar" OS-2026-0001 a partir da contagem,
+  // o que colide assim que houver OS apagada no meio.
+  //
+  // Aqui o número é gerado de forma segura: sequencial sobre o MAIOR número do
+  // ano (não sobre a contagem) e conferindo se já existe antes de usar.
+  if (!os.getString('order_number')) {
+    const ano = new Date().getFullYear()
+    const prefixo = 'OS-' + ano + '-'
+    let maior = 0
+    try {
+      const doAno = $app.findRecordsByFilter('service_orders', 'order_number ~ {:p}', '', 2000, 0, {
+        p: prefixo,
+      })
+      for (let i = 0; i < doAno.length; i++) {
+        const num = doAno[i].getString('order_number')
+        const parte = String(num).slice(prefixo.length)
+        const n = parseInt(parte, 10)
+        if (!isNaN(n) && n > maior) maior = n
+      }
+    } catch (_) {}
+    // Garante unicidade mesmo com criação simultânea.
+    let candidato = maior + 1
+    let numero = ''
+    for (let tentativa = 0; tentativa < 50; tentativa++) {
+      const cand = prefixo + String(candidato).padStart(4, '0')
+      let existe = false
+      try {
+        const achados = $app.findRecordsByFilter(
+          'service_orders',
+          'order_number = {:n}',
+          '',
+          1,
+          0,
+          { n: cand },
+        )
+        if (achados.length) existe = true
+      } catch (_) {}
+      if (!existe) {
+        numero = cand
+        break
+      }
+      candidato++
+    }
+    if (numero) os.set('order_number', numero)
+  }
+
+  // Quem criou: quando não vier preenchido, assina o usuário logado. O agente
+  // cria com o acesso de quem perguntou, então e.auth é a pessoa certa.
+  if (!os.getString('criado_por_nome') && e.auth) {
+    os.set('criado_por_nome', e.auth.getString('name') || e.auth.email())
+  }
+  if (!os.getString('criado_por') && e.auth) {
+    os.set('criado_por', e.auth.id)
+  }
+
   const clienteId = os.getString('client_id')
   const tecnicoId = os.getString('technician_id')
   const data = os.getString('scheduled_date')
