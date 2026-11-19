@@ -304,6 +304,12 @@ export default function Assistente() {
                 vendedor caem direto no seu, sem escolher. */}
             {mostrarSeletor && (
               <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 p-0.5 shrink-0">
+                {/* "Campo" e "Vendas", não "Comercial".
+                    Havia um botão "Comercial" no menu lateral E este, na mesma
+                    tela: dois controles com o mesmo nome e funções diferentes —
+                    um abre a agenda, o outro troca de assistente. O técnico
+                    leigo clica no errado. "Vendas" também diz melhor o que o
+                    assistente faz. */}
                 <button
                   type="button"
                   onClick={() => {
@@ -311,7 +317,7 @@ export default function Assistente() {
                     setMensagens([])
                     setConversaId(null)
                   }}
-                  className={`text-[10px] font-semibold px-2 py-1 rounded ${
+                  className={`text-[11px] font-semibold px-2.5 min-h-[32px] rounded ${
                     agente === 'assistente-rota'
                       ? 'bg-[#81C64D] text-[#121926]'
                       : 'text-slate-400 hover:text-white'
@@ -326,13 +332,13 @@ export default function Assistente() {
                     setMensagens([])
                     setConversaId(null)
                   }}
-                  className={`text-[10px] font-semibold px-2 py-1 rounded ${
+                  className={`text-[11px] font-semibold px-2.5 min-h-[32px] rounded ${
                     agente === 'assistente-comercial'
                       ? 'bg-[#81C64D] text-[#121926]'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  Comercial
+                  Vendas
                 </button>
               </div>
             )}

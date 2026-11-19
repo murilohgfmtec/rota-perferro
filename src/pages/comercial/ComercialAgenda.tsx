@@ -118,7 +118,7 @@ export default function ComercialAgenda() {
             variant="outline"
             size="icon"
             onClick={() => mudarMes(-1)}
-            className="border-slate-700 bg-slate-900 text-slate-300 h-8 w-8"
+            className="border-slate-700 bg-slate-900 text-slate-300 h-9 w-9 min-h-[36px]"
             aria-label="Mês anterior"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -130,7 +130,7 @@ export default function ComercialAgenda() {
             variant="outline"
             size="icon"
             onClick={() => mudarMes(1)}
-            className="border-slate-700 bg-slate-900 text-slate-300 h-8 w-8"
+            className="border-slate-700 bg-slate-900 text-slate-300 h-9 w-9 min-h-[36px]"
             aria-label="Próximo mês"
           >
             <ChevronRight className="w-4 h-4" />
@@ -141,7 +141,7 @@ export default function ComercialAgenda() {
               setMes(new Date())
               setDiaSelecionado(hoje)
             }}
-            className="border-slate-700 bg-slate-900 text-slate-300 text-xs h-8"
+            className="border-slate-700 bg-slate-900 text-slate-300 text-xs h-9 min-h-[36px] px-3"
           >
             Hoje
           </Button>
@@ -204,10 +204,10 @@ export default function ComercialAgenda() {
             <Button
               size="sm"
               onClick={() => navigate(`/comercial/agendar`)}
-              className="bg-[#81C64D] hover:bg-[#72b442] text-[#121926] text-[10px] font-semibold h-7"
+              className="bg-[#81C64D] hover:bg-[#72b442] text-[#121926] text-xs font-semibold h-9 min-h-[36px] px-3"
             >
-              <CalendarPlus className="w-3 h-3 mr-1" />
-              Agendar serviço
+              <CalendarPlus className="w-3.5 h-3.5 mr-1" />
+              Agendar
             </Button>
           </div>
         </div>
