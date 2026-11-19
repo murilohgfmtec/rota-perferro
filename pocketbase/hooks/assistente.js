@@ -316,6 +316,41 @@ routerAdd(
   $apis.requireAuth(),
 )
 
+/**
+ * Diagnóstico: as coleções internas do agente são alcançáveis pelo app?
+ * Isso decide se o expurgo automático é possível ou se só o runtime pode
+ * apagar conversa. Não altera nada.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/assistente/diag-armazenamento',
+  (e) => {
+    const userId = e.auth?.id
+    if (!userId) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') return e.forbiddenError('Apenas admin.')
+
+    const nomes = [
+      '_agent_conversations',
+      '_agent_messages',
+      '_agents',
+      '_agent_tools',
+      '_agent_memory_sources',
+    ]
+    const resultado = {}
+    for (let i = 0; i < nomes.length; i++) {
+      const nome = nomes[i]
+      try {
+        const col = $app.findCollectionByNameOrId(nome)
+        resultado[nome] = { existe: !!col, total: $app.countRecords(nome), id: col.id }
+      } catch (err) {
+        resultado[nome] = { existe: false, erro: String(err) }
+      }
+    }
+    return e.json(200, resultado)
+  },
+  $apis.requireAuth(),
+)
+
 routerAdd(
   'GET',
   '/backend/v1/assistente/conversas',
