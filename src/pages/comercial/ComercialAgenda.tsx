@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { crmService, type Agenda, type OsAgenda, type TarefaAgenda } from '@/services/crm'
 import { CrmMonthGrid } from '@/components/comercial/CrmMonthGrid'
+import DisponibilidadePorTecnico from '@/components/comercial/DisponibilidadePorTecnico'
 import { STATUS_CONFIG, STATUS_LEGEND_ORDER } from '@/lib/schedule'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -13,6 +14,7 @@ import {
   Loader2,
   Clock,
   User,
+  UserX,
   CheckSquare,
   AlertTriangle,
 } from 'lucide-react'
@@ -223,6 +225,20 @@ export default function ComercialAgenda() {
           </div>
         )}
       </Card>
+
+      {/* Disponibilidade por técnico: é o que o vendedor consulta antes de
+          agendar uma instalação, preventiva ou visita. Mostra quem está livre
+          em cada hora e quem está em qual OS. */}
+      <Card className="bg-[#121926] border-slate-800 p-3 sm:p-4">
+        <div className="flex items-center justify-between mb-2">
+          <h2 className="text-xs font-bold text-white flex items-center gap-1.5">
+            <Clock className="w-3.5 h-3.5 text-[#81C64D]" />
+            Quem está livre neste dia
+          </h2>
+          <span className="text-[10px] text-slate-500">07:00 — 19:00</span>
+        </div>
+        <DisponibilidadePorTecnico data={diaSelecionado} />
+      </Card>
     </div>
   )
 }
@@ -246,9 +262,14 @@ function LinhaOs({ os, onClick }: { os: OsAgenda; onClick: () => void }) {
         <span className="block text-[10px] text-slate-400 truncate">
           {os.numero}
           {os.sem_tecnico ? (
-            <span className="text-amber-400"> · sem técnico</span>
+            <span className="text-amber-400 flex items-center gap-1">
+              <UserX className="w-2.5 h-2.5" /> sem técnico
+            </span>
           ) : os.tecnico ? (
-            ` · ${os.tecnico}`
+            <span className="text-slate-300 flex items-center gap-1">
+              <User className="w-2.5 h-2.5" />
+              {os.tecnico}
+            </span>
           ) : (
             ''
           )}

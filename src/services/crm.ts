@@ -50,18 +50,42 @@ export interface Agenda {
   por_dia: Record<string, ResumoDia>
 }
 
+/** Uma linha da grade: quem está livre e quem está em qual OS, por hora. */
+export interface TecnicoNaHora {
+  tecnico_id: string
+  tecnico: string
+  livre: boolean
+  os_numero?: string
+  os_id?: string
+  os_status?: string
+  cliente?: string
+}
+
+export interface OsSemTecnico {
+  os_numero: string
+  os_id: string
+  os_status: string
+  cliente: string
+}
+
 export interface HorarioLivre {
   hora: string
-  os_no_horario: number
+  por_tecnico: TecnicoNaHora[]
+  tecnicos_livres: string[]
+  tecnicos_ocupados: string[]
+  /** true quando existe AO MENOS UM técnico disponível nessa hora. */
   livre: boolean
+  os_sem_tecnico: OsSemTecnico[]
 }
 
 export interface Disponibilidade {
   data: string
+  tecnicos: Array<{ id: string; nome: string }>
   grade: HorarioLivre[]
-  horarios_livres: number
+  vagas_no_dia: number
   total_horarios: number
   os_no_dia: number
+  horarios_livres: number
 }
 
 async function comAuth(url: string): Promise<Response> {
