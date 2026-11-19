@@ -240,15 +240,15 @@ export default function Layout() {
 
         {/* Rodapé: shrink-0 garante que "Instalar aplicativo" e "Sair"
             estejam sempre visíveis, não importa o tamanho do menu. */}
-        <div className="space-y-2 pt-4 mt-2 border-t border-slate-800/80 shrink-0">
+        <div className="space-y-1 pt-2 mt-1 border-t border-slate-800/80 shrink-0">
           <InstallAppButton />
           <Button
             variant="ghost"
             size="sm"
             onClick={handleLogout}
-            className="w-full justify-start text-xs text-slate-400 hover:text-red-400 hover:bg-red-500/10 h-9"
+            className="w-full justify-start text-xs text-slate-400 hover:text-red-400 hover:bg-red-500/10 h-8 px-2"
           >
-            <LogOut className="w-4 h-4 mr-2" />
+            <LogOut className="w-3.5 h-3.5 mr-2" />
             Sair do Sistema
           </Button>
         </div>
