@@ -428,7 +428,11 @@ export default function Assistente() {
                   }
                 }}
                 rows={1}
-                placeholder="Pergunte sobre OS, agenda, estoque..."
+                placeholder={
+                  agente === 'assistente-comercial'
+                    ? 'Pergunte sobre funil, tarefas, orçamento...'
+                    : 'Pergunte sobre OS, agenda, estoque...'
+                }
                 className="bg-slate-900 border-slate-700 text-xs text-white placeholder:text-slate-500 resize-none min-h-[40px] max-h-32"
                 disabled={enviando}
               />
