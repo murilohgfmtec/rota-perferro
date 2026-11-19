@@ -33,11 +33,18 @@ interface Mensagem {
   erro?: boolean
 }
 
-const SUGESTOES = [
+const SUGESTOES_CAMPO = [
   'Quais OS estão abertas e sem técnico?',
   'O que falta para finalizar a OS de hoje?',
   'Como está o estoque do meu veículo?',
   'Quais OS estão vencidas e continuam abertas?',
+]
+
+const SUGESTOES_COMERCIAL = [
+  'Quanto tenho em jogo esse mês e quantas negociações estão abertas?',
+  'Quais negociações estão paradas há mais de 10 dias?',
+  'Quais propostas estão enviadas esperando resposta?',
+  'Quais contratos vencem nos próximos 30 dias?',
 ]
 
 const NOME_FERRAMENTA: Record<string, string> = {
@@ -89,10 +96,10 @@ export default function Assistente() {
   // navegação. A conversa em uso fica guardada no navegador, por usuário.
   useEffect(() => {
     let ativo = true
-    const chave = `assistente:ultima:${user?.id || 'anon'}`
+    const chave = `assistente:ultima:${agente}:${user?.id || 'anon'}`
 
     assistenteService
-      .listarConversas()
+      .listarConversas(agente)
       .then((lista) => {
         if (!ativo) return
         setConversas(lista)
@@ -107,7 +114,7 @@ export default function Assistente() {
         const alvo = existe ? ultima : lista[0]?.id
         if (alvo) {
           assistenteService
-            .historico(alvo)
+            .historico(alvo, agente)
             .then((historico) => {
               if (!ativo || historico.length === 0) return
               setConversaId(alvo)
@@ -169,7 +176,10 @@ export default function Assistente() {
       setConversaId(res.conversation_id)
       // Lembra qual conversa está em uso, para retomar ao voltar na tela.
       try {
-        localStorage.setItem(`assistente:ultima:${user?.id || 'anon'}`, res.conversation_id)
+        localStorage.setItem(
+          `assistente:ultima:${agente}:${user?.id || 'anon'}`,
+          res.conversation_id,
+        )
       } catch {
         /* modo privado sem storage */
       }
@@ -208,7 +218,7 @@ export default function Assistente() {
     // Conversa é por agente: trocar de assistente começa assunto novo.
     try {
       // Sem isto, sair e voltar reabriria a conversa antiga.
-      localStorage.removeItem(`assistente:ultima:${user?.id || 'anon'}`)
+      localStorage.removeItem(`assistente:ultima:${agente}:${user?.id || 'anon'}`)
     } catch {
       /* modo privado sem storage */
     }
@@ -216,10 +226,10 @@ export default function Assistente() {
 
   const abrirConversa = async (id: string) => {
     try {
-      const historico = await assistenteService.historico(id)
+      const historico = await assistenteService.historico(id, agente)
       setConversaId(id)
       try {
-        localStorage.setItem(`assistente:ultima:${user?.id || 'anon'}`, id)
+        localStorage.setItem(`assistente:ultima:${agente}:${user?.id || 'anon'}`, id)
       } catch {
         /* modo privado sem storage */
       }
@@ -281,12 +291,51 @@ export default function Assistente() {
                 <Bot className="w-4 h-4 text-[#81C64D]" />
               </div>
               <div className="min-w-0">
-                <div className="text-xs font-bold text-white truncate">Assistente Rota</div>
+                <div className="text-xs font-bold text-white truncate">
+                  {agente === 'assistente-comercial' ? 'Assistente Comercial' : 'Assistente Rota'}
+                </div>
                 <div className="text-[10px] text-slate-400 truncate">
                   Fala com o seu acesso — {user?.name || 'usuário'}
                 </div>
               </div>
             </div>
+
+            {/* Seletor só para o admin: ele precisa dos dois mundos. Técnico e
+                vendedor caem direto no seu, sem escolher. */}
+            {mostrarSeletor && (
+              <div className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 p-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAgente('assistente-rota')
+                    setMensagens([])
+                    setConversaId(null)
+                  }}
+                  className={`text-[10px] font-semibold px-2 py-1 rounded ${
+                    agente === 'assistente-rota'
+                      ? 'bg-[#81C64D] text-[#121926]'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Campo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAgente('assistente-comercial')
+                    setMensagens([])
+                    setConversaId(null)
+                  }}
+                  className={`text-[10px] font-semibold px-2 py-1 rounded ${
+                    agente === 'assistente-comercial'
+                      ? 'bg-[#81C64D] text-[#121926]'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Comercial
+                </button>
+              </div>
+            )}
             <Button
               variant="ghost"
               size="sm"
@@ -310,15 +359,17 @@ export default function Assistente() {
                   </p>
                 </div>
                 <div className="grid gap-2">
-                  {SUGESTOES.map((s) => (
-                    <button
-                      key={s}
-                      onClick={() => enviar(s)}
-                      className="text-left text-[11px] text-slate-300 bg-[#121926] border border-slate-800 hover:border-[#81C64D]/50 hover:text-white rounded-xl px-3 py-2.5 transition-colors"
-                    >
-                      {s}
-                    </button>
-                  ))}
+                  {(agente === 'assistente-comercial' ? SUGESTOES_COMERCIAL : SUGESTOES_CAMPO).map(
+                    (s) => (
+                      <button
+                        key={s}
+                        onClick={() => enviar(s)}
+                        className="text-left text-[11px] text-slate-300 bg-[#121926] border border-slate-800 hover:border-[#81C64D]/50 hover:text-white rounded-xl px-3 py-2.5 transition-colors"
+                      >
+                        {s}
+                      </button>
+                    ),
+                  )}
                 </div>
               </div>
             )}

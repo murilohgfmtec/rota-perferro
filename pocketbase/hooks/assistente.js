@@ -448,7 +448,25 @@ routerAdd(
   (e) => {
     const userId = e.auth?.id
     if (!userId) return e.unauthorizedError('auth required')
-    const bruto = $ai.agent('assistente-rota').listConversations({ user_id: userId, limit: 30 })
+
+    // Histórico POR ASSISTENTE: sem isso o vendedor veria as conversas de
+    // campo e vice-versa, e o assunto não bate com o agente que responde.
+    const papel = e.auth.getString('role')
+    const pedidoAgente = String(e.request.url.query().get('agent') || '')
+    let slug = papel === 'sales' ? 'assistente-comercial' : 'assistente-rota'
+    if (pedidoAgente === 'assistente-comercial' || pedidoAgente === 'assistente-rota') {
+      slug = pedidoAgente
+    }
+    const podeComercial = papel === 'admin' || papel === 'sales'
+    const podeCampo = papel === 'admin' || papel === 'technician'
+    if (slug === 'assistente-comercial' && !podeComercial) {
+      return e.forbiddenError('Sem acesso ao assistente comercial.')
+    }
+    if (slug === 'assistente-rota' && !podeCampo) {
+      return e.forbiddenError('Sem acesso ao assistente de campo.')
+    }
+
+    const bruto = $ai.agent(slug).listConversations({ user_id: userId, limit: 30 })
 
     // O SDK devolve { conversations: [...] } (às vezes aninhado). O frontend
     // espera um array simples em `items`. Sem esta normalização a lista

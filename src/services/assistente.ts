@@ -64,19 +64,22 @@ export const assistenteService = {
     }
   },
 
-  async listarConversas(): Promise<Array<{ id: string; title?: string; updated?: string }>> {
-    const res = await fetch(`${baseUrl}/backend/v1/assistente/conversas`, {
-      headers: { Authorization: pb.authStore.token },
-    })
+  async listarConversas(
+    agent?: string,
+  ): Promise<Array<{ id: string; title?: string; updated?: string }>> {
+    const res = await fetch(
+      `${baseUrl}/backend/v1/assistente/conversas?agent=${encodeURIComponent(agent || 'assistente-rota')}`,
+      { headers: { Authorization: pb.authStore.token } },
+    )
     if (!res.ok) return []
     const data = await res.json()
     return Array.isArray(data.items) ? data.items : []
   },
 
   /** Histórico de uma conversa, já filtrado para o que a tela mostra. */
-  async historico(conversationId: string): Promise<DisplayMessage[]> {
+  async historico(conversationId: string, agent?: string): Promise<DisplayMessage[]> {
     const res = await fetch(
-      `${baseUrl}/backend/v1/assistente/conversas/${encodeURIComponent(conversationId)}`,
+      `${baseUrl}/backend/v1/assistente/conversas/${encodeURIComponent(conversationId)}?agent=${encodeURIComponent(agent || 'assistente-rota')}`,
       { headers: { Authorization: pb.authStore.token } },
     )
     if (!res.ok) return []
