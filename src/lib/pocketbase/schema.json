@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-19T13:43:13.050Z",
+  "generatedAt": "2026-11-19T14:22:14.029Z",
   "collections": [
     {
       "name": "users",
@@ -29,21 +29,30 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "role",
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["admin", "technician", "sales"]
+          "selectValues": [
+            "admin",
+            "technician",
+            "sales"
+          ]
         },
         {
           "name": "vehicle",
@@ -157,17 +166,24 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
-      "indexes": ["CREATE INDEX idx_clients_name ON clients (name)"]
+      "indexes": [
+        "CREATE INDEX idx_clients_name ON clients (name)"
+      ]
     },
     {
       "name": "catalog_items",
@@ -191,7 +207,11 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["product", "part", "service"]
+          "selectValues": [
+            "product",
+            "part",
+            "service"
+          ]
         },
         {
           "name": "unit",
@@ -228,14 +248,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "active",
@@ -332,14 +357,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -370,7 +400,10 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["team", "technician"]
+          "selectValues": [
+            "team",
+            "technician"
+          ]
         },
         {
           "name": "team_name",
@@ -408,14 +441,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -486,7 +524,12 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["low", "medium", "high", "urgent"]
+          "selectValues": [
+            "low",
+            "medium",
+            "high",
+            "urgent"
+          ]
         },
         {
           "name": "description",
@@ -505,28 +548,46 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "service_type",
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["preventive", "corrective", "installation", "inspection", "preventiva"]
+          "selectValues": [
+            "preventive",
+            "corrective",
+            "installation",
+            "inspection",
+            "preventiva"
+          ]
         },
         {
           "name": "status",
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["open", "in_progress", "finished", "canceled", "delayed", "paused"]
+          "selectValues": [
+            "open",
+            "in_progress",
+            "finished",
+            "canceled",
+            "delayed",
+            "paused"
+          ]
         },
         {
           "name": "equipment_ids",
@@ -538,6 +599,19 @@
         {
           "name": "total_value",
           "type": "number",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "criado_por",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "criado_por_nome",
+          "type": "text",
           "required": false,
           "system": false
         }
@@ -640,14 +714,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "equipment_sections",
@@ -668,7 +747,9 @@
           "system": false
         }
       ],
-      "indexes": ["CREATE INDEX idx_report_so ON service_reports (service_order_id)"]
+      "indexes": [
+        "CREATE INDEX idx_report_so ON service_reports (service_order_id)"
+      ]
     },
     {
       "name": "questionnaire_templates",
@@ -717,14 +798,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         },
         {
           "name": "target",
@@ -739,7 +825,9 @@
           "system": false
         }
       ],
-      "indexes": ["CREATE INDEX idx_qt_service_type ON questionnaire_templates (service_type)"]
+      "indexes": [
+        "CREATE INDEX idx_qt_service_type ON questionnaire_templates (service_type)"
+      ]
     },
     {
       "name": "bling_config",
@@ -813,7 +901,9 @@
           "system": false
         }
       ],
-      "indexes": ["CREATE UNIQUE INDEX idx_bling_config_chave ON bling_config (chave)"]
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_bling_config_chave ON bling_config (chave)"
+      ]
     },
     {
       "name": "bling_pedidos",
@@ -1031,7 +1121,9 @@
           "system": false
         }
       ],
-      "indexes": ["CREATE UNIQUE INDEX idx_crm_etapas_ordem ON crm_etapas (ordem)"]
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_crm_etapas_ordem ON crm_etapas (ordem)"
+      ]
     },
     {
       "name": "crm_origens",
@@ -1057,7 +1149,9 @@
           "system": false
         }
       ],
-      "indexes": ["CREATE UNIQUE INDEX idx_crm_origens_nome ON crm_origens (nome)"]
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_crm_origens_nome ON crm_origens (nome)"
+      ]
     },
     {
       "name": "crm_motivos_perda",
@@ -1083,7 +1177,9 @@
           "system": false
         }
       ],
-      "indexes": ["CREATE UNIQUE INDEX idx_crm_motivos_nome ON crm_motivos_perda (nome)"]
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_crm_motivos_nome ON crm_motivos_perda (nome)"
+      ]
     },
     {
       "name": "crm_negociacoes",
@@ -1148,14 +1244,25 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["aberta", "ganha", "perdida"]
+          "selectValues": [
+            "aberta",
+            "ganha",
+            "perdida"
+          ]
         },
         {
           "name": "tipo_servico",
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["preventiva", "corretiva", "instalacao", "laudo", "peca", "contrato"]
+          "selectValues": [
+            "preventiva",
+            "corretiva",
+            "instalacao",
+            "laudo",
+            "peca",
+            "contrato"
+          ]
         },
         {
           "name": "contato_nome",
@@ -1202,6 +1309,12 @@
         },
         {
           "name": "motivo_perda_texto",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "criado_por_nome",
           "type": "text",
           "required": false,
           "system": false
@@ -1310,14 +1423,16 @@
           "system": false
         }
       ],
-      "indexes": ["CREATE INDEX idx_crm_inter_neg ON crm_interacoes (negociacao_id)"]
+      "indexes": [
+        "CREATE INDEX idx_crm_inter_neg ON crm_interacoes (negociacao_id)"
+      ]
     },
     {
       "name": "crm_tarefas",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.view = true)",
-        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.view = true)",
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.view = true || @request.auth.role = 'technician')",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.view = true || @request.auth.role = 'technician')",
         "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.create = true)",
         "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.edit = true)",
         "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.edit = true)"
@@ -1348,7 +1463,13 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["ligacao", "visita", "email", "whatsapp", "outro"]
+          "selectValues": [
+            "ligacao",
+            "visita",
+            "email",
+            "whatsapp",
+            "outro"
+          ]
         },
         {
           "name": "prazo",
@@ -1371,6 +1492,19 @@
         },
         {
           "name": "observacoes",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "criado_por",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "criado_por_nome",
           "type": "text",
           "required": false,
           "system": false
@@ -1428,7 +1562,12 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["rascunho", "enviada", "aceita", "recusada"]
+          "selectValues": [
+            "rascunho",
+            "enviada",
+            "aceita",
+            "recusada"
+          ]
         },
         {
           "name": "observacoes",
@@ -1443,7 +1582,9 @@
           "system": false
         }
       ],
-      "indexes": ["CREATE UNIQUE INDEX idx_crm_proposta_numero ON crm_propostas (numero)"]
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_crm_proposta_numero ON crm_propostas (numero)"
+      ]
     },
     {
       "name": "crm_contratos",
