@@ -19,11 +19,6 @@
  *   POST /backend/v1/crm/negociacoes/{id}/mover — muda de etapa, com histórico
  */
 
-function podeVerTudo(e) {
-  const role = e.auth.getString('role')
-  return role === 'admin' || e.auth.getBool('permissions', 'crm', 'view') === true
-}
-
 routerAdd(
   'GET',
   '/backend/v1/crm/negociacoes',
@@ -75,12 +70,20 @@ routerAdd(
       params.q = busca
     }
 
-    const filtro = filtros.length ? filtros.join(' && ') : ''
+    // Filtro vazio NÃO é aceito: findRecordsByFilter falha e, com o erro
+    // engolido, a lista voltava vazia mesmo com negociação criada. Por isso a
+    // condição neutra `id != ""`.
+    const filtro = filtros.length ? filtros.join(' && ') : 'id != ""'
     let regs = []
+    let falhaListagem = ''
     try {
       regs = $app.findRecordsByFilter('crm_negociacoes', filtro, '-updated', 300, 0, params)
-    } catch (_) {
+    } catch (err) {
+      falhaListagem = String(err)
       regs = []
+    }
+    if (falhaListagem) {
+      return e.json(400, { error: 'Falha ao listar negociações: ' + falhaListagem })
     }
 
     // ---------- resolve nomes em bloco ----------
@@ -163,9 +166,6 @@ routerAdd(
       })
     }
 
-    if (erroListagem) {
-      return e.json(400, { error: 'Falha ao listar negociações: ' + erroListagem })
-    }
     return e.json(200, { negociacoes: lista, total: lista.length })
   },
   $apis.requireAuth(),
