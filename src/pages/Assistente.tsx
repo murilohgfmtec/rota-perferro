@@ -70,12 +70,53 @@ export default function Assistente() {
   const abortRef = useRef<AbortController | null>(null)
   const fimRef = useRef<HTMLDivElement | null>(null)
 
+  // Ao abrir a tela: lista as conversas e RETOMA a última usada.
+  //
+  // Sem isso a conversa "sumia" ao sair e voltar — ela estava salva no
+  // servidor, mas a tela abria vazia porque o estado do React não sobrevive à
+  // navegação. A conversa em uso fica guardada no navegador, por usuário.
   useEffect(() => {
+    let ativo = true
+    const chave = `assistente:ultima:${user?.id || 'anon'}`
+
     assistenteService
       .listarConversas()
-      .then(setConversas)
+      .then((lista) => {
+        if (!ativo) return
+        setConversas(lista)
+        let ultima = ''
+        try {
+          ultima = localStorage.getItem(chave) || ''
+        } catch {
+          /* modo privado sem storage */
+        }
+        // Retoma a última conversa que ainda existe; senão, a mais recente.
+        const existe = ultima && lista.some((c) => c.id === ultima)
+        const alvo = existe ? ultima : lista[0]?.id
+        if (alvo) {
+          assistenteService
+            .historico(alvo)
+            .then((historico) => {
+              if (!ativo || historico.length === 0) return
+              setConversaId(alvo)
+              setMensagens(
+                historico.map((m) => ({
+                  id: m.id,
+                  autor: m.role === 'user' ? 'usuario' : 'assistente',
+                  texto: m.content,
+                })),
+              )
+            })
+            .catch(() => {})
+        }
+      })
       .catch(() => setConversas([]))
-  }, [])
+
+    return () => {
+      ativo = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id])
 
   useEffect(() => {
     fimRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -113,6 +154,12 @@ export default function Assistente() {
         },
       })
       setConversaId(res.conversation_id)
+      // Lembra qual conversa está em uso, para retomar ao voltar na tela.
+      try {
+        localStorage.setItem(`assistente:ultima:${user?.id || 'anon'}`, res.conversation_id)
+      } catch {
+        /* modo privado sem storage */
+      }
       setMensagens((prev) =>
         prev.map((m) => (m.id === idAssistente && !m.texto ? { ...m, texto: res.content } : m)),
       )
@@ -145,12 +192,23 @@ export default function Assistente() {
   const novaConversa = () => {
     setMensagens([])
     setConversaId(null)
+    try {
+      // Sem isto, sair e voltar reabriria a conversa antiga.
+      localStorage.removeItem(`assistente:ultima:${user?.id || 'anon'}`)
+    } catch {
+      /* modo privado sem storage */
+    }
   }
 
   const abrirConversa = async (id: string) => {
     try {
       const historico = await assistenteService.historico(id)
       setConversaId(id)
+      try {
+        localStorage.setItem(`assistente:ultima:${user?.id || 'anon'}`, id)
+      } catch {
+        /* modo privado sem storage */
+      }
       setMensagens(
         historico.map((m) => ({
           id: m.id,

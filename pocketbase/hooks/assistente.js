@@ -322,8 +322,44 @@ routerAdd(
   (e) => {
     const userId = e.auth?.id
     if (!userId) return e.unauthorizedError('auth required')
-    const list = $ai.agent('assistente-rota').listConversations({ user_id: userId, limit: 30 })
-    return e.json(200, { items: list })
+    const bruto = $ai.agent('assistente-rota').listConversations({ user_id: userId, limit: 30 })
+
+    // O SDK devolve { conversations: [...] } (às vezes aninhado). O frontend
+    // espera um array simples em `items`. Sem esta normalização a lista
+    // chegava como objeto, o teste Array.isArray falhava e a tela mostrava
+    // "Nenhuma conversa ainda" mesmo com 15 conversas guardadas.
+    let lista = []
+    if (Array.isArray(bruto)) lista = bruto
+    else if (bruto && Array.isArray(bruto.items)) lista = bruto.items
+    else if (bruto && Array.isArray(bruto.conversations)) lista = bruto.conversations
+    else if (bruto && bruto.items && Array.isArray(bruto.items.conversations)) {
+      lista = bruto.items.conversations
+    }
+
+    const items = lista.map(function (c) {
+      let titulo = c.title || ''
+      // Título vazio deixa a lista ilegível (todas aparecem como "Conversa").
+      // Quando o agente não nomeia, usamos a data, que ao menos ordena a
+      // leitura: "Conversa de 19/11 09:12".
+      if (!titulo) {
+        const quando = c.updated || c.created || ''
+        const d = quando ? new Date(quando.replace(' ', 'T')) : null
+        titulo =
+          d && !isNaN(d.getTime())
+            ? 'Conversa de ' +
+              String(d.getDate()).padStart(2, '0') +
+              '/' +
+              String(d.getMonth() + 1).padStart(2, '0') +
+              ' ' +
+              String(d.getHours()).padStart(2, '0') +
+              ':' +
+              String(d.getMinutes()).padStart(2, '0')
+            : 'Conversa'
+      }
+      return { id: c.id, title: titulo, created: c.created, updated: c.updated }
+    })
+
+    return e.json(200, { items: items })
   },
   $apis.requireAuth(),
 )
@@ -334,12 +370,23 @@ routerAdd(
   (e) => {
     const userId = e.auth?.id
     if (!userId) return e.unauthorizedError('auth required')
-    const messages = $ai.agent('assistente-rota').listMessages({
+    const bruto = $ai.agent('assistente-rota').listMessages({
       conversation_id: e.request.pathValue('id'),
       user_id: userId,
       limit: 100,
     })
-    return e.json(200, { items: messages })
+
+    // Mesma normalização da lista de conversas: o SDK devolve um objeto com
+    // `messages`, e a tela espera um array em `items`.
+    let lista = []
+    if (Array.isArray(bruto)) lista = bruto
+    else if (bruto && Array.isArray(bruto.items)) lista = bruto.items
+    else if (bruto && Array.isArray(bruto.messages)) lista = bruto.messages
+    else if (bruto && bruto.items && Array.isArray(bruto.items.messages)) {
+      lista = bruto.items.messages
+    }
+
+    return e.json(200, { items: lista })
   },
   $apis.requireAuth(),
 )
