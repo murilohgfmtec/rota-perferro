@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+// `React.DragEvent` é usado nos tipos do arrastar; sem a importação de tipo o
+// build reclama de "Cannot find namespace 'React'".
+import type React from 'react'
 import { useNavigate } from 'react-router-dom'
 import { crmService, type EtapaFunil, type Negociacao } from '@/services/crm'
 import { Button } from '@/components/ui/button'
@@ -105,6 +108,16 @@ export default function ComercialFunil() {
   const [salvando, setSalvando] = useState(false)
 
   // modal de mover
+  // ---------- arrastar e soltar ----------
+  //
+  // PEDIDO DO DONO (19/11/2026): mover a negociação arrastando com o mouse,
+  // não só pelo botão. Uso o drag-and-drop nativo do navegador porque:
+  //  - não exige biblioteca extra (o bundle já é grande);
+  //  - funciona no desktop, que é onde há mouse;
+  //  - no celular o botão "Mover" continua sendo o caminho — arrastar com o
+  //    dedo em coluna que rola na horizontal briga com o gesto de rolagem.
+  const [arrastandoId, setArrastandoId] = useState<string | null>(null)
+  const [colunaAlvo, setColunaAlvo] = useState<string | null>(null)
   const [moverNeg, setMoverNeg] = useState<Negociacao | null>(null)
   const [moverEtapa, setMoverEtapa] = useState('')
   const [moverMotivo, setMoverMotivo] = useState('')
@@ -231,6 +244,38 @@ export default function ComercialFunil() {
 
   const etapaDestino = etapas.find((e) => e.id === moverEtapa)
 
+  /** Soltou o cartão numa coluna: abre o mesmo fluxo do botão "Mover". */
+  const soltarNaEtapa = async (negId: string, etapaId: string) => {
+    setArrastandoId(null)
+    setColunaAlvo(null)
+    const neg = negociacoes.find((n) => n.id === negId)
+    if (!neg || neg.etapa_id === etapaId) return
+    const etapa = etapas.find((e) => e.id === etapaId)
+    if (!etapa) return
+
+    // Perder exige motivo: nesse caso abre o modal em vez de mover direto,
+    // senão o arrasto burlaria a regra do motivo de perda.
+    if (etapa.eh_perdido) {
+      setMoverNeg(neg)
+      setMoverEtapa(etapaId)
+      return
+    }
+
+    // Movimento otimista: o cartão muda de coluna na hora. Se o servidor
+    // recusar, a lista recarrega e ele volta para o lugar certo.
+    setNegociacoes((atual) =>
+      atual.map((n) => (n.id === negId ? { ...n, etapa_id: etapaId, etapa: etapa.nome } : n)),
+    )
+    const r = await crmService.moverNegociacao(neg.id, etapaId)
+    if (!r.ok) {
+      toast.error(r.erro || 'Não foi possível mover.')
+      carregar()
+      return
+    }
+    toast.success(`${neg.titulo} → ${etapa.nome}`)
+    carregar()
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -295,7 +340,25 @@ export default function ComercialFunil() {
               return (
                 <div
                   key={etapa.id}
-                  className="w-[260px] shrink-0 flex flex-col rounded-xl border border-slate-800 bg-[#0f1624]"
+                  onDragOver={(ev) => {
+                    if (!arrastandoId) return
+                    ev.preventDefault()
+                    ev.dataTransfer.dropEffect = 'move'
+                    if (colunaAlvo !== etapa.id) setColunaAlvo(etapa.id)
+                  }}
+                  onDragLeave={() => {
+                    if (colunaAlvo === etapa.id) setColunaAlvo(null)
+                  }}
+                  onDrop={(ev) => {
+                    ev.preventDefault()
+                    const id = ev.dataTransfer.getData('text/plain') || arrastandoId
+                    if (id) void soltarNaEtapa(id, etapa.id)
+                  }}
+                  className={`w-[260px] shrink-0 flex flex-col rounded-xl border transition-colors ${
+                    colunaAlvo === etapa.id
+                      ? 'border-[#81C64D] bg-[#16261a] ring-1 ring-[#81C64D]/40'
+                      : 'border-slate-800 bg-[#0f1624]'
+                  }`}
                 >
                   <div className="px-3 py-2 border-b border-slate-800">
                     <div className="flex items-center gap-1.5">
@@ -320,6 +383,18 @@ export default function ComercialFunil() {
                         key={n.id}
                         neg={n}
                         etapa={etapa}
+                        arrastando={arrastandoId === n.id}
+                        onArrastarInicio={(ev) => {
+                          // text/plain é o que o navegador entrega no drop e
+                          // funciona mesmo com a página mudando.
+                          ev.dataTransfer.setData('text/plain', n.id)
+                          ev.dataTransfer.effectAllowed = 'move'
+                          setArrastandoId(n.id)
+                        }}
+                        onArrastarFim={() => {
+                          setArrastandoId(null)
+                          setColunaAlvo(null)
+                        }}
                         onAbrir={() => navigate(`/comercial/negociacao/${n.id}`)}
                         onMover={() => {
                           setMoverNeg(n)
@@ -571,12 +646,19 @@ function CartaoNegociacao({
   onAbrir,
   onMover,
   onOrcamento,
+  arrastando,
+  onArrastarInicio,
+  onArrastarFim,
 }: {
   neg: Negociacao
   etapa: EtapaFunil
   onAbrir: () => void
   onMover: () => void
   onOrcamento?: () => void
+  /** Arrastar com o mouse: o pedido do dono em 19/11/2026. */
+  arrastando?: boolean
+  onArrastarInicio?: (ev: React.DragEvent) => void
+  onArrastarFim?: () => void
 }) {
   const dias = diasParado(neg.ultima_interacao || neg.updated)
   const esfriando = etapa.dias_alerta > 0 && dias >= etapa.dias_alerta && neg.status === 'aberta'
@@ -584,8 +666,15 @@ function CartaoNegociacao({
 
   return (
     <div
+      // draggable no cartão inteiro: segurar em qualquer parte dele arrasta.
+      // O cursor "grab" avisa que é arrastável, sem precisar explicar.
+      draggable={!!onArrastarInicio}
+      onDragStart={onArrastarInicio}
+      onDragEnd={onArrastarFim}
       className={`rounded-lg border bg-slate-900/70 p-2 space-y-1.5 ${
         esfriando ? 'border-amber-600/50' : 'border-slate-800'
+      } ${arrastando ? 'opacity-40' : ''} ${
+        onArrastarInicio ? 'cursor-grab active:cursor-grabbing' : ''
       }`}
     >
       {/* O cartão INTEIRO é um botão de abrir. A borda esquerda verde e o

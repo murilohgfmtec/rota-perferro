@@ -344,6 +344,8 @@ export const crmService = {
 
   async salvarOrcamento(dados: {
     negociacao_id: string
+    /** Código digitado pelo vendedor. Vazio = gera automático. */
+    numero?: string
     itens: Array<{
       catalog_item_id?: string
       descricao: string
@@ -358,14 +360,28 @@ export const crmService = {
     representante_nome?: string
     representante_telefone?: string
     representante_email?: string
-  }): Promise<{ ok: boolean; erro?: string; id?: string; numero?: string }> {
+  }): Promise<{
+    ok: boolean
+    erro?: string
+    id?: string
+    numero?: string
+    codigoDuplicado?: boolean
+  }> {
     const res = await fetch(`${baseUrl}/backend/v1/crm/propostas`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
       body: JSON.stringify(dados),
     })
     const corpo = await res.json().catch(() => ({}))
-    if (!res.ok) return { ok: false, erro: corpo.error || 'Não foi possível salvar.' }
+    if (!res.ok) {
+      // 409 = código já usado por outro orçamento. A mensagem vem pronta do
+      // servidor e é mostrada no campo, não como erro genérico.
+      return {
+        ok: false,
+        erro: corpo.error || 'Não foi possível salvar.',
+        codigoDuplicado: corpo.codigo_duplicado === true,
+      }
+    }
     return {
       ok: true,
       id: corpo.proposta?.id,

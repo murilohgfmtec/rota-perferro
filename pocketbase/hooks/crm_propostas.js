@@ -358,14 +358,48 @@ routerAdd(
     } catch (_) {}
     if (!prop) prop = new Record(col)
 
-    if (!prop.getString('numero')) {
+    // ---------- número do orçamento ----------
+    //
+    // PEDIDO DO DONO (19/11/2026): "o código do orçamento também está sendo
+    // criado de forma aleatória como as OS anteriormente. Assim como a OS,
+    // precisa ter um campo colocar o código da forma como estamos acostumados
+    // a padronizar."
+    //
+    // Então o código é DIGITADO. A geração automática só entra quando o campo
+    // vem vazio — mesmo comportamento do número da OS. E a unicidade é
+    // verificada no SERVIDOR: código repetido faz dois orçamentos parecerem o
+    // mesmo documento, e a tela não é lugar de garantir isso.
+    const numeroPedido = String(body.numero || '').trim()
+    const numeroAtual = prop.getString('numero')
+
+    if (numeroPedido && numeroPedido !== numeroAtual) {
+      let ocupado = false
+      try {
+        const achados = $app.findRecordsByFilter('crm_propostas', 'numero = {:n}', '', 5, 0, {
+          n: numeroPedido,
+        })
+        for (let i = 0; i < achados.length; i++) {
+          if (achados[i].id !== prop.id) ocupado = true
+        }
+      } catch (_) {}
+      if (ocupado) {
+        return e.json(409, {
+          error: 'O código "' + numeroPedido + '" já está em uso por outro orçamento.',
+          codigo_duplicado: true,
+        })
+      }
+      prop.set('numero', numeroPedido)
+    } else if (!numeroAtual) {
       const ano = new Date().getFullYear()
       let numero = ''
       for (let t = 0; t < 12; t++) {
         const cand = 'ORC-' + ano + '-' + Math.floor(1000 + Math.random() * 9000)
-        let existe = null
+        let existe = false
         try {
-          existe = $app.findFirstRecordByFilter('crm_propostas', 'numero = {:n}', { n: cand })
+          const achados = $app.findRecordsByFilter('crm_propostas', 'numero = {:n}', '', 1, 0, {
+            n: cand,
+          })
+          if (achados.length) existe = true
         } catch (_) {}
         if (!existe) {
           numero = cand

@@ -92,6 +92,8 @@ export default function OrcamentoEditor() {
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
   const [proposta, setProposta] = useState<{ id: string; numero: string } | null>(null)
+  const [numero, setNumero] = useState('')
+  const [erroNumero, setErroNumero] = useState('')
   const [anexosAtuais, setAnexosAtuais] = useState<Array<{ nome: string }>>([])
   const [enviandoAnexo, setEnviandoAnexo] = useState(false)
 
@@ -179,6 +181,8 @@ export default function OrcamentoEditor() {
     setErro('')
     const r = await crmService.salvarOrcamento({
       negociacao_id: negociacaoId,
+      // Código digitado. Vazio = o servidor gera no padrão.
+      numero: numero.trim() || undefined,
       itens: validos.map((it) => ({
         catalog_item_id: it.catalog_item_id || undefined,
         descricao: it.descricao.trim(),
@@ -197,12 +201,21 @@ export default function OrcamentoEditor() {
     setSalvando(false)
 
     if (!r.ok || !r.id) {
+      // Código repetido não é erro de sistema: é aviso no próprio campo, para
+      // o vendedor trocar o código sem perder o que digitou.
+      if (r.codigoDuplicado) {
+        setErroNumero(r.erro || 'Esse código já está em uso.')
+        return
+      }
       setErro(r.erro || 'Não foi possível salvar.')
       toast.error(r.erro || 'Não foi possível salvar.')
       return
     }
 
+    setErroNumero('')
     setProposta({ id: r.id, numero: r.numero || '' })
+    // O código efetivo vai para o campo: se foi gerado, o vendedor passa a ver.
+    setNumero(r.numero || '')
     toast.success(`Orçamento ${r.numero} salvo.`)
 
     if (imprimirDepois) {
@@ -454,6 +467,36 @@ export default function OrcamentoEditor() {
               <Building2 className="w-3.5 h-3.5 text-slate-500" />
               Quem emite
             </h2>
+            {/* Código do orçamento: DIGITADO pelo vendedor, no padrão que a
+                empresa usa. Vazio = o sistema gera um. Mesmo comportamento do
+                número da OS. */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <Label className="text-[10px] text-slate-400">Código do orçamento</Label>
+                <span className="text-[9px] text-slate-500">vazio = gera automático</span>
+              </div>
+              <Input
+                value={numero}
+                onChange={(e) => {
+                  setNumero(e.target.value)
+                  setErroNumero('')
+                }}
+                placeholder={proposta?.numero || 'Ex.: ORC-2026-1234'}
+                className={`bg-slate-900 border-slate-700 text-xs text-white h-8 font-mono ${
+                  erroNumero ? 'border-rose-600' : ''
+                }`}
+              />
+              {erroNumero && (
+                <p className="text-[9px] text-rose-300 flex items-start gap-1">
+                  <AlertTriangle className="w-2.5 h-2.5 shrink-0 mt-0.5" />
+                  {erroNumero}
+                </p>
+              )}
+              {proposta?.numero && !numero && (
+                <p className="text-[9px] text-slate-500 font-mono">{proposta.numero}</p>
+              )}
+            </div>
+
             <div className="space-y-1">
               <Label className="text-[10px] text-slate-400">Revendedor (opcional)</Label>
               <Select value={revendedorId} onValueChange={setRevendedorId}>
