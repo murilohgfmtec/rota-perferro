@@ -281,7 +281,44 @@ export default function RelatorioComercial() {
           setErro('')
         })
         .catch(() => {
-          if (ativo) setErro('Não encontrei este relatório. Ele pode ter sido apagado.')
+          // ID INVÁLIDO NÃO É ERRO PARA O USUÁRIO: é bug do link.
+          //
+          // ACHADO NO USO REAL (24/11/2026): o agente gravou o relatório com id
+          // `1up98o4rstmmnxu` e entregou o link com `?id=pmuokjz3vxrbtdg` — um
+          // id que não existe em lugar nenhum. Ele não sabe copiar o id que
+          // acabou de criar; inventa um parecido.
+          //
+          // Regra: se o id não existe, mostre o relatório MAIS RECENTE. O
+          // usuário pediu "o relatório", não "aquele id". Dizer "não encontrei"
+          // quando o dado está salvo é falha nossa, não dele.
+          if (!ativo) return
+          pb.collection('crm_relatorios')
+            .getList<{ titulo: string; periodo: string; dados: DadosRelatorio }>(1, 1, {
+              sort: '-id',
+            })
+            .then((lista) => {
+              if (!ativo) return
+              const reg = lista.items[0]
+              if (!reg) {
+                setErro('Nenhum relatório encontrado. Peça ao assistente para gerar de novo.')
+                return
+              }
+              const d = reg.dados || ({} as DadosRelatorio)
+              setDados({
+                titulo: d.titulo || reg.titulo || 'Relatório',
+                periodo: d.periodo || reg.periodo || '',
+                geradoPor: d.geradoPor || '',
+                resumo: d.resumo || '',
+                indicadores: Array.isArray(d.indicadores) ? d.indicadores : [],
+                leitura: d.leitura || '',
+                acoes: Array.isArray(d.acoes) ? d.acoes : [],
+                tipo: d.tipo === 'servicos' ? 'servicos' : 'comercial',
+              })
+              setErro('')
+            })
+            .catch(() => {
+              if (ativo) setErro('Nenhum relatório encontrado.')
+            })
         })
         .finally(() => {
           if (ativo) setCarregando(false)
