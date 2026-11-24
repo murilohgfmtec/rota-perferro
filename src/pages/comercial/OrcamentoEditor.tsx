@@ -3,6 +3,11 @@ import { useNavigate, useParams } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
 import { crmService, type Revendedor, type DadosOrcamento } from '@/services/crm'
 import { abrirOrcamentoPdf } from '@/lib/orcamentoPdf'
+import {
+  CONDICAO_PADRAO,
+  CONDICAO_PADRAO_RESUMO,
+  ehCondicaoPadrao,
+} from '@/lib/condicoesComerciais'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -81,9 +86,10 @@ export default function OrcamentoEditor() {
   const [itens, setItens] = useState<ItemForm[]>([novoItem()])
   const [revendedorId, setRevendedorId] = useState('')
   const [validade, setValidade] = useState(hojeMais(15))
-  const [condicoes, setCondicoes] = useState(
-    'Pagamento: 50% na aprovação, 50% na entrega.\nPrazo de execução a combinar conforme agenda.',
-  )
+  // Nasce com a CONDIÇÃO PADRÃO da empresa (30% na entrega + 5x sem juros no
+  // boleto, definida pelo dono em 19/11/2026). O vendedor só apaga se a venda
+  // tiver condição diferente — o caso comum já vem pronto.
+  const [condicoes, setCondicoes] = useState(CONDICAO_PADRAO)
   const [observacoes, setObservacoes] = useState('')
   const [repNome, setRepNome] = useState('')
   const [repTelefone, setRepTelefone] = useState('')
@@ -439,13 +445,32 @@ export default function OrcamentoEditor() {
           <Card className="bg-[#121926] border-slate-800 p-3 sm:p-4 space-y-2">
             <h2 className="text-xs font-bold text-white">Condições e observações</h2>
             <div className="space-y-1">
-              <Label className="text-[10px] text-slate-400">Condições de pagamento</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-[10px] text-slate-400">Condições de pagamento</Label>
+                {/* Atalho para voltar ao padrão depois de editar à mão: sem
+                    isto, quem troca as condições e se arrepende teria de
+                    redigitar o texto inteiro. */}
+                {!ehCondicaoPadrao(condicoes) && (
+                  <button
+                    type="button"
+                    onClick={() => setCondicoes(CONDICAO_PADRAO)}
+                    className="text-[10px] text-[#81C64D] hover:underline"
+                  >
+                    usar padrão
+                  </button>
+                )}
+              </div>
               <Textarea
                 value={condicoes}
                 onChange={(e) => setCondicoes(e.target.value)}
                 rows={3}
                 className="bg-slate-900 border-slate-700 text-xs text-white resize-none"
               />
+              <p className="text-[10px] text-slate-500">
+                {ehCondicaoPadrao(condicoes)
+                  ? `Padrão da empresa: ${CONDICAO_PADRAO_RESUMO}`
+                  : 'Condição personalizada — vai sair assim no PDF.'}
+              </p>
             </div>
             <div className="space-y-1">
               <Label className="text-[10px] text-slate-400">Observações</Label>
