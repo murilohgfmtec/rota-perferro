@@ -1,5 +1,4 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { Toaster } from '@/components/ui/toaster'
 import { Toaster as Sonner } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AuthProvider, useAuth, AreaName } from '@/contexts/AuthContext'
@@ -58,8 +57,12 @@ const App = () => (
   <BrowserRouter>
     <TooltipProvider>
       <AuthProvider>
-        <Toaster />
-        <Sonner position="top-right" richColors />
+        {/* UM só Toaster.
+            Havia DOIS montados (`Toaster` do shadcn e `Sonner` do sonner), e o
+            segundo sobrescrevia a configuração do primeiro — por isso o aviso
+            ficava 4 s e sem botão de fechar, mesmo com o componente ajustado.
+            O de baixo (ui/sonner) é o configurado: 2 s, X e arrastar. */}
+        <Sonner />
         <Routes>
           {/* Public Routes without layout */}
           <Route path="/login" element={<Login />} />
