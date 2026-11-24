@@ -514,7 +514,33 @@ routerAdd(
   (e) => {
     const userId = e.auth?.id
     if (!userId) return e.unauthorizedError('auth required')
-    const bruto = $ai.agent('assistente-rota').listMessages({
+
+    // QUAL assistente: vem da query, igual à lista de conversas.
+    //
+    // BUG (relatado pelo dono em 24/11/2026: "os chats aparecem mas o
+    // histórico não; ao entrar a conversa está vazia. O de serviços funciona").
+    // A lista de conversas respeitava o `agent`, mas ESTA rota estava fixa em
+    // `assistente-rota`. Efeito: técnica em Serviços ok; ao abrir uma conversa
+    // do comercial, o servidor buscava as mensagens no agente ERRADO e devolvia
+    // lista vazia — a conversa aparecia, mas sem conteúdo.
+    const papel = e.auth.getString('role')
+    const pedidoAgente = String(e.request.url.query().get('agent') || '')
+    let slug = papel === 'sales' ? 'assistente-comercial' : 'assistente-rota'
+    if (pedidoAgente === 'assistente-comercial' || pedidoAgente === 'assistente-rota') {
+      slug = pedidoAgente
+    }
+    // Mesma checagem de permissão da lista: vendedor não lê histórico de campo
+    // e técnico não lê histórico do comercial.
+    const podeComercial = papel === 'admin' || papel === 'sales'
+    const podeCampo = papel === 'admin' || papel === 'technician'
+    if (slug === 'assistente-comercial' && !podeComercial) {
+      return e.forbiddenError('Sem acesso ao assistente comercial.')
+    }
+    if (slug === 'assistente-rota' && !podeCampo) {
+      return e.forbiddenError('Sem acesso ao assistente de campo.')
+    }
+
+    const bruto = $ai.agent(slug).listMessages({
       conversation_id: e.request.pathValue('id'),
       user_id: userId,
       limit: 100,
