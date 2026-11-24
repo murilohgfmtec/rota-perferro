@@ -301,8 +301,14 @@ export default function RelatorioComercial() {
     if (!id) {
       setCarregando(true)
       pb.collection('crm_relatorios')
-        .getList<{ titulo: string; periodo: string; dados: DadosRelatorio }>(1, 1, {
-          sort: '-created',
+        // NÃO usar sort '-created' nem '-updated': o PocketBase recusa (400
+        // "Something went wrong while processing your request") porque os
+        // campos de data automática não entram na resolução de sort. Foi
+        // exatamente o defeito que fazia a tela dizer "nenhum dado" com três
+        // relatórios gravados no banco. Ordena pelo id, que é cronológico na
+        // prática (timestamp), e confirma pelo campo `created` depois.
+        .getList<{ titulo: string; periodo: string; dados: DadosRelatorio }>(1, 5, {
+          sort: '-id',
         })
         .then((lista) => {
           if (!ativo) return
