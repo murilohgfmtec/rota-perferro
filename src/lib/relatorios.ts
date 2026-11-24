@@ -26,6 +26,10 @@ export interface RelatorioSalvo {
   periodo: string
   dados: Record<string, unknown> | null
   created?: string
+  /** Data de criação real. A coleção nasceu sem campo de data (0045) e só
+   *  ganhou `created`/`criado_em` na 0050 — sem isso não havia como saber
+   *  qual relatório era o mais recente. */
+  criado_em?: string
 }
 
 export async function buscarRelatorioMaisRecente(quantos = 20): Promise<RelatorioSalvo | null> {
@@ -35,7 +39,10 @@ export async function buscarRelatorioMaisRecente(quantos = 20): Promise<Relatori
   // `created` vem como "2026-11-24 14:03:12.123Z" — comparar como texto ISO
   // funciona, mas converter para data é mais seguro com fusos diferentes.
   const tempo = (r: RelatorioSalvo) => {
-    const t = Date.parse(String(r.created || '').replace(' ', 'T'))
+    // Prefere `criado_em`; cai para `created`. Registro antigo sem data vai
+    // para o fim da lista, que é o correto: sem data = registro de teste.
+    const bruto = r.criado_em || r.created || ''
+    const t = Date.parse(String(bruto).replace(' ', 'T'))
     return isNaN(t) ? 0 : t
   }
   return itens.slice().sort((a, b) => tempo(b) - tempo(a))[0]
