@@ -66,26 +66,49 @@ import pb from '@/lib/pocketbase/client'
  * cor do atraso e do erro; uma etapa vermelha pareceria problema. Por isso
  * "Perdido" usa rosa (rose), que é encerramento, não alerta.
  */
+/**
+ * Cores de etapa com MATIZ BEM SEPARADO.
+ *
+ * Aprendido na segunda reclamação do dono (24/11/2026): "azul, roxo e verde
+ * ficaram praticamente a mesma cor, evite tons pouco diferentes".
+ *
+ * Erro que cometi antes: usei matizes VIZINHOS (azul→ciano→índigo→violeta e
+ * esmeralda→verde→verde-água). Valores diferentes no banco, mancha igual no
+ * olho — em ponto de 8 px não há distinção.
+ *
+ * Regra agora: cada etapa numa família de matiz distinta. No máximo duas
+ * etapas da mesma família, e a segunda MUITO mais escura (nunca dois tons
+ * próximos). Vermelho segue fora: é cor de atraso e erro no resto do sistema.
+ */
 const CORES: Record<string, { dot: string; borda: string; fundo: string }> = {
-  slate: { dot: 'bg-slate-400', borda: 'border-slate-600', fundo: 'bg-slate-700/30' },
-  sky: { dot: 'bg-sky-400', borda: 'border-sky-500/30', fundo: 'bg-sky-500/10' },
-  cyan: { dot: 'bg-cyan-400', borda: 'border-cyan-500/30', fundo: 'bg-cyan-500/10' },
-  indigo: { dot: 'bg-indigo-400', borda: 'border-indigo-500/30', fundo: 'bg-indigo-500/10' },
-  violet: { dot: 'bg-violet-400', borda: 'border-violet-500/30', fundo: 'bg-violet-500/10' },
-  fuchsia: {
-    dot: 'bg-fuchsia-400',
-    borda: 'border-fuchsia-500/30',
-    fundo: 'bg-fuchsia-500/10',
+  slate: { dot: 'bg-slate-300', borda: 'border-slate-500/40', fundo: 'bg-slate-500/10' },
+  blue: { dot: 'bg-blue-500', borda: 'border-blue-500/40', fundo: 'bg-blue-500/10' },
+  yellow: { dot: 'bg-yellow-400', borda: 'border-yellow-500/40', fundo: 'bg-yellow-500/10' },
+  orange: { dot: 'bg-orange-500', borda: 'border-orange-500/40', fundo: 'bg-orange-500/10' },
+  pink: { dot: 'bg-pink-500', borda: 'border-pink-500/40', fundo: 'bg-pink-500/10' },
+  purple: { dot: 'bg-purple-500', borda: 'border-purple-500/40', fundo: 'bg-purple-500/10' },
+  green: { dot: 'bg-green-500', borda: 'border-green-500/40', fundo: 'bg-green-500/10' },
+  cyan: { dot: 'bg-cyan-400', borda: 'border-cyan-500/40', fundo: 'bg-cyan-500/10' },
+  // 2ª vez da família, em tom MUITO mais escuro.
+  'green-dark': {
+    dot: 'bg-green-800',
+    borda: 'border-green-800/50',
+    fundo: 'bg-green-900/40',
   },
-  amber: { dot: 'bg-amber-400', borda: 'border-amber-500/30', fundo: 'bg-amber-500/10' },
-  emerald: {
-    dot: 'bg-emerald-400',
-    borda: 'border-emerald-500/30',
-    fundo: 'bg-emerald-500/10',
+  'slate-dark': {
+    dot: 'bg-slate-700',
+    borda: 'border-slate-700/60',
+    fundo: 'bg-slate-800/50',
   },
-  green: { dot: 'bg-green-400', borda: 'border-green-500/30', fundo: 'bg-green-500/10' },
-  teal: { dot: 'bg-teal-400', borda: 'border-teal-500/30', fundo: 'bg-teal-500/10' },
-  rose: { dot: 'bg-rose-400', borda: 'border-rose-500/30', fundo: 'bg-rose-500/10' },
+  // Compatibilidade com relatórios e telas antigas que ainda gravem estes nomes.
+  sky: { dot: 'bg-blue-500', borda: 'border-blue-500/40', fundo: 'bg-blue-500/10' },
+  amber: { dot: 'bg-yellow-400', borda: 'border-yellow-500/40', fundo: 'bg-yellow-500/10' },
+  emerald: { dot: 'bg-green-500', borda: 'border-green-500/40', fundo: 'bg-green-500/10' },
+  teal: { dot: 'bg-cyan-400', borda: 'border-cyan-500/40', fundo: 'bg-cyan-500/10' },
+  rose: { dot: 'bg-slate-700', borda: 'border-slate-700/60', fundo: 'bg-slate-800/50' },
+  violet: { dot: 'bg-purple-500', borda: 'border-purple-500/40', fundo: 'bg-purple-500/10' },
+  indigo: { dot: 'bg-blue-500', borda: 'border-blue-500/40', fundo: 'bg-blue-500/10' },
+  fuchsia: { dot: 'bg-pink-500', borda: 'border-pink-500/40', fundo: 'bg-pink-500/10' },
 }
 
 function cor(nome: string) {
