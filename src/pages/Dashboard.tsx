@@ -364,7 +364,7 @@ export default function Dashboard() {
                   variant="ghost"
                   size="icon"
                   onClick={view === 'month' ? prevMonth : view === 'week' ? prevWeek : prevDay}
-                  className="h-8 w-8 text-slate-300 hover:text-white"
+                  className="h-9 w-9 min-h-[36px] text-slate-300 hover:text-white"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </Button>
@@ -372,7 +372,7 @@ export default function Dashboard() {
                   variant="ghost"
                   size="sm"
                   onClick={resetToCurrentPeriod}
-                  className="h-8 px-2.5 text-xs text-slate-300 hover:text-white"
+                  className="h-9 min-h-[36px] px-3 text-xs text-slate-300 hover:text-white"
                 >
                   {view === 'month' ? 'Mês Atual' : view === 'week' ? 'Semana Atual' : 'Hoje'}
                 </Button>
@@ -380,7 +380,7 @@ export default function Dashboard() {
                   variant="ghost"
                   size="icon"
                   onClick={view === 'month' ? nextMonth : view === 'week' ? nextWeek : nextDay}
-                  className="h-8 w-8 text-slate-300 hover:text-white"
+                  className="h-9 w-9 min-h-[36px] text-slate-300 hover:text-white"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </Button>

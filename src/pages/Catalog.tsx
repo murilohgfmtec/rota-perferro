@@ -566,7 +566,7 @@ export default function Catalog() {
                           type="button"
                           variant="ghost"
                           onClick={() => openDelete(item)}
-                          className="h-8 px-2 text-red-400 hover:text-red-300 hover:bg-red-500/10 text-xs"
+                          className="h-9 min-h-[36px] px-3 text-red-400 hover:text-red-300 hover:bg-red-500/10 text-xs"
                           title="Excluir item"
                         >
                           <Trash2 className="w-3.5 h-3.5 mr-1" />

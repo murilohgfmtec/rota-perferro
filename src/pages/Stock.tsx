@@ -698,7 +698,7 @@ export default function Stock() {
                             type="button"
                             variant="ghost"
                             onClick={() => openEdit(stock)}
-                            className="h-8 px-2 text-slate-300 hover:text-white hover:bg-slate-800 text-xs"
+                            className="h-9 min-h-[36px] px-3 text-slate-300 hover:text-white hover:bg-slate-800 text-xs"
                             title="Editar saldo"
                           >
                             <Edit className="w-3.5 h-3.5 mr-1" />
