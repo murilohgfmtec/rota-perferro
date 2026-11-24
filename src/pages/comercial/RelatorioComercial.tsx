@@ -257,6 +257,10 @@ export default function RelatorioComercial() {
     // Tentei antes mandar os dados todos na URL. Não funciona: o modelo corta
     // a URL no primeiro parêntese e o relatório chega pela metade. Com id, o
     // agente só precisa acertar uma string curta.
+    // ORDEM IMPORTANTE: ou busca por id, ou busca o mais recente. São
+    // exclusivos. Antes, o bloco "sem id" ficou FORA do if e depois do return
+    // do if, então a tela com link fixo caía no montarDados() vazio e mostrava
+    // "nenhum dado" com o relatório gravado no banco.
     if (id) {
       setCarregando(true)
       pb.collection('crm_relatorios')
