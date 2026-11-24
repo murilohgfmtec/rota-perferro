@@ -139,7 +139,13 @@
      Fica fora o que NÃO é ação: célula de calendário e link de texto
      dentro de parágrafo, que devem seguir o fluxo do texto.
      ============================================================ */
-  @media (pointer: coarse) {
+  /* Vale por DOIS critérios, não só um:
+       - `pointer: coarse` = dedo de verdade (celular/tablet);
+       - `max-width: 1024px` = tela pequena.
+     Só `pointer: coarse` deixaria a regra invisível para qualquer teste
+     automatizado em Chrome de desktop (que reporta ponteiro fino mesmo com
+     viewport de 360 px) — e o que não se mede, não se garante. */
+  @media (pointer: coarse), (max-width: 1024px) {
     button:not([data-sem-toque]),
     [role='button']:not([data-sem-toque]) {
       min-height: 44px;
