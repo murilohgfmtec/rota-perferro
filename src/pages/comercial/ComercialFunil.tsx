@@ -48,21 +48,44 @@ import pb from '@/lib/pocketbase/client'
  *    precisão de mira.
  */
 
+/**
+ * Uma cor por etapa — 10 etapas, 10 cores.
+ *
+ * Antes eram 4 cores repetidas, com a ideia de que a cor significaria FASE
+ * (azul = início, âmbar = meio, verde = fim). Não funciona: quatro colunas
+ * verdes seguidas são indistinguíveis de relance, e o vendedor não consegue
+ * dizer em que coluna está olhando a cor. O dono apontou em 24/11/2026.
+ *
+ * A progressão é intencional, não arco-íris:
+ *   frio (cinza/azul/ciano) → aprofunda (índigo/violeta/fúcsia)
+ *   → fecha (verde) → encerra (verde-água) → perdeu (rosa apagado)
+ * Quanto mais perto de fechar, mais quente. Se uma etapa nova aparecer sem cor
+ * conhecida, cai no azul — nunca quebra a tela.
+ *
+ * REGRA QUE VALE PARA O RESTO DO SISTEMA: vermelho não é cor de etapa. É a
+ * cor do atraso e do erro; uma etapa vermelha pareceria problema. Por isso
+ * "Perdido" usa rosa (rose), que é encerramento, não alerta.
+ */
 const CORES: Record<string, { dot: string; borda: string; fundo: string }> = {
+  slate: { dot: 'bg-slate-400', borda: 'border-slate-600', fundo: 'bg-slate-700/30' },
   sky: { dot: 'bg-sky-400', borda: 'border-sky-500/30', fundo: 'bg-sky-500/10' },
+  cyan: { dot: 'bg-cyan-400', borda: 'border-cyan-500/30', fundo: 'bg-cyan-500/10' },
+  indigo: { dot: 'bg-indigo-400', borda: 'border-indigo-500/30', fundo: 'bg-indigo-500/10' },
+  violet: { dot: 'bg-violet-400', borda: 'border-violet-500/30', fundo: 'bg-violet-500/10' },
+  fuchsia: {
+    dot: 'bg-fuchsia-400',
+    borda: 'border-fuchsia-500/30',
+    fundo: 'bg-fuchsia-500/10',
+  },
   amber: { dot: 'bg-amber-400', borda: 'border-amber-500/30', fundo: 'bg-amber-500/10' },
   emerald: {
     dot: 'bg-emerald-400',
     borda: 'border-emerald-500/30',
     fundo: 'bg-emerald-500/10',
   },
-  slate: { dot: 'bg-slate-400', borda: 'border-slate-600', fundo: 'bg-slate-700/30' },
+  green: { dot: 'bg-green-400', borda: 'border-green-500/30', fundo: 'bg-green-500/10' },
+  teal: { dot: 'bg-teal-400', borda: 'border-teal-500/30', fundo: 'bg-teal-500/10' },
   rose: { dot: 'bg-rose-400', borda: 'border-rose-500/30', fundo: 'bg-rose-500/10' },
-  violet: {
-    dot: 'bg-violet-400',
-    borda: 'border-violet-500/30',
-    fundo: 'bg-violet-500/10',
-  },
 }
 
 function cor(nome: string) {
