@@ -310,16 +310,15 @@ export default function Assistente() {
                 {/* Nome igual ao do seletor: se o botão diz "Serviços", o
                     título não pode dizer "Assistente Rota" — era mais um nome
                     para a mesma coisa. */}
+                {/* NOME DO AGENTE preservado: "Assistente Rota" e "Assistente
+                    Comercial". O dono pediu para renomear o RÓTULO do seletor
+                    (Campo → Serviços), NÃO o nome do assistente. Trocar o nome
+                    aqui foi erro meu e está revertido (0.0.235). */}
                 <div className="text-xs font-bold text-white truncate">
-                  {agente === 'assistente-comercial'
-                    ? 'Assistente de Vendas'
-                    : 'Assistente de Serviços'}
+                  {agente === 'assistente-comercial' ? 'Assistente Comercial' : 'Assistente Rota'}
                 </div>
                 <div className="text-[10px] text-slate-400 truncate">
-                  {agente === 'assistente-comercial'
-                    ? 'Funil, tarefas e orçamento'
-                    : 'OS, agenda e estoque'}{' '}
-                  — {user?.name || 'usuário'}
+                  Fala com o seu acesso — {user?.name || 'usuário'}
                 </div>
               </div>
             </div>
