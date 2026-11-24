@@ -262,7 +262,7 @@ export function gerarHtmlOrcamento(d: DadosOrcamento): string {
 
 <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:12px 0 10px;border-bottom:1px solid ${CINZA_LINHA}">
   <div style="display:flex;align-items:center;gap:10px">
-    <!-- `onerror` desenha o nome caso a imagem falhe: um orçamento NUNCA pode
+    <!-- onerror desenha o nome caso a imagem falhe: um orçamento NUNCA pode
          sair sem identificar a Perferro, e imagem quebrada imprime um espaço
          em branco sem avisar ninguém. -->
     <img
