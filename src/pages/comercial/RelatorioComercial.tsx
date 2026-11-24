@@ -27,9 +27,10 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
+import pb from '@/lib/pocketbase/client'
 import logoperferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
 import { Button } from '@/components/ui/button'
-import { ChevronLeft, Printer, Loader2 } from 'lucide-react'
+import { ChevronLeft, Printer, Loader2, AlertTriangle } from 'lucide-react'
 
 const AZUL = '#121926'
 const VERDE = '#81C64D'
@@ -231,15 +232,54 @@ export default function RelatorioComercial() {
   const [carregando, setCarregando] = useState(true)
   const [dados, setDados] = useState<DadosRelatorio | null>(null)
 
+  const [erro, setErro] = useState('')
+
   useEffect(() => {
-    // 1º: parâmetros da URL (é assim que o agente entrega o link).
+    let ativo = true
+    const id = params.get('id') || ''
+
+    // 1º: relatório SALVO (link curto que o agente entrega).
+    //
+    // Tentei antes mandar os dados todos na URL. Não funciona: o modelo corta
+    // a URL no primeiro parêntese e o relatório chega pela metade. Com id, o
+    // agente só precisa acertar uma string curta.
+    if (id) {
+      setCarregando(true)
+      pb.collection('crm_relatorios')
+        .getOne<{ titulo: string; periodo: string; dados: DadosRelatorio }>(id)
+        .then((reg) => {
+          if (!ativo) return
+          const d = reg.dados || ({} as DadosRelatorio)
+          setDados({
+            titulo: d.titulo || reg.titulo || 'Relatório comercial',
+            periodo: d.periodo || reg.periodo || '',
+            geradoPor: d.geradoPor || '',
+            resumo: d.resumo || '',
+            indicadores: Array.isArray(d.indicadores) ? d.indicadores : [],
+            leitura: d.leitura || '',
+            acoes: Array.isArray(d.acoes) ? d.acoes : [],
+          })
+          setErro('')
+        })
+        .catch(() => {
+          if (ativo) setErro('Não encontrei este relatório. Ele pode ter sido apagado.')
+        })
+        .finally(() => {
+          if (ativo) setCarregando(false)
+        })
+      return () => {
+        ativo = false
+      }
+    }
+
+    // 2º: parâmetros na URL (compatibilidade com o formato anterior).
     const daUrl = montarDados(params)
     if (daUrl.indicadores.length || daUrl.resumo || daUrl.acoes.length) {
       setDados(daUrl)
       setCarregando(false)
       return
     }
-    // 2º: o que a tela do assistente guardou.
+    // 3º: o que a tela do assistente guardou na sessão.
     try {
       const bruto = sessionStorage.getItem('relatorio-comercial')
       if (bruto) {
@@ -284,9 +324,15 @@ export default function RelatorioComercial() {
     return (
       <div className="max-w-xl space-y-3">
         <h1 className="text-lg font-bold text-white">Relatório comercial</h1>
+        {erro && (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-[11px] text-amber-200">{erro}</p>
+          </div>
+        )}
         <p className="text-xs text-slate-400">
           Nenhum dado de relatório disponível. Peça ao Assistente Comercial para gerar o relatório —
-          ele monta os números e entrega o link para esta tela.
+          ele monta os números, salva e entrega o link para esta tela.
         </p>
         <Button
           variant="outline"

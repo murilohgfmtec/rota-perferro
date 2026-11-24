@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-24T14:28:06.168Z",
+  "generatedAt": "2026-11-24T14:33:39.593Z",
   "collections": [
     {
       "name": "users",
@@ -1825,6 +1825,51 @@
       "indexes": [
         "CREATE INDEX idx_revendedor_nome ON crm_revendedores (nome)"
       ]
+    },
+    {
+      "name": "crm_relatorios",
+      "type": "base",
+      "apiRules": {
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || criado_por = @request.auth.id)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || criado_por = @request.auth.id)",
+        "create": "@request.auth.id != ''",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || criado_por = @request.auth.id)",
+        "delete": "@request.auth.role = 'admin'"
+      },
+      "fields": [
+        {
+          "name": "titulo",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "periodo",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "dados",
+          "type": "json",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "criado_por",
+          "type": "relation",
+          "required": false,
+          "system": false,
+          "collectionRef": "users"
+        },
+        {
+          "name": "criado_por_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        }
+      ],
+      "indexes": []
     }
   ]
 }
