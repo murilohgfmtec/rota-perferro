@@ -47,12 +47,45 @@ function dataBR(iso: string): string {
   return d.toLocaleDateString('pt-BR')
 }
 
-/** URL absoluta: o HTML do PDF abre em outra janela e precisa do host. */
+/**
+ * URL absoluta: o HTML do PDF abre em outra janela e precisa do host.
+ *
+ * BUG (relatado pelo dono em 19/11/2026: "está sem a logo da Perferro"): a
+ * janela do PDF é criada por `window.open('', '_blank')`, então o documento
+ * nasce em `about:blank`. Nesse documento, caminho RELATIVO não resolve: a
+ * logo importada pelo Vite chega como `/assets/logos-...png` e o navegador
+ * procura em `about:blank/assets/...`, que não existe. A imagem some sem erro
+ * nenhum na tela.
+ *
+ * Agora:
+ *  - `/assets/...` e qualquer caminho iniciado por `/` recebem a ORIGEM da
+ *    página (é onde o bundle vive);
+ *  - `/api/...` e `/backend/...` recebem o host do backend (o PocketBase fica
+ *    fora deste domínio em produção);
+ *  - o resto continua intocado.
+ */
 function absoluta(url: string): string {
   if (!url) return ''
   if (/^https?:\/\//i.test(url) || url.startsWith('data:')) return url
-  const base = import.meta.env.VITE_POCKETBASE_URL || ''
-  return base + url
+
+  const origem = typeof window !== 'undefined' ? window.location.origin : ''
+  const backend = import.meta.env.VITE_POCKETBASE_URL || ''
+
+  if (url.startsWith('/api/') || url.startsWith('/backend/')) {
+    return (backend || origem) + url
+  }
+  if (url.startsWith('/')) {
+    return origem + url
+  }
+  return url
+}
+
+/** Logo da Perferro em URL absoluta — sempre presente no documento. */
+function logoPerferroAbsoluta(): string {
+  const origem = typeof window !== 'undefined' ? window.location.origin : ''
+  if (/^https?:\/\//i.test(logoperferro)) return logoperferro
+  if (logoperferro.startsWith('data:')) return logoperferro
+  return origem + (logoperferro.startsWith('/') ? logoperferro : '/' + logoperferro)
 }
 
 // Identidade da Perferro.
@@ -229,7 +262,19 @@ export function gerarHtmlOrcamento(d: DadosOrcamento): string {
 
 <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:12px 0 10px;border-bottom:1px solid ${CINZA_LINHA}">
   <div style="display:flex;align-items:center;gap:10px">
-    <img src="${logoperferro}" style="height:42px;width:auto" />
+    <!-- `onerror` desenha o nome caso a imagem falhe: um orçamento NUNCA pode
+         sair sem identificar a Perferro, e imagem quebrada imprime um espaço
+         em branco sem avisar ninguém. -->
+    <img
+      src="${logoPerferroAbsoluta()}"
+      style="height:42px;width:auto"
+      alt="Perferro Climatizadores"
+      onerror="this.style.display='none';this.nextElementSibling.style.display='block'"
+    />
+    <div style="display:none;line-height:1.1">
+      <div style="font-size:15pt;font-weight:800;color:${AZUL};letter-spacing:-.3px">PERFERRO</div>
+      <div style="font-size:7.5pt;color:${CINZA};letter-spacing:2.2px;text-transform:uppercase">Climatizadores</div>
+    </div>
   </div>
   <div style="text-align:right">
     <div style="font-size:7.5pt;color:${CINZA};letter-spacing:1.6px;text-transform:uppercase">Proposta comercial</div>
