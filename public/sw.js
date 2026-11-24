@@ -10,9 +10,23 @@
  * - NUNCA cacheia requisição de outro domínio (o backend fica fora deste worker).
  * - Navegação: rede primeiro; cache apenas quando está offline.
  */
-// Trocar o nome a cada publicação: o app instalado descarta o cache antigo no próximo acesso,
-// senão o celular pode abrir com os arquivos da versão anterior.
-const CACHE = 'rota-perferro-v3'
+// ACHADO NA RODADA DE TESTES DE CELULAR (19/11/2026)
+//
+// O cache era "cache primeiro": o JS e o CSS vinham do cache e só depois iam à
+// rede. Consequência para o técnico: publicava-se a correção e o celular dele
+// continuava rodando o arquivo antigo — inclusive botões que já tinham sido
+// corrigidos apareciam pequenos, porque o CSS era o velho. Foi exatamente o
+// que o teste automático viu enquanto o navegador limpo via a versão nova.
+//
+// Agora:
+//  - HTML (navegação): REDE PRIMEIRO, cache só offline.
+//  - JS/CSS/assets com hash no nome: cache primeiro (o nome muda a cada build,
+//    então cache nunca serve arquivo velho).
+//  - resto: rede primeiro.
+//
+// E o nome do cache precisa subir A CADA PUBLICAÇÃO, senão o aparelho guarda o
+// pacote anterior. Este valor é trocado pelo pipeline de build.
+const CACHE = 'rota-perferro-v4'
 const SHELL = ['/', '/manifest.json', '/icons/app-icon.svg']
 
 // PNG do aplicativo (base64 -> bytes na entrega)
@@ -171,21 +185,46 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
+  // Arquivos com hash no nome (`/assets/index-a1b2c3.js`): o nome muda a cada
+  // build, então servir do cache é seguro e rápido.
+  const temHash = /\/assets\/.+-[a-z0-9]{6,}\.(js|css|woff2?)$/i.test(url.pathname)
+
+  if (temHash) {
+    event.respondWith(
+      caches.match(request).then((cached) => {
+        if (cached) return cached
+        return fetch(request)
+          .then((response) => {
+            if (response && response.ok && response.type === 'basic') {
+              const copy = response.clone()
+              caches
+                .open(CACHE)
+                .then((cache) => cache.put(request, copy))
+                .catch(() => undefined)
+            }
+            return response
+          })
+          .catch(() => cached)
+      }),
+    )
+    return
+  }
+
+  // Todo o resto (inclusive sw.js, manifest e ícones que NÃO têm hash):
+  // REDE PRIMEIRO, cache como reserva offline. Assim uma correção publicada
+  // chega no celular do técnico na próxima abertura, não na próxima reinstalação.
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const network = fetch(request)
-        .then((response) => {
-          if (response && response.ok && response.type === 'basic') {
-            const copy = response.clone()
-            caches
-              .open(CACHE)
-              .then((cache) => cache.put(request, copy))
-              .catch(() => undefined)
-          }
-          return response
-        })
-        .catch(() => cached)
-      return cached || network
-    }),
+    fetch(request)
+      .then((response) => {
+        if (response && response.ok && response.type === 'basic') {
+          const copy = response.clone()
+          caches
+            .open(CACHE)
+            .then((cache) => cache.put(request, copy))
+            .catch(() => undefined)
+        }
+        return response
+      })
+      .catch(() => caches.match(request)),
   )
 })
