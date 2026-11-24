@@ -401,7 +401,7 @@ export default function Dashboard() {
               <div className="flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5 ml-1">
                 <button
                   onClick={() => setView('month')}
-                  className={`px-3 py-1 text-xs rounded-md font-semibold transition-colors ${
+                  className={`px-3 py-2 min-h-[36px] text-xs rounded-md font-semibold transition-colors ${
                     view === 'month'
                       ? 'bg-[#81C64D] text-[#121926]'
                       : 'text-slate-300 hover:text-white'
@@ -411,7 +411,7 @@ export default function Dashboard() {
                 </button>
                 <button
                   onClick={() => setView('week')}
-                  className={`px-3 py-1 text-xs rounded-md font-semibold transition-colors ${
+                  className={`px-3 py-2 min-h-[36px] text-xs rounded-md font-semibold transition-colors ${
                     view === 'week'
                       ? 'bg-[#81C64D] text-[#121926]'
                       : 'text-slate-300 hover:text-white'
@@ -421,7 +421,7 @@ export default function Dashboard() {
                 </button>
                 <button
                   onClick={() => setView('day')}
-                  className={`px-3 py-1 text-xs rounded-md font-semibold transition-colors ${
+                  className={`px-3 py-2 min-h-[36px] text-xs rounded-md font-semibold transition-colors ${
                     view === 'day'
                       ? 'bg-[#81C64D] text-[#121926]'
                       : 'text-slate-300 hover:text-white'
