@@ -36,6 +36,10 @@ export default function Layout() {
   // Grupo "Comercial" fechado por padrão: assim o menu cabe na tela e o
   // "Assistente" fica sempre visível. Abre sozinho na tela do grupo.
   const [abrirComercial, setAbrirComercial] = useState(false)
+  // Estado separado para o celular: o desktop e o menu mobile são dois
+  // componentes diferentes, cada um com o seu recolhimento. Compartilhar o
+  // mesmo estado faria abrir num e fechar no outro sem o usuário entender.
+  const [abrirComercialMobile, setAbrirComercialMobile] = useState(false)
 
   // If we are on public QR code page or login page, do not render layout chrome
   if (location.pathname.startsWith('/public/') || location.pathname === '/login') {
@@ -285,39 +289,53 @@ export default function Layout() {
         {/* Mobile dropdown menu */}
         {mobileMenuOpen && (
           <div className="md:hidden bg-[#121926] border-b border-slate-800 p-4 space-y-2 z-20 animate-fade-in">
-            {/* No CELULAR o grupo "Comercial" abre SEMPRE aberto.
-                No desktop ele é recolhível para o menu caber na altura da
-                tela; no celular o menu tem rolagem própria, então não há
-                motivo para esconder — e esconder criava um buraco real: Funil,
-                Tarefas e Revendedores simplesmente NÃO EXISTIAM no telefone,
-                que é onde o vendedor trabalha. */}
+            {/* Grupo "Comercial" RECOLHIDO no celular (decisão do dono,
+                19/11/2026: aberto sempre "polui a tela com muitas opções").
+                Tocar em "Comercial" abre Funil, Tarefas e Revendedores.
+                Recolhido NÃO significa escondido: o grupo tem botão próprio e
+                fica visível — o que não pode acontecer é a tela começar com 11
+                itens, entre eles quatro do comercial, em cima de um menu de
+                celular. */}
             {itensComerciais.length > 0 && (
-              <div className="mb-2">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 px-3 py-1">
-                  Comercial
-                </div>
-                <div className="border-l border-slate-800 ml-4 pl-2 space-y-1">
-                  {itensComerciais.map((sub) => {
-                    const SubIcone = sub.icon
-                    return (
-                      <NavLink
-                        key={`m-${sub.to}`}
-                        to={sub.to}
-                        onClick={() => setMobileMenuOpen(false)}
-                        className={({ isActive }) =>
-                          `flex items-center gap-3 px-2.5 py-2 rounded-lg text-[13px] ${
-                            isActive
-                              ? 'bg-[#81C64D]/15 text-[#81C64D] font-semibold'
-                              : 'text-slate-300 hover:bg-slate-800'
-                          }`
-                        }
-                      >
-                        <SubIcone className="w-4 h-4 shrink-0" />
-                        <span>{sub.label}</span>
-                      </NavLink>
-                    )
-                  })}
-                </div>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setAbrirComercialMobile((v) => !v)}
+                  aria-expanded={abrirComercialMobile}
+                  className="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium text-slate-300 hover:bg-slate-800"
+                >
+                  <TrendingUp className="w-4 h-4 shrink-0" />
+                  <span className="flex-1 text-left">Comercial</span>
+                  <ChevronDown
+                    className={`w-4 h-4 shrink-0 transition-transform ${
+                      abrirComercialMobile ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+                {abrirComercialMobile && (
+                  <div className="border-l border-slate-800 ml-5 pl-2 space-y-1 mt-1">
+                    {itensComerciais.map((sub) => {
+                      const SubIcone = sub.icon
+                      return (
+                        <NavLink
+                          key={`m-${sub.to}`}
+                          to={sub.to}
+                          onClick={() => setMobileMenuOpen(false)}
+                          className={({ isActive }) =>
+                            `flex items-center gap-3 px-2.5 py-2 rounded-lg text-[13px] ${
+                              isActive
+                                ? 'bg-[#81C64D]/15 text-[#81C64D] font-semibold'
+                                : 'text-slate-300 hover:bg-slate-800'
+                            }`
+                          }
+                        >
+                          <SubIcone className="w-4 h-4 shrink-0" />
+                          <span>{sub.label}</span>
+                        </NavLink>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -340,6 +358,25 @@ export default function Layout() {
                 </NavLink>
               )
             })}
+
+            {/* O ASSISTENTE falta aqui se eu esquecer — foi o que o teste de
+                paridade acusou (0.0.237): ao separar o assistente do array
+                `navItems` para dar nome por perfil no desktop, o celular, que
+                renderiza a partir desse array, ficou sem a entrada e o
+                assistente virou inalcançável no telefone. */}
+            <NavLink
+              to={assistenteItem.to}
+              onClick={() => setMobileMenuOpen(false)}
+              className={({ isActive }) =>
+                `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium ${
+                  isActive ? 'bg-[#81C64D] text-[#121926]' : 'text-slate-300 hover:bg-slate-800'
+                }`
+              }
+            >
+              <assistenteItem.icon className="w-4 h-4" />
+              <span>{assistenteItem.label}</span>
+            </NavLink>
+
             <InstallAppButton compact />
             <div className="pt-2 border-t border-slate-800 flex justify-between items-center">
               <span className="text-xs text-slate-400">{user?.name}</span>
