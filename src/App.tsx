@@ -26,6 +26,7 @@ import ComercialTarefas from './pages/comercial/ComercialTarefas'
 import NegociacaoDetalhe from './pages/comercial/NegociacaoDetalhe'
 import OrcamentoEditor from './pages/comercial/OrcamentoEditor'
 import ComercialRevendedores from './pages/comercial/ComercialRevendedores'
+import RelatorioComercial from './pages/comercial/RelatorioComercial'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 
@@ -153,6 +154,17 @@ const App = () => (
               element={
                 <ProtectedRoute requiredArea="crm">
                   <ComercialRevendedores />
+                </ProtectedRoute>
+              }
+            />
+            {/* Relatório comercial em PDF. O Assistente Comercial entrega o
+                link para cá: agente calcula os números, o sistema monta o
+                documento com a identidade da empresa. Agente não escreve PDF. */}
+            <Route
+              path="/comercial/relatorio"
+              element={
+                <ProtectedRoute requiredArea="crm">
+                  <RelatorioComercial />
                 </ProtectedRoute>
               }
             />
