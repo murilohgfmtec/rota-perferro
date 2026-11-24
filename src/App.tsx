@@ -160,14 +160,20 @@ const App = () => (
             {/* Relatório comercial em PDF. O Assistente Comercial entrega o
                 link para cá: agente calcula os números, o sistema monta o
                 documento com a identidade da empresa. Agente não escreve PDF. */}
-            <Route
-              path="/comercial/relatorio"
-              element={
-                <ProtectedRoute requiredArea="crm">
-                  <RelatorioComercial />
-                </ProtectedRoute>
-              }
-            />
+            {/* Relatório em PDF — COMERCIAL e DE OS usam a mesma tela.
+                O agente calcula os números, o sistema monta o documento com a
+                identidade da empresa (agente não escreve PDF).
+
+                A rota NÃO exige a área `crm`: o técnico também gera relatório
+                de OS, e ele não tem acesso ao comercial. Quem protege o dado é
+                a REGRA DA COLEÇÃO (`crm_relatorios`): cada usuário lê só os
+                relatórios que criou, e o admin lê todos. Com exigência de
+                `crm`, o técnico cairia no painel sem entender por quê. */}
+            <Route path="/comercial/relatorio" element={<RelatorioComercial />} />
+            {/* Endereço curto e neutro para o MESMO documento. É este que o
+                assistente de Serviços entrega: "/comercial/..." soa errado para
+                quem é de campo. */}
+            <Route path="/relatorio" element={<RelatorioComercial />} />
             <Route
               path="/servicos"
               element={

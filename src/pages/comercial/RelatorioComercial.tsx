@@ -56,6 +56,20 @@ export interface DadosRelatorio {
   indicadores: Indicador[]
   leitura?: string
   acoes: Acao[]
+  /**
+   * Qual assunto: 'comercial' (padrão) ou 'servicos'.
+   *
+   * A MESMA tela serve os dois assistentes. O que muda é o rótulo do
+   * cabeçalho e do rodapé, para um relatório de OS não sair dizendo
+   * "Relatório comercial" para o técnico — e para o da diretoria não sair
+   * dizendo "de serviços" quando é de vendas.
+   */
+  tipo?: 'comercial' | 'servicos'
+}
+
+const ROTULO: Record<string, string> = {
+  comercial: 'Relatório comercial',
+  servicos: 'Relatório de serviços',
 }
 
 /**
@@ -165,7 +179,7 @@ function htmlRelatorio(d: DadosRelatorio): string {
     </div>
   </div>
   <div style="text-align:right">
-    <div style="font-size:7.5pt;color:${CINZA};letter-spacing:1.6px;text-transform:uppercase">Relatório comercial</div>
+    <div style="font-size:7.5pt;color:${CINZA};letter-spacing:1.6px;text-transform:uppercase">${esc(ROTULO[d.tipo || 'comercial'])}</div>
     <div style="font-size:8pt;color:${CINZA}">Emitido em ${esc(emitido)}</div>
     ${d.geradoPor ? `<div style="font-size:8pt;color:${CINZA}">por ${esc(d.geradoPor)}</div>` : ''}
   </div>
@@ -220,7 +234,7 @@ ${
 }
 
 <div class="rodape">
-  <span>Perferro Climatizadores · Relatório comercial</span>
+  <span>Perferro Climatizadores · ${esc(ROTULO[d.tipo || 'comercial'])}</span>
   <span>${esc(d.titulo)}${d.periodo ? ' · ' + esc(d.periodo) : ''}</span>
 </div>
 </body></html>`
@@ -258,6 +272,7 @@ export default function RelatorioComercial() {
             indicadores: Array.isArray(d.indicadores) ? d.indicadores : [],
             leitura: d.leitura || '',
             acoes: Array.isArray(d.acoes) ? d.acoes : [],
+            tipo: d.tipo === 'servicos' ? 'servicos' : 'comercial',
           })
           setErro('')
         })
@@ -301,6 +316,7 @@ export default function RelatorioComercial() {
             indicadores: Array.isArray(d.indicadores) ? d.indicadores : [],
             leitura: d.leitura || '',
             acoes: Array.isArray(d.acoes) ? d.acoes : [],
+            tipo: d.tipo === 'servicos' ? 'servicos' : 'comercial',
           })
         })
         .catch(() => {
