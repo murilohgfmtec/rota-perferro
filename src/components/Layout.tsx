@@ -84,8 +84,10 @@ export default function Layout() {
   const itensComerciais = [
     ...(canView('crm') ? [{ to: '/comercial/funil', label: 'Funil de Vendas', icon: Filter }] : []),
     ...(canView('crm') ? [{ to: '/comercial/tarefas', label: 'Tarefas', icon: CheckSquare }] : []),
+    // "Parceiros" é o nome de negócio; a rota e a coleção seguem
+    // `crm_revendedores` para não quebrar link nem dado antigo.
     ...(canView('crm')
-      ? [{ to: '/comercial/revendedores', label: 'Revendedores', icon: Building2 }]
+      ? [{ to: '/comercial/revendedores', label: 'Parceiros', icon: Building2 }]
       : []),
   ]
 

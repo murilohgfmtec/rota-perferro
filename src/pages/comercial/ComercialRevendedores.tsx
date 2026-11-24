@@ -88,7 +88,7 @@ export default function ComercialRevendedores() {
   const salvar = async () => {
     if (!form) return
     if (!form.nome.trim()) {
-      toast.error('Informe o nome do revendedor.')
+      toast.error('Informe o nome do parceiro.')
       return
     }
     setSalvando(true)
@@ -111,15 +111,15 @@ export default function ComercialRevendedores() {
       } else {
         await pb.collection('crm_revendedores').create(dados)
       }
-      toast.success('Revendedor salvo.')
+      toast.success('Parceiro salvo.')
       setForm(null)
       carregar()
     } catch (err) {
       const msg = (err as { message?: string })?.message || ''
       toast.error(
         msg.includes('403') || msg.includes('permission')
-          ? 'Seu perfil não pode cadastrar revendedor. Fale com o administrador.'
-          : 'Não foi possível salvar o revendedor.',
+          ? 'Seu perfil não pode cadastrar parceiro. Fale com o administrador.'
+          : 'Não foi possível salvar o parceiro.',
       )
     } finally {
       setSalvando(false)
@@ -144,10 +144,10 @@ export default function ComercialRevendedores() {
   }
 
   const remover = async (id: string) => {
-    if (!confirm('Excluir este revendedor? Os orçamentos já emitidos não mudam.')) return
+    if (!confirm('Excluir este parceiro? Os orçamentos já emitidos não mudam.')) return
     try {
       await pb.collection('crm_revendedores').delete(id)
-      toast.success('Revendedor excluído.')
+      toast.success('Parceiro excluído.')
       carregar()
     } catch {
       toast.error('Só o administrador pode excluir. Use "Ativo" para desativar.')
@@ -182,10 +182,10 @@ export default function ComercialRevendedores() {
           <div>
             <h1 className="text-lg font-bold text-white flex items-center gap-2">
               <Building2 className="w-5 h-5 text-[#81C64D]" />
-              Revendedores
+              Parceiros
             </h1>
             <p className="text-[11px] text-slate-400">
-              Cada revendedor tem a própria logo, que entra no orçamento junto com a da Perferro.
+              Cada parceiro tem a própria logo, que entra no orçamento junto com a da Perferro.
             </p>
           </div>
         </div>
@@ -194,7 +194,7 @@ export default function ComercialRevendedores() {
           onClick={() => setForm(vazio())}
           className="bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold text-[11px] h-8"
         >
-          <Plus className="w-3.5 h-3.5 mr-1" /> Novo revendedor
+          <Plus className="w-3.5 h-3.5 mr-1" /> Novo parceiro
         </Button>
       </div>
 
@@ -207,8 +207,8 @@ export default function ComercialRevendedores() {
       {!carregando && lista.length === 0 && !form && (
         <Card className="bg-[#121926] border-slate-800 p-4 text-center space-y-2">
           <p className="text-[11px] text-slate-400">
-            Nenhum revendedor cadastrado. Sem revendedor, o orçamento sai só com a marca Perferro —
-            que é o caso do vendedor interno.
+            Nenhum parceiro cadastrado. Sem parceiro, o orçamento sai só com a marca Perferro — que
+            é o caso do vendedor interno.
           </p>
           <Button
             size="sm"
@@ -265,7 +265,7 @@ export default function ComercialRevendedores() {
             </div>
             {!r.logo && (
               <p className="text-[9px] text-amber-300">
-                Sem logo: o orçamento deste revendedor sai só com a Perferro.
+                Sem logo: o orçamento deste parceiro sai só com a Perferro.
               </p>
             )}
           </Card>
@@ -276,7 +276,7 @@ export default function ComercialRevendedores() {
       {form && (
         <Card className="bg-[#121926] border-slate-800 p-3 sm:p-4 space-y-3">
           <h2 className="text-xs font-bold text-white">
-            {form.id ? 'Editar revendedor' : 'Novo revendedor'}
+            {form.id ? 'Editar parceiro' : 'Novo parceiro'}
           </h2>
 
           <div className="grid gap-2 sm:grid-cols-2">
@@ -398,7 +398,7 @@ export default function ComercialRevendedores() {
               </div>
             ) : (
               <p className="text-[10px] text-amber-300">
-                Salve o revendedor primeiro para poder enviar a logo.
+                Salve o parceiro primeiro para poder enviar a logo.
               </p>
             )}
           </div>
