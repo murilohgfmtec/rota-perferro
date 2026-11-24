@@ -85,9 +85,12 @@ export default function Layout() {
       : []),
   ]
 
+  // Nome do item no menu: "Serviços" e "Vendas", os mesmos do seletor
+  // dentro da tela. Antes o menu dizia "Assistente Rota" e o seletor dizia
+  // "Campo" — dois nomes para a mesma coisa na mesma navegação.
   const assistenteItem = {
     to: '/assistente',
-    label: isAdmin || isTechnician ? 'Assistente Rota' : 'Assistente Comercial',
+    label: isAdmin || isTechnician ? 'Assistente de Serviços' : 'Assistente de Vendas',
     icon: Sparkles,
   }
 

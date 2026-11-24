@@ -186,8 +186,15 @@ export default function Assistente() {
       setMensagens((prev) =>
         prev.map((m) => (m.id === idAssistente && !m.texto ? { ...m, texto: res.content } : m)),
       )
+      // O `agente` é OBRIGATÓRIO aqui.
+      //
+      // BUG (relatado pelo dono em 19/11/2026): depois de enviar uma mensagem,
+      // a lista recarregava sem o filtro e mostrava as conversas dos DOIS
+      // assistentes na mesma coluna — o histórico de Serviços aparecia junto
+      // com o de Vendas e ficava impossível saber qual era qual. A carga
+      // inicial filtrava certo; só esta recarga, depois do envio, não.
       assistenteService
-        .listarConversas()
+        .listarConversas(agente)
         .then(setConversas)
         .catch(() => {})
     } catch (err) {
@@ -291,11 +298,19 @@ export default function Assistente() {
                 <Bot className="w-4 h-4 text-[#81C64D]" />
               </div>
               <div className="min-w-0">
+                {/* Nome igual ao do seletor: se o botão diz "Serviços", o
+                    título não pode dizer "Assistente Rota" — era mais um nome
+                    para a mesma coisa. */}
                 <div className="text-xs font-bold text-white truncate">
-                  {agente === 'assistente-comercial' ? 'Assistente Comercial' : 'Assistente Rota'}
+                  {agente === 'assistente-comercial'
+                    ? 'Assistente de Vendas'
+                    : 'Assistente de Serviços'}
                 </div>
                 <div className="text-[10px] text-slate-400 truncate">
-                  Fala com o seu acesso — {user?.name || 'usuário'}
+                  {agente === 'assistente-comercial'
+                    ? 'Funil, tarefas e orçamento'
+                    : 'OS, agenda e estoque'}{' '}
+                  — {user?.name || 'usuário'}
                 </div>
               </div>
             </div>
@@ -323,7 +338,7 @@ export default function Assistente() {
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
-                  Campo
+                  Serviços
                 </button>
                 <button
                   type="button"
