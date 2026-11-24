@@ -285,6 +285,42 @@ export default function Layout() {
         {/* Mobile dropdown menu */}
         {mobileMenuOpen && (
           <div className="md:hidden bg-[#121926] border-b border-slate-800 p-4 space-y-2 z-20 animate-fade-in">
+            {/* No CELULAR o grupo "Comercial" abre SEMPRE aberto.
+                No desktop ele é recolhível para o menu caber na altura da
+                tela; no celular o menu tem rolagem própria, então não há
+                motivo para esconder — e esconder criava um buraco real: Funil,
+                Tarefas e Revendedores simplesmente NÃO EXISTIAM no telefone,
+                que é onde o vendedor trabalha. */}
+            {itensComerciais.length > 0 && (
+              <div className="mb-2">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 px-3 py-1">
+                  Comercial
+                </div>
+                <div className="border-l border-slate-800 ml-4 pl-2 space-y-1">
+                  {itensComerciais.map((sub) => {
+                    const SubIcone = sub.icon
+                    return (
+                      <NavLink
+                        key={`m-${sub.to}`}
+                        to={sub.to}
+                        onClick={() => setMobileMenuOpen(false)}
+                        className={({ isActive }) =>
+                          `flex items-center gap-3 px-2.5 py-2 rounded-lg text-[13px] ${
+                            isActive
+                              ? 'bg-[#81C64D]/15 text-[#81C64D] font-semibold'
+                              : 'text-slate-300 hover:bg-slate-800'
+                          }`
+                        }
+                      >
+                        <SubIcone className="w-4 h-4 shrink-0" />
+                        <span>{sub.label}</span>
+                      </NavLink>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
             {navItems.map((item) => {
               const Icon = item.icon
               return (
