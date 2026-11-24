@@ -570,11 +570,11 @@ export default function OrcamentoEditor() {
           <Card className="bg-[#121926] border-slate-800 p-3 space-y-1.5">
             <h2 className="text-xs font-bold text-white flex items-center gap-1.5">
               <Paperclip className="w-3.5 h-3.5 text-slate-500" />
-              Projeto e simulação 3D
+              Anexos
             </h2>
             <p className="text-[10px] text-slate-500">
-              Anexe a planta, a simulação 3D do ambiente ou o memorial. As fotos dos equipamentos já
-              entram sozinhas, vindas do cadastro do modelo.
+              Planta, memorial, simulação ou qualquer arquivo do projeto. As fotos dos equipamentos
+              já entram sozinhas, vindas do cadastro do modelo.
             </p>
             {proposta ? (
               <div className="space-y-1.5">

@@ -165,7 +165,7 @@ export function gerarHtmlOrcamento(d: DadosOrcamento): string {
   const anexosDoc = d.anexos.filter((a) => !/\.(jpe?g|png|webp)$/i.test(a.nome))
   const paginaAnexos = d.anexos.length
     ? `<div style="page-break-before:always">
-      ${tituloSecao('Projeto e simulação')}
+      ${tituloSecao('Anexos')}
       ${anexosImagem
         .map(
           (a) => `<div style="margin-bottom:12px;page-break-inside:avoid">
