@@ -272,7 +272,49 @@ export default function RelatorioComercial() {
       }
     }
 
-    // 2º: parâmetros na URL (compatibilidade com o formato anterior).
+    // 2º: SEM id — mostra o relatório MAIS RECENTE do usuário.
+    //
+    // Por que: pedindo ao agente para montar "?id=<id>", ele escreveu o texto
+    // literal "/comercial/relatorio?id=<id do registro criado>" em vez do id
+    // real. Ele não tem como preencher esse espaço sozinho de forma confiável.
+    // Com o link fixo, o agente só precisa acertar "/comercial/relatorio" e a
+    // tela resolve o resto — o relatório que ele acabou de salvar é o mais novo.
+    if (!id) {
+      setCarregando(true)
+      pb.collection('crm_relatorios')
+        .getList<{ titulo: string; periodo: string; dados: DadosRelatorio }>(1, 1, {
+          sort: '-created',
+        })
+        .then((lista) => {
+          if (!ativo) return
+          const reg = lista.items[0]
+          if (!reg) {
+            setDados(null)
+            return
+          }
+          const d = reg.dados || ({} as DadosRelatorio)
+          setDados({
+            titulo: d.titulo || reg.titulo || 'Relatório comercial',
+            periodo: d.periodo || reg.periodo || '',
+            geradoPor: d.geradoPor || '',
+            resumo: d.resumo || '',
+            indicadores: Array.isArray(d.indicadores) ? d.indicadores : [],
+            leitura: d.leitura || '',
+            acoes: Array.isArray(d.acoes) ? d.acoes : [],
+          })
+        })
+        .catch(() => {
+          if (ativo) setDados(null)
+        })
+        .finally(() => {
+          if (ativo) setCarregando(false)
+        })
+      return () => {
+        ativo = false
+      }
+    }
+
+    // 3º: parâmetros na URL (compatibilidade com o formato antigo).
     const daUrl = montarDados(params)
     if (daUrl.indicadores.length || daUrl.resumo || daUrl.acoes.length) {
       setDados(daUrl)
