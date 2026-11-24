@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import { assistenteService } from '@/services/assistente'
+import { TextoComLinks } from '@/components/TextoComLinks'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { toast } from 'sonner'
@@ -420,7 +421,12 @@ export default function Assistente() {
                   {m.autor === 'assistente' && m.erro && (
                     <AlertTriangle className="w-3.5 h-3.5 inline mr-1.5 mb-0.5" />
                   )}
-                  {m.texto || (
+                  {/* Caminho interno vira BOTÃO, nunca texto para copiar.
+                      Pedido do dono (24/11/2026): "não pode mandar um link
+                      cheio de texto para copiar e colar... algo como um botão
+                      escrito relatório". */}
+                  <TextoComLinks texto={m.texto} />
+                  {!m.texto && (
                     <span className="inline-flex items-center gap-1.5 text-slate-400">
                       <Loader2 className="w-3 h-3 animate-spin" />
                       pensando...
