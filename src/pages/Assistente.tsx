@@ -134,8 +134,17 @@ export default function Assistente() {
     return () => {
       ativo = false
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id])
+    // `agente` É DEPENDÊNCIA. Faltava.
+    //
+    // BUG (relatado pelo dono em 19/11/2026: "o histórico não faz distinção
+    // entre os assistentes"): este efeito só rodava quando mudava o usuário.
+    // Ao trocar Serviços ↔ Vendas, a lista de conversas NÃO era recarregada e
+    // a tela continuava mostrando as conversas do assistente anterior — a
+    // coluna do lado parecia misturar os dois.
+    //
+    // Foi junto com a recarga sem filtro (corrigida acima): as duas coisas
+    // davam a mesma impressão de histórico misturado.
+  }, [user?.id, agente])
 
   useEffect(() => {
     fimRef.current?.scrollIntoView({ behavior: 'smooth' })
