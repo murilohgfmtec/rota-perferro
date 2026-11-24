@@ -77,6 +77,19 @@ routerAdd(
     if (revId) {
       try {
         const r = $app.findRecordById('crm_revendedores', revId)
+        // Todos os campos do parceiro vão para o PDF: a seção "Parceiro
+        // comercial" do documento precisa identificar quem vendeu (CNPJ,
+        // endereço, contato), não só o nome.
+        const logoRev = ''
+        let logoArquivo = ''
+        try {
+          const nomesLogo = r.getStringSlice('logo')
+          if (nomesLogo && nomesLogo.length) logoArquivo = String(nomesLogo[0])
+        } catch (_) {}
+        if (!logoArquivo) {
+          const brutoLogo = r.getString('logo')
+          if (brutoLogo) logoArquivo = String(brutoLogo).split(',')[0]
+        }
         revendedor = {
           id: r.id,
           nome: r.getString('nome'),
@@ -85,8 +98,14 @@ routerAdd(
           telefone: r.getString('telefone'),
           email: r.getString('email'),
           cidade: r.getString('cidade'),
-          logo: r.getString('logo')
-            ? '/api/files/' + r.collection().id + '/' + r.id + '/' + r.getString('logo')
+          observacoes: r.getString('observacoes'),
+          logo: logoArquivo
+            ? '/api/files/' +
+              r.collection().id +
+              '/' +
+              r.id +
+              '/' +
+              encodeURIComponent(logoArquivo.trim())
             : '',
           // Representante: o cadastrado no revendedor serve de padrão; o da
           // proposta sobrepõe quando o vendedor preencheu.
@@ -94,6 +113,7 @@ routerAdd(
           representante_telefone: r.getString('representante_telefone'),
           representante_email: r.getString('representante_email'),
         }
+        void logoRev
       } catch (_) {}
     }
 
