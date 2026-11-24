@@ -121,4 +121,38 @@
     padding: 0 !important;
     margin: 0 !important;
   }
+
+  /* ============================================================
+     ALVO DE TOQUE MINIMO — regra de PROJETO, não de estilo.
+     ------------------------------------------------------------
+     O teste de celular mediu dezenas de botões entre 28 e 33 px em telas
+     diferentes. O técnico usa isso em pé, com o celular numa mão, muitas
+     vezes de luva: abaixo de ~36 px o toque erra e ele desiste.
+
+     Em vez de corrigir botão por botão (e esquecer o próximo que alguém
+     criar), a regra vale para TODO botão em tela de toque:
+       - altura mínima 44 px (recomendação da Apple/Material para dedo);
+       - botão só de ícone ganha largura mínima também.
+     Área de toque cresce sem mudar o desenho: `padding` interno é
+     preservado e o alvo é garantido por `min-height`.
+
+     Fica fora o que NÃO é ação: célula de calendário e link de texto
+     dentro de parágrafo, que devem seguir o fluxo do texto.
+     ============================================================ */
+  @media (pointer: coarse) {
+    button:not([data-sem-toque]),
+    [role='button']:not([data-sem-toque]) {
+      min-height: 44px;
+    }
+    /* Botão de ícone (sem texto) precisa de largura também. */
+    button:not([data-sem-toque]):has(> svg:only-child) {
+      min-width: 44px;
+    }
+  }
+
+  /* Alvo de toque dentro da grade do calendário: a célula é pequena de
+     propósito (cabe 7 por linha), então mantém o tamanho do desenho. */
+  [data-sem-toque] {
+    min-height: 0 !important;
+  }
 }
