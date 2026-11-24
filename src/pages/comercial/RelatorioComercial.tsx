@@ -28,6 +28,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
+import { buscarRelatorioMaisRecente, buscarRelatorioPorId } from '@/lib/relatorios'
 import logoperferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
 import { Button } from '@/components/ui/button'
 import { ChevronLeft, Printer, Loader2, AlertTriangle } from 'lucide-react'
@@ -263,11 +264,12 @@ export default function RelatorioComercial() {
     // "nenhum dado" com o relatório gravado no banco.
     if (id) {
       setCarregando(true)
-      pb.collection('crm_relatorios')
-        .getOne<{ titulo: string; periodo: string; dados: DadosRelatorio }>(id)
+      buscarRelatorioPorId(id)
         .then((reg) => {
           if (!ativo) return
-          const d = reg.dados || ({} as DadosRelatorio)
+          // id inexistente cai no catch abaixo e mostra o mais recente.
+          if (!reg) throw new Error('nao encontrado')
+          const d = (reg.dados || {}) as unknown as DadosRelatorio
           setDados({
             titulo: d.titulo || reg.titulo || 'Relatório comercial',
             periodo: d.periodo || reg.periodo || '',
@@ -292,18 +294,14 @@ export default function RelatorioComercial() {
           // usuário pediu "o relatório", não "aquele id". Dizer "não encontrei"
           // quando o dado está salvo é falha nossa, não dele.
           if (!ativo) return
-          pb.collection('crm_relatorios')
-            .getList<{ titulo: string; periodo: string; dados: DadosRelatorio }>(1, 1, {
-              sort: '-id',
-            })
-            .then((lista) => {
+          buscarRelatorioMaisRecente()
+            .then((reg) => {
               if (!ativo) return
-              const reg = lista.items[0]
               if (!reg) {
                 setErro('Nenhum relatório encontrado. Peça ao assistente para gerar de novo.')
                 return
               }
-              const d = reg.dados || ({} as DadosRelatorio)
+              const d = (reg.dados || {}) as unknown as DadosRelatorio
               setDados({
                 titulo: d.titulo || reg.titulo || 'Relatório',
                 periodo: d.periodo || reg.periodo || '',
@@ -337,26 +335,23 @@ export default function RelatorioComercial() {
     // tela resolve o resto — o relatório que ele acabou de salvar é o mais novo.
     if (!id) {
       setCarregando(true)
-      pb.collection('crm_relatorios')
-        // NÃO usar sort '-created' nem '-updated': o PocketBase recusa (400
-        // "Something went wrong while processing your request") porque os
-        // campos de data automática não entram na resolução de sort. Foi
-        // exatamente o defeito que fazia a tela dizer "nenhum dado" com três
-        // relatórios gravados no banco. Ordena pelo id, que é cronológico na
-        // prática (timestamp), e confirma pelo campo `created` depois.
-        .getList<{ titulo: string; periodo: string; dados: DadosRelatorio }>(1, 5, {
-          sort: '-id',
-        })
-        .then((lista) => {
+      // A ordenação é feita DENTRO do utilitário, pelo campo `created`.
+      //
+      // Histórico do defeito: `sort: '-created'` no servidor dá 400 (campo de
+      // data automática não resolve em sort). Trocar para `-id` não resolveu,
+      // porque id alfanumérico não é cronológico — o dono pediu relatório de
+      // OS e a tela abriu o de negociações, mais antigo porém "maior" na
+      // ordenação de texto.
+      buscarRelatorioMaisRecente()
+        .then((reg) => {
           if (!ativo) return
-          const reg = lista.items[0]
           if (!reg) {
             setDados(null)
             return
           }
-          const d = reg.dados || ({} as DadosRelatorio)
+          const d = (reg.dados || {}) as unknown as DadosRelatorio
           setDados({
-            titulo: d.titulo || reg.titulo || 'Relatório comercial',
+            titulo: d.titulo || reg.titulo || 'Relatório',
             periodo: d.periodo || reg.periodo || '',
             geradoPor: d.geradoPor || '',
             resumo: d.resumo || '',
