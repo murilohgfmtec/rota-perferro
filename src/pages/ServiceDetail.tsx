@@ -104,7 +104,27 @@ export default function ServiceDetail() {
    * datas passadas passam; só o futuro é barrado.
    */
   const hojeISO = new Date().toISOString().slice(0, 10)
-  const osNoFuturo = Boolean(order?.scheduled_date) && order.scheduled_date > hojeISO
+
+  /**
+   * ARMADILHA QUE ME CUSTOU UMA TELA EM BRANCO: este trecho lê `order`, mas
+   * `const [order, setOrder] = useState(null)` é declarado MAIS ABAIXO no
+   * arquivo. Em JavaScript `const` não sobe (temporal dead zone): acessar
+   * antes de declarar lança ReferenceError, o componente inteiro falha e o
+   * `#root` fica VAZIO — sem mensagem na tela, sem erro visível.
+   *
+   * Eu tinha usado `order?.scheduled_date` e achei que o optional chaining
+   * protegia. Não protege: `?.` cobre valor nulo, não variável não declarada.
+   *
+   * Por isso a leitura vai para uma função com `function` (essa sobe) e é
+   * chamada no render, quando `order` já existe.
+   */
+  function osEstaNoFuturo(): boolean {
+    if (!order || !order.scheduled_date) return false
+    return order.scheduled_date > hojeISO
+  }
+  // A CHAMADA fica depois de `const [order, setOrder]`, mais abaixo.
+  // Chamar aqui executava a função antes de `order` existir e derrubava o
+  // componente — tela em branco em TODA OS, não só na futura.
 
   // Edição e exclusão de OS são restritas ao administrador e perfis customizados com permissão em service_orders.
   // Técnicos NUNCA podem editar dados cadastrais ou excluir a OS.
@@ -112,6 +132,8 @@ export default function ServiceDetail() {
   const canDeleteOS = !isTechnician && (isAdmin || canDelete('service_orders'))
 
   const [order, setOrder] = useState<ServiceOrder | null>(null)
+  // Só agora `order` existe e esta leitura é segura.
+  const osNoFuturo = osEstaNoFuturo()
   const [report, setReport] = useState<ServiceReport | null>(null)
   const [technicians, setTechnicians] = useState<User[]>([])
   const [clients, setClients] = useState<Client[]>([])
