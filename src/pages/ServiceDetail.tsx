@@ -412,8 +412,22 @@ export default function ServiceDetail() {
     if (!order) return
     const pausing = order.status !== 'paused'
     try {
+      /**
+       * RETOMAR NO DIA SEGUINTE JÁ VIRA ATRASADA.
+       *
+       * Regra do dono (26/11/2026): "se ela sair de pausada para executando
+       * [...] essa OS deveria entrar como atrasada, contando logo depois do
+       * primeiro dia passado".
+       *
+       * Aqui a conta é feita na hora de gravar, e não só no hook de leitura:
+       * o técnico vê o rótulo mudar no mesmo toque, sem esperar recarregar a
+       * lista. O hook cobre o resto (quem abrir amanhã, o cron e o PDF).
+       */
+      const hoje = new Date().toISOString().slice(0, 10)
+      const venceu = Boolean(order.scheduled_date) && order.scheduled_date < hoje
+      const proximoStatus = pausing ? 'paused' : venceu ? 'delayed' : 'in_progress'
       const updated = await serviceOrdersService.update(order.id, {
-        status: pausing ? 'paused' : 'in_progress',
+        status: proximoStatus,
       })
       setOrder(updated)
       setStatus(updated.status)
