@@ -12,6 +12,8 @@ export type AreaName =
   | 'technicians'
   | 'settings'
   | 'crm'
+  | 'relatorios'
+  | 'questionnaires'
 
 interface AuthContextType {
   user: User | null
@@ -185,53 +187,98 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isSales = user?.role === 'sales'
 
   // Permission helpers
+  /**
+   * Permissão efetiva de leitura.
+   *
+   * ANTES: técnico e vendedor tinham a lista escrita no código, ignorando o
+   * que o administrador marcasse. Isso quebrava o ajuste por usuário — quem
+   * recebia uma permissão extra não a via na tela, e quem perdia continuava
+   * vendo.
+   *
+   * AGORA: papel dá o PADRÃO (as tabelas definidas pelo dono em 26/11/2026) e
+   * `permissions` do usuário pode sobrescrever. Regra de leitura:
+   *   - se o usuário tem a chave da área gravada, ela manda;
+   *   - se não tem, vale o padrão do papel;
+   *   - admin vê tudo, e `settings` (controle de acesso) é exclusivo do admin —
+   *     é a única área que um não-admin nunca recebe por permissão, porque dá
+   *     poder sobre todas as outras.
+   */
+  const podePelaPermissao = (area: AreaName): boolean | null => {
+    const perms = user?.permissions?.[area]
+    if (!perms) return null
+    return Boolean(perms.view || perms.create || perms.edit || perms.delete)
+  }
+
+  const PADRAO_TECNICO: AreaName[] = [
+    'service_orders',
+    'clients',
+    'equipments',
+    'catalog',
+    'stock',
+    'technicians',
+  ]
+  const PADRAO_VENDEDOR: AreaName[] = [
+    'service_orders',
+    'clients',
+    'equipments',
+    'catalog',
+    'stock',
+    'technicians',
+    'crm',
+  ]
+
   const canView = (area: AreaName): boolean => {
     if (!user) return false
     if (isAdmin) return true
-    if (isTechnician) {
-      // Technicians can view their dashboard, service orders, clients & equipments list, catalog, stock
-      if (area === 'technicians' || area === 'settings') return false
-      return true
+    // Controle de acesso nunca sai do administrador.
+    if (area === 'settings') return false
+
+    // A tela de Configurações serve DUAS coisas: questionário e controle de
+    // acesso. Quem tem `questionnaires` entra na tela (e vê só a aba de
+    // checklists); a aba de usuários continua exigindo `settings`.
+    if (area === 'questionnaires') {
+      const daPerm = podePelaPermissao('questionnaires')
+      if (daPerm !== null) return daPerm
+      return isTechnician
     }
-    if (isSales) {
-      // Vendedor: comercial e clientes. Nunca estoque, técnicos ou configurações.
-      if (area === 'crm' || area === 'clients') return true
-      return false
-    }
-    // Custom user permissions
-    const perms = user.permissions?.[area]
-    return Boolean(perms?.view || perms?.create || perms?.edit)
+
+    const daPermissao = podePelaPermissao(area)
+    if (daPermissao !== null) return daPermissao
+
+    if (isTechnician) return PADRAO_TECNICO.includes(area)
+    if (isSales) return PADRAO_VENDEDOR.includes(area)
+    return false
   }
 
   const canCreate = (area: AreaName): boolean => {
     if (!user) return false
     if (isAdmin) return true
-    if (isTechnician) {
-      // Technicians cannot create clients, equipments, catalog, stock, or new service orders
-      return false
-    }
+    if (area === 'settings') return false
+    // Técnico executa, não cadastra — é o padrão do papel. A permissão
+    // individual, se gravada, prevalece (o dono pode liberar um caso).
     const perms = user.permissions?.[area]
-    return Boolean(perms?.create)
+    if (perms) return Boolean(perms.create)
+    return false
   }
 
   const canEdit = (area: AreaName): boolean => {
     if (!user) return false
     if (isAdmin) return true
-    if (isTechnician) {
-      // Technicians can execute assigned service orders (their status & report), but not edit clients, catalog, etc.
-      if (area === 'service_orders') return true
-      return false
-    }
+    if (area === 'settings') return false
     const perms = user.permissions?.[area]
-    return Boolean(perms?.edit)
+    if (perms) return Boolean(perms.edit)
+    // Padrão do técnico: editar a OS é executar o serviço.
+    if (isTechnician) return area === 'service_orders'
+    return false
   }
 
   const canDelete = (area: AreaName): boolean => {
     if (!user) return false
     if (isAdmin) return true
-    if (isTechnician) return false
+    if (area === 'settings') return false
     const perms = user.permissions?.[area]
-    return Boolean(perms?.delete)
+    if (perms) return Boolean(perms.delete)
+    return false
   }
 
   return (

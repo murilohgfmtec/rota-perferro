@@ -152,10 +152,28 @@ export const AREAS_CONFIG: {
     description: 'Relatório comercial e relatório de OS, com a logo da empresa',
     actions: [{ key: 'view', label: 'Gerar' }],
   },
+  // CONFIGURAÇÕES SEPARADAS EM DUAS PERMISSÕES.
+  //
+  // PEDIDO DO DONO (26/11/2026): o vendedor tem "apenas questionário, sem
+  // controle de acesso". Com uma permissão só, dar questionário obrigava a dar
+  // também a lista de usuários — o vendedor poderia promover a si mesmo a
+  // administrador pela tela. Agora são duas chaves: `questionnaires` (aba de
+  // checklists) e `settings` (aba de usuários).
+  {
+    key: 'questionnaires',
+    label: 'Questionários',
+    description: 'Checklists de execução e de preparação da OS',
+    actions: [
+      { key: 'view', label: 'Acessar' },
+      { key: 'create', label: 'Criar' },
+      { key: 'edit', label: 'Editar' },
+      { key: 'delete', label: 'Excluir' },
+    ],
+  },
   {
     key: 'settings',
-    label: 'Configurações',
-    description: 'Questionários e controle de acesso',
+    label: 'Controle de acesso',
+    description: 'Criar usuários e definir permissões (dá poder sobre as outras áreas)',
     actions: [
       { key: 'view', label: 'Acessar' },
       { key: 'edit', label: 'Gerenciar' },
@@ -181,6 +199,11 @@ export function defaultPermissionsForProfile(
     return full
   }
 
+  // TÉCNICO — tabela definida pelo dono em 26/11/2026:
+  //   OS ver · Clientes ver · Equipamentos ver · Catálogo ver · Estoque ver
+  //   Técnicos ver · Comercial NADA · Relatórios gerar · Configurações NADA
+  // Executar a OS continua liberado: é o trabalho dele. `edit` em OS é o que
+  // abrange iniciar, pausar e finalizar.
   if (profile === 'technician') {
     return {
       service_orders: { view: true, edit: true },
@@ -188,20 +211,29 @@ export function defaultPermissionsForProfile(
       equipments: { view: true },
       catalog: { view: true },
       stock: { view: true },
+      technicians: { view: true },
       relatorios: { view: true },
+      // crm, questionnaires e settings ficam de fora, de propósito.
     }
   }
 
-  // Vendedor: o comercial inteiro, mais o cadastro de cliente e equipamento
-  // (ele precisa incluir cliente novo na negociação) e o relatório em PDF.
-  // NÃO recebe execução de OS nem estoque — é a separação que o dono pediu.
+  // VENDEDOR — tabela definida pelo dono em 26/11/2026:
+  //   OS ver · Clientes TUDO · Equipamentos TUDO · Catálogo TUDO · Estoque ver
+  //   Técnicos ver · Comercial TUDO · Relatórios gerar
+  //   Configurações: APENAS questionário, sem controle de acesso
   if (profile === 'sales') {
     return {
-      crm: { view: true, create: true, edit: true },
+      service_orders: { view: true },
+      clients: { view: true, create: true, edit: true, delete: true },
+      equipments: { view: true, create: true, edit: true, delete: true },
+      catalog: { view: true, create: true, edit: true, delete: true },
+      stock: { view: true },
+      technicians: { view: true },
+      crm: { view: true, create: true, edit: true, delete: true },
       relatorios: { view: true },
-      clients: { view: true, create: true },
-      equipments: { view: true, create: true },
-      catalog: { view: true },
+      // Só a aba de questionários. A aba de usuários fica fora — era o risco
+      // de o vendedor mexer em controle de acesso.
+      questionnaires: { view: true, create: true, edit: true },
     }
   }
 
@@ -210,6 +242,9 @@ export function defaultPermissionsForProfile(
       service_orders: { view: true, create: true, edit: true },
       clients: { view: true },
       equipments: { view: true },
+      catalog: { view: true },
+      stock: { view: true },
+      technicians: { view: true },
       relatorios: { view: true },
     }
   }

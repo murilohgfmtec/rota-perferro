@@ -31,6 +31,18 @@ export interface UserPermissions {
   crm?: UserAreaPermissions
   /** Relatórios em PDF (comercial e de OS). */
   relatorios?: UserAreaPermissions
+  /**
+   * SOMENTE OS QUESTIONÁRIOS da tela de Configurações.
+   *
+   * PEDIDO DO DONO (26/11/2026): o vendedor precisa "apenas questionário, sem
+   * controle de acesso". Antes, `settings` era uma permissão só e dava as duas
+   * abas juntas — quem via questionário via também a lista de usuários, o que é
+   * um vazamento de controle de acesso.
+   *
+   * A regra: `settings.view` abre a tela; `settings.acesso` abre a aba
+   * "Usuários & Controle de Acesso". Sem `acesso`, a aba nem aparece.
+   */
+  questionnaires?: UserAreaPermissions
 }
 
 export interface User {

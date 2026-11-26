@@ -29,6 +29,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import UserManagementSection from '@/components/UserManagementSection'
+import { useAuth } from '@/contexts/AuthContext'
 
 const EMPTY_FORM = {
   id: '',
@@ -56,7 +57,14 @@ function questionTypeLabel(type?: string): string {
 }
 
 export default function Settings() {
-  const [activeTab, setActiveTab] = useState<'users' | 'questionnaires'>('users')
+  // Aba inicial: quem tem controle de acesso começa em Usuários; quem só tem
+  // questionário começa direto nos checklists. Sem isso, o vendedor abriria a
+  // tela numa aba que não pode ver.
+  const { canView: podeVer } = useAuth()
+  const podeAcesso = podeVer('settings')
+  const [activeTab, setActiveTab] = useState<'users' | 'questionnaires'>(
+    podeAcesso ? 'users' : 'questionnaires',
+  )
   const [templates, setTemplates] = useState<QuestionnaireTemplate[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -200,18 +208,23 @@ export default function Settings() {
 
       {/* Tabs */}
       <div className="flex items-center gap-2 border-b border-slate-800 pb-2">
-        <button
-          type="button"
-          onClick={() => setActiveTab('users')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
-            activeTab === 'users'
-              ? 'bg-[#81C64D] text-[#111827]'
-              : 'text-slate-400 hover:text-white bg-slate-900/60'
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          Usuários & Controle de Acesso
-        </button>
+        {/* A aba de usuários só existe para quem tem `settings`. O vendedor
+            tem apenas questionário — e a aba escondida é o que impede que ele
+            alcance a lista de usuários, mesmo sabendo o caminho. */}
+        {podeAcesso && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('users')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all ${
+              activeTab === 'users'
+                ? 'bg-[#81C64D] text-[#111827]'
+                : 'text-slate-400 hover:text-white bg-slate-900/60'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            Usuários & Controle de Acesso
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setActiveTab('questionnaires')}
@@ -227,7 +240,7 @@ export default function Settings() {
       </div>
 
       {/* Users Tab Content */}
-      {activeTab === 'users' && <UserManagementSection />}
+      {activeTab === 'users' && podeAcesso && <UserManagementSection />}
 
       {/* Questionnaires Tab Content */}
       {activeTab === 'questionnaires' && (

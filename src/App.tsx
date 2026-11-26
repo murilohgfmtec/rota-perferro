@@ -32,9 +32,13 @@ import NotFound from './pages/NotFound'
 function ProtectedRoute({
   children,
   requiredArea,
+  requiredAny,
 }: {
   children: React.ReactNode
   requiredArea?: AreaName
+  /** Basta ter UMA destas áreas. Usado em Configurações, que serve
+   *  questionário e controle de acesso — o vendedor tem só a primeira. */
+  requiredAny?: AreaName[]
 }) {
   const { user, isLoading, canView } = useAuth()
   if (isLoading) {
@@ -48,6 +52,9 @@ function ProtectedRoute({
     return <Navigate to="/login" replace />
   }
   if (requiredArea && !canView(requiredArea)) {
+    return <Navigate to="/" replace />
+  }
+  if (requiredAny && requiredAny.length && !requiredAny.some((a) => canView(a))) {
     return <Navigate to="/" replace />
   }
   return <>{children}</>
@@ -250,10 +257,14 @@ const App = () => (
                 </ProtectedRoute>
               }
             />
+            {/* Configurações serve duas coisas: questionário e controle de
+                acesso. O vendedor tem só questionário (pedido de 26/11/2026),
+                então a rota aceita qualquer uma das duas áreas — e a tela
+                esconde a aba que a pessoa não pode ver. */}
             <Route
               path="/configuracoes"
               element={
-                <ProtectedRoute requiredArea="settings">
+                <ProtectedRoute requiredAny={['settings', 'questionnaires']}>
                   <Settings />
                 </ProtectedRoute>
               }
