@@ -518,6 +518,18 @@ export default function UserManagementSection() {
           vehicle: vehicle.trim() || undefined,
           active,
           permissions: papelFinal === 'admin' ? defaultPermissionsForProfile('admin') : permissions,
+          // EMAIL VISÍVEL — é isto que faz o e-mail aparecer na lista.
+          //
+          // BUG (relatado pelo dono em 26/11/2026): "ao cadastrar um vendedor, o
+          // email dele não está aparecendo como os outros cadastros, mas o
+          // acesso funciona".
+          //
+          // Causa: no PocketBase, `emailVisibility = false` (padrão) faz a API
+          // devolver `email: ""` na listagem — o dado existe no banco e o login
+          // funciona, mas a tela mostra vazio. Os usuários antigos foram
+          // corrigidos em massa pela migration 0022; os criados DEPOIS pela tela
+          // nasciam com false porque o payload não mandava o campo.
+          emailVisibility: true,
         })
         toast.success(`Novo usuário ${name} cadastrado com sucesso!`)
       }
