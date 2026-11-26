@@ -57,13 +57,39 @@ routerAdd('GET', '/backend/v1/bling/autorizar', (e) => {
     })
   }
   const redirect = `${base}/backend/v1/bling/callback`
-  const url =
+
+  /**
+   * ESCOPO (scope) — passou a ser enviado em 26/11/2026.
+   *
+   * PROBLEMA QUE ISSO RESOLVE: a rota montava o link de autorização SEM
+   * `scope`. Quando o dono ampliou os escopos no aplicativo do Bling, o Bling
+   * revogou todos os tokens ("os escopos do aplicativo foram alterados... todos
+   * os tokens de acesso serão revogados") e, sem `scope` na URL, a
+   * reautorização podia conceder só o padrão — deixando de fora justamente o
+   * escopo novo.
+   *
+   * O escopo NÃO fica escrito no código: vem do secret `BLING_SCOPES`, porque
+   * é configuração da conta (e muda quando o aplicativo muda). Se o secret não
+   * existir, nada é enviado — que é o comportamento antigo, seguro para não
+   * quebrar uma autorização que já funciona.
+   */
+  let scopes = $secrets.get('BLING_SCOPES') || ''
+  scopes = String(scopes).trim()
+
+  let url =
     `https://www.bling.com.br/Api/v3/oauth/authorize` +
     `?response_type=code&client_id=${encodeURIComponent(clientId)}` +
     `&state=${encodeURIComponent(state)}` +
     `&redirect_uri=${encodeURIComponent(redirect)}`
+  if (scopes) {
+    url += `&scope=${encodeURIComponent(scopes)}`
+  }
 
-  return e.json(200, { url_autorizacao: url, redirect_uri: redirect })
+  return e.json(200, {
+    url_autorizacao: url,
+    redirect_uri: redirect,
+    escopo_solicitado: scopes || '(padrao do aplicativo)',
+  })
 })
 
 routerAdd('GET', '/backend/v1/bling/callback', (e) => {
@@ -240,8 +266,32 @@ routerAdd('GET', '/backend/v1/bling/status', (e) => {
     configurado: temClient && temToken,
     tem_client_id_e_secret: temClient,
     tem_access_token: temToken,
+    /**
+     * STATUS HONESTO — corrigido em 26/11/2026.
+     *
+     * `autorizado` era só um campo gravado: dizia `true` mesmo com o token
+     * REVOGADO pelo Bling. Aconteceu exatamente isso quando o dono mudou os
+     * escopos: o Bling revogou todos os tokens, o sistema continuou dizendo
+     * "autorizado" e a sincronização devolvia 401. Quem olhasse o status
+     * concluiria que estava tudo bem.
+     *
+     * Agora `token_vencido_pela_data` separa os dois motivos possíveis de
+     * falha, para a resposta dizer o que fazer:
+     *   - vencido pela data  -> basta renovar (o refresh resolve);
+     *   - revogado pelo Bling -> precisa refazer a autorização (só o dono pode).
+     */
     autorizado: cfg ? cfg.getBool('autorizado') : false,
     expira_em: cfg ? cfg.getString('expira_em') : '',
+    token_vencido_pela_data: (() => {
+      const exp = cfg ? cfg.getString('expira_em') : ''
+      if (!exp) return false
+      try {
+        return new Date(exp).getTime() <= Date.now()
+      } catch (_) {
+        return false
+      }
+    })(),
+    escopo_configurado: ($secrets.get('BLING_SCOPES') || '') !== '',
     ultima_sincronizacao: cfg ? cfg.getString('ultima_sincronizacao') : '',
     ultimo_erro: cfg ? cfg.getString('ultimo_erro') : '',
     pedidos_em_cache: pedidos,
