@@ -89,6 +89,23 @@ export default function ServiceDetail() {
    */
   const podeExecutar = !ehVendedor || canEdit('service_orders')
 
+  /**
+   * OS AGENDADA PARA O FUTURO NÃO PODE SER INICIADA.
+   *
+   * Pedido do dono (26/11/2026): "o sistema não deveria deixar dar início a uma
+   * OS em um dia no futuro".
+   *
+   * O motivo prático: ao iniciar, o sistema grava o horário real de começo e
+   * abre o questionário de preparação. Iniciar amanhã uma OS de semana que vem
+   * registra um início que não aconteceu, contamina o relatório e baixa
+   * estoque antes da hora.
+   *
+   * Comparação de texto ISO serve: 'YYYY-MM-DD' ordena igual a data. Hoje e
+   * datas passadas passam; só o futuro é barrado.
+   */
+  const hojeISO = new Date().toISOString().slice(0, 10)
+  const osNoFuturo = Boolean(order?.scheduled_date) && order.scheduled_date > hojeISO
+
   // Edição e exclusão de OS são restritas ao administrador e perfis customizados com permissão em service_orders.
   // Técnicos NUNCA podem editar dados cadastrais ou excluir a OS.
   const canEditOS = !isTechnician && (isAdmin || canEdit('service_orders'))
@@ -478,6 +495,16 @@ export default function ServiceDetail() {
   // (relatório com preparation_checklist + fotos) a OS muda para Executando.
   const handleStartWithPreparation = async () => {
     if (!order || !id) return
+    // Trava de segurança: mesmo que o botão apareça por algum caminho, a ação
+    // não passa. A tela esconde, esta função recusa e o servidor também
+    // recusa (hook os_nao_iniciar_futuro) — três camadas porque link direto,
+    // histórico do navegador e o assistente existem.
+    if (osNoFuturo) {
+      toast.error(
+        `Esta OS está agendada para ${order.scheduled_date.split('-').reverse().join('/')}. Só é possível iniciar no dia do serviço.`,
+      )
+      return
+    }
     setPrepOpening(true)
     try {
       // 1. Resolve o questionário de Preparação cadastrado (target='preparation')
@@ -741,25 +768,28 @@ export default function ServiceDetail() {
                 finalizar não pode ser disponível para os vendedores". O vendedor
                 acompanha o andamento e lê o relatório, mas não mexe na execução.
                 A trava é de TELA; a regra de servidor continua valendo por cima. */}
-            {podeExecutar && (order.status === 'open' || order.status === 'delayed') && (
-              <Button
-                onClick={handleStartWithPreparation}
-                disabled={saving || finishedLocked || prepOpening}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-9 shadow-md"
-              >
-                {prepOpening ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                    Abrindo preparação...
-                  </>
-                ) : (
-                  <>
-                    <PlayCircle className="w-3.5 h-3.5 mr-1.5" />
-                    Iniciar
-                  </>
-                )}
-              </Button>
-            )}
+            {/* INICIAR: escondido quando a OS é de um dia futuro. */}
+            {podeExecutar &&
+              !osNoFuturo &&
+              (order.status === 'open' || order.status === 'delayed') && (
+                <Button
+                  onClick={handleStartWithPreparation}
+                  disabled={saving || finishedLocked || prepOpening}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-9 shadow-md"
+                >
+                  {prepOpening ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                      Abrindo preparação...
+                    </>
+                  ) : (
+                    <>
+                      <PlayCircle className="w-3.5 h-3.5 mr-1.5" />
+                      Iniciar
+                    </>
+                  )}
+                </Button>
+              )}
 
             {podeExecutar && order.status === 'in_progress' && (
               <Button
@@ -806,6 +836,17 @@ export default function ServiceDetail() {
                 Você acompanha esta OS. A execução é do técnico.
               </span>
             )}
+
+            {/* Aviso de OS futura: sem isto o técnico procura o botão Iniciar,
+                não acha e conclui que o sistema está com defeito. */}
+            {podeExecutar &&
+              osNoFuturo &&
+              (order.status === 'open' || order.status === 'delayed') && (
+                <span className="text-[11px] text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-2.5 py-1.5">
+                  Agendada para {order.scheduled_date.split('-').reverse().join('/')} — pode ser
+                  iniciada no dia.
+                </span>
+              )}
 
             {/* Administrador pode salvar alterações gerais */}
             {isAdmin && (
