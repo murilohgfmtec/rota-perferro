@@ -33,14 +33,18 @@ function ProtectedRoute({
   children,
   requiredArea,
   requiredAny,
+  requiredEditArea,
 }: {
   children: React.ReactNode
   requiredArea?: AreaName
   /** Basta ter UMA destas áreas. Usado em Configurações, que serve
    *  questionário e controle de acesso — o vendedor tem só a primeira. */
   requiredAny?: AreaName[]
+  /** Exige permissão de EDITAR nesta área. Usado na execução de OS: ver não
+   *  basta, é preciso poder executar. */
+  requiredEditArea?: AreaName
 }) {
-  const { user, isLoading, canView } = useAuth()
+  const { user, isLoading, canView, canEdit } = useAuth()
   if (isLoading) {
     return (
       <div className="min-h-screen bg-[#0d131f] flex items-center justify-center text-slate-400 text-sm">
@@ -57,7 +61,31 @@ function ProtectedRoute({
   if (requiredAny && requiredAny.length && !requiredAny.some((a) => canView(a))) {
     return <Navigate to="/" replace />
   }
+  if (requiredEditArea && !canEdit(requiredEditArea)) {
+    // Volta para a OS que ele pode ver, em vez de jogar no painel.
+    return <Navigate to={-1 as unknown as string} replace />
+  }
   return <>{children}</>
+}
+
+/**
+ * Ponto de entrada que respeita o perfil.
+ *
+ * O vendedor não tem o Painel no menu, então a raiz precisa levá-lo para a
+ * Agenda Comercial — senão ele cai numa tela órfã. Para os demais, o Painel é
+ * a tela certa.
+ */
+function InicioPorPerfil() {
+  const { isSales, isLoading } = useAuth()
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#0d131f] flex items-center justify-center text-slate-400 text-sm">
+        Carregando...
+      </div>
+    )
+  }
+  if (isSales) return <Navigate to="/comercial" replace />
+  return <Dashboard />
 }
 
 const App = () => (
@@ -94,7 +122,13 @@ const App = () => (
               </ProtectedRoute>
             }
           >
-            <Route path="/" element={<Dashboard />} />
+            {/* A RAIZ NÃO É PARA O VENDEDOR.
+                Ele não tem o item "Painel & Calendário" no menu (a Agenda
+                Comercial cobre). Se ele abrir "/" direto — pelo endereço, por
+                um atalho salvo ou porque o login o mandou para cá — cai numa
+                tela sem menu de volta. O redirecionamento resolve os três
+                casos de uma vez. */}
+            <Route path="/" element={<InicioPorPerfil />} />
             {/* Chat com o Assistente Rota: qualquer usuário logado. O agente age
                 com o próprio acesso dele, então não precisa de área específica. */}
             <Route path="/assistente" element={<Assistente />} />
@@ -208,10 +242,15 @@ const App = () => (
                 </ProtectedRoute>
               }
             />
+            {/* TELA DE EXECUÇÃO: só quem executa.
+                Esconder o botão não basta se a rota continua aberta — o vendedor
+                poderia chegar por link ou pelo histórico do navegador. `canEdit`
+                em OS é o que separa quem executa (técnico/admin) de quem só
+                acompanha (vendedor). */}
             <Route
               path="/servicos/:id/executar"
               element={
-                <ProtectedRoute requiredArea="service_orders">
+                <ProtectedRoute requiredArea="service_orders" requiredEditArea="service_orders">
                   <ExecuteService />
                 </ProtectedRoute>
               }

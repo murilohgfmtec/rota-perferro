@@ -601,14 +601,22 @@ export default function ServiceDetail() {
         </Button>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Button to run execution questionnaire */}
-          <Button
-            onClick={() => navigate(`/servicos/${order.id}/executar`)}
-            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
-          >
-            <PlayCircle className="w-4 h-4 mr-1.5" />
-            {report ? 'Editar Relatório de Execução' : 'Executar Serviço (Checklist & Fotos)'}
-          </Button>
+          {/* EXECUTAR SERVIÇO — o botão que faltou travar.
+              O dono apontou em 26/11/2026: mesmo depois de eu esconder
+              Iniciar/Pausar/Finalizar, este botão continuava verde e levava à
+              tela de execução. Eu tinha travado os botões de STATUS e esquecido
+              o atalho de execução — o mesmo destino, por outra porta.
+              Regra que ficou: ao esconder uma ação, procurar TODAS as entradas
+              para a mesma tela, não só a mais visível. */}
+          {podeExecutar && (
+            <Button
+              onClick={() => navigate(`/servicos/${order.id}/executar`)}
+              className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
+            >
+              <PlayCircle className="w-4 h-4 mr-1.5" />
+              {report ? 'Editar Relatório de Execução' : 'Executar Serviço (Checklist & Fotos)'}
+            </Button>
+          )}
 
           {/* PDF Report Print */}
           <Button

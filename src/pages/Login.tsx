@@ -51,9 +51,23 @@ export default function Login() {
 
     setLoading(true)
     try {
-      await login(trimmedEmail, password)
+      const usuario = await login(trimmedEmail, password)
       toast.success('Login realizado com sucesso!')
-      navigate('/')
+      // PARA ONDE CADA PERFIL VAI AO ENTRAR.
+      //
+      // BUG (relatado pelo dono em 26/11/2026): "ao abrir pela primeira vez uma
+      // conta de vendedor, a página de atividades é aberta ao invés da agenda
+      // comercial. A página de atividades não está mais disponível na aba
+      // lateral, logo não é possível entrar novamente."
+      //
+      // Causa: o login mandava TODO mundo para `/` (Painel & Calendário).
+      // Tirei o Painel do menu do vendedor — mas ele continuava sendo o destino
+      // do login, e aí o vendedor caía numa tela sem item de menu que levasse
+      // de volta. Tela alcançável só pelo login é tela perdida.
+      //
+      // Regra: o vendedor entra na Agenda Comercial, que é a casa dele.
+      const vendedor = usuario?.role === 'sales'
+      navigate(vendedor ? '/comercial' : '/', { replace: true })
     } catch (err: unknown) {
       const friendlyMsg = translateAuthError(err, 'login')
       setFormError(friendlyMsg)
