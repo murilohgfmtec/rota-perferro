@@ -20,6 +20,10 @@ interface AuthContextType {
   isLoading: boolean
   isAdmin: boolean
   isTechnician: boolean
+  /** Papel de vendedor (`sales`). Precisa estar no contexto: a tela de OS usa
+   *  para esconder iniciar/pausar/finalizar, e sem isso `isSales` vinha
+   *  `undefined` — o vendedor via os botões que deveria perder. */
+  isSales: boolean
   canView: (area: AreaName) => boolean
   canCreate: (area: AreaName) => boolean
   canEdit: (area: AreaName) => boolean
@@ -288,6 +292,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         isAdmin,
         isTechnician,
+        isSales,
         canView,
         canCreate,
         canEdit,
