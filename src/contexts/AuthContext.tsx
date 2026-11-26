@@ -240,10 +240,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // A tela de Configurações serve DUAS coisas: questionário e controle de
     // acesso. Quem tem `questionnaires` entra na tela (e vê só a aba de
     // checklists); a aba de usuários continua exigindo `settings`.
+    //
+    // TÉCNICO NÃO ENTRA AQUI (pedido do dono em 26/11/2026).
+    //
+    // Eu tinha deixado `return isTechnician` como padrão, pensando "o técnico
+    // precisa ler o checklist para executar a OS". Era confusão minha entre
+    // duas coisas diferentes:
+    //   - LER o checklist ao executar a OS  -> rota pública, sem permissão;
+    //   - ADMINISTRAR checklists (criar, editar, excluir) -> esta permissão.
+    // O técnico só precisa da primeira, e ela não depende daqui. Com o padrão
+    // `true`, ele abria Configurações e podia editar questionário — o print do
+    // dono mostra exatamente isso.
     if (area === 'questionnaires') {
       const daPerm = podePelaPermissao('questionnaires')
       if (daPerm !== null) return daPerm
-      return isTechnician
+      return false
     }
 
     const daPermissao = podePelaPermissao(area)

@@ -214,6 +214,10 @@ export function defaultPermissionsForProfile(
       technicians: { view: true },
       relatorios: { view: true },
       // crm, questionnaires e settings ficam de fora, de propósito.
+      // Travar `questionnaires` em false (e não só omitir) é deliberado: se o
+      // administrador abrir o "Personalizado" e marcar tudo, o técnico não pode
+      // herdar a administração de checklist sem escolha explícita.
+      questionnaires: { view: false, create: false, edit: false, delete: false },
     }
   }
 
