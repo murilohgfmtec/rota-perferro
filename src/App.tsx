@@ -62,8 +62,16 @@ function ProtectedRoute({
     return <Navigate to="/" replace />
   }
   if (requiredEditArea && !canEdit(requiredEditArea)) {
-    // Volta para a OS que ele pode ver, em vez de jogar no painel.
-    return <Navigate to={-1 as unknown as string} replace />
+    // Volta para a OS, que ele PODE ver — e não para o painel, que ele não tem.
+    //
+    // Erro que cometi: usei `to={-1}` tentando "voltar uma página". O React
+    // Router não aceita número em `to`; a navegação não acontece e a tela fica
+    // em branco dentro do layout. O caminho da OS sai do endereço atual:
+    // /servicos/{id}/executar -> /servicos/{id}.
+    const caminho = window.location.pathname
+    const daOs = caminho.match(/^\/servicos\/([^/]+)/)
+    const destino = daOs ? `/servicos/${daOs[1]}` : '/'
+    return <Navigate to={destino} replace />
   }
   return <>{children}</>
 }
