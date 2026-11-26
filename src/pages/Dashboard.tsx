@@ -35,7 +35,25 @@ export default function Dashboard() {
 
   const [filterStatus, setFilterStatus] = useState<string>('all')
   const [filterTech, setFilterTech] = useState<string>('all')
-  const [view, setView] = useState<'month' | 'week' | 'day'>('week')
+  /**
+   * Visão inicial do calendário.
+   *
+   * NO CELULAR começa em DIA; no computador, em SEMANA.
+   *
+   * Por quê: a auditoria de UI de 26/11/2026 mediu a visão de semana em 390 px
+   * e cada dia ficou com ~50 px de largura. Os cartões viravam "Manutençã
+   * preventi..." e "10:30A...". A grade ainda servia de MAPA (dá para ver onde
+   * tem serviço), mas não de leitura — e o dono abre o painel no celular.
+   *
+   * A visão Dia já existia e resolve: uma coluna, texto legível. Semana
+   * continua disponível, e é o padrão onde há espaço para ela.
+   */
+  const [view, setView] = useState<'month' | 'week' | 'day'>(() => {
+    if (typeof window !== 'undefined' && window.matchMedia('(max-width: 1024px)').matches) {
+      return 'day'
+    }
+    return 'week'
+  })
   const [currentMonthDate, setCurrentMonthDate] = useState<Date>(() => new Date())
 
   // Feriados apenas do mês que está sendo exibido (legenda do rodapé).

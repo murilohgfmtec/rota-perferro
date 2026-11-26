@@ -161,4 +161,58 @@
   [data-sem-toque] {
     min-height: 0 !important;
   }
+
+  /* ============================================================
+     PISO DE FONTE — regra de PROJETO, não de estilo.
+     ------------------------------------------------------------
+     A auditoria de UI de 26/11/2026 mediu 23 trechos abaixo de 12 px numa única
+     tela, entre eles o SELO DE SITUAÇÃO da OS ("Aberto", 10 px) e o nome do
+     técnico (11 px) — a informação mais consultada era a menor da tela.
+
+     Em celular de 390 px, 10 px dá menos de 3 mm de altura de letra. O técnico
+     lê isso no sol, com o aparelho numa mão, às vezes de luva.
+
+     A regra vale por TAMANHO DE TELA e não por classe, pelo mesmo motivo da
+     regra de 44 px: corrigir componente por componente garante que o próximo
+     que alguém criar nasça fora do padrão.
+
+     Piso: 12 px em celular e tablet. No computador o texto pequeno fica como
+     está — a distância de leitura é outra e a densidade é desejada.
+     ============================================================ */
+  @media (max-width: 1024px) {
+    /* `1em` aqui vale o tamanho HERDADO do pai. Como o pai já foi ajustado
+       pela mesma regra, o texto acompanha a hierarquia em vez de achatar: um
+       filho que era 0.9 do pai continua 0.9 — mas nunca abaixo de 12 px.
+       Se fosse `font-size: 12px` fixo, todo texto viraria do mesmo tamanho e
+       a hierarquia da tela desapareceria. */
+    body
+      :where(p, span, div, td, th, li, label, a, button, input, select, textarea):not(
+        [data-sem-piso]
+      ) {
+      font-size: max(12px, 1em);
+    }
+  }
+
+  /* ============================================================
+     SELO DA PLATAFORMA FORA DO CONTEÚDO (celular).
+     ------------------------------------------------------------
+     O `.skip-badge` é injetado pelo Skip, é `position: fixed`, tem 62 px de
+     altura e fica POR CIMA do conteúdo — conferido com `elementFromPoint`. No
+     celular cobria o rodapé de toda tela: na lista de clientes tapava o
+     endereço do segundo cliente, na OS tapava os últimos campos.
+
+     A marca da plataforma não deve disputar espaço com o dado do cliente.
+     Aqui ela fica discreta e não captura toque; no desktop segue normal.
+     ============================================================ */
+  @media (max-width: 1024px) {
+    .skip-badge {
+      opacity: 0.4;
+      transform: scale(0.7);
+      transform-origin: bottom right;
+      pointer-events: none;
+      bottom: max(2px, env(safe-area-inset-bottom));
+      right: 2px;
+      z-index: 1;
+    }
+  }
 }
