@@ -1,4 +1,16 @@
-export type UserRole = 'admin' | 'technician' | 'custom'
+/**
+ * Papéis que o BANCO aceita (select da coleção `users`).
+ *
+ * BUG QUE ISSO CORRIGE (24/11/2026): a tela oferecia "personalizado" e gravava
+ * `role: 'custom'` — que não existe no select. O servidor recusava com
+ * "Nível de acesso está inválido" e o usuário não conseguia ser criado.
+ *
+ * A regra certa: `role` diz o PAPEL (admin, técnico ou vendedor). O que a pessoa
+ * pode ou não fazer fica em `permissions`. Não existe papel "personalizado" —
+ * existe papel de vendedor com permissões ajustadas, e é isso que a tela faz
+ * agora.
+ */
+export type UserRole = 'admin' | 'technician' | 'sales'
 
 export interface UserAreaPermissions {
   view?: boolean
@@ -15,6 +27,10 @@ export interface UserPermissions {
   service_orders?: UserAreaPermissions
   technicians?: UserAreaPermissions
   settings?: UserAreaPermissions
+  /** Módulo comercial: funil, negociação, tarefa, orçamento e parceiro. */
+  crm?: UserAreaPermissions
+  /** Relatórios em PDF (comercial e de OS). */
+  relatorios?: UserAreaPermissions
 }
 
 export interface User {

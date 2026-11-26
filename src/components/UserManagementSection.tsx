@@ -47,6 +47,7 @@ import {
   ShieldCheck,
   Wrench,
   Sliders,
+  TrendingUp,
   Check,
   X,
   Trash2,
@@ -129,6 +130,28 @@ export const AREAS_CONFIG: {
       { key: 'delete', label: 'Excluir' },
     ],
   },
+  // ÁREAS COMERCIAIS — faltavam na tela (relatado pelo dono em 24/11/2026:
+  // "faltou atualizar com as seções comerciais"). Sem elas não havia como dar
+  // ao vendedor acesso ao funil e ao orçamento por permissão individual: a tela
+  // só conhecia OS, clientes, equipamentos, catálogo, estoque, técnicos e
+  // configurações.
+  {
+    key: 'crm',
+    label: 'Comercial (funil e vendas)',
+    description: 'Funil de negociações, orçamentos, tarefas comerciais e parceiros',
+    actions: [
+      { key: 'view', label: 'Ver' },
+      { key: 'create', label: 'Criar' },
+      { key: 'edit', label: 'Editar' },
+      { key: 'delete', label: 'Excluir' },
+    ],
+  },
+  {
+    key: 'relatorios',
+    label: 'Relatórios em PDF',
+    description: 'Relatório comercial e relatório de OS, com a logo da empresa',
+    actions: [{ key: 'view', label: 'Gerar' }],
+  },
   {
     key: 'settings',
     label: 'Configurações',
@@ -140,8 +163,15 @@ export const AREAS_CONFIG: {
   },
 ]
 
+/**
+ * Permissões de partida por perfil.
+ *
+ * `custom` NÃO é papel: é o nome do preset "ajustar na mão". O papel gravado é
+ * sempre `sales` — o banco recusa `custom` (era o defeito do "Nível de acesso
+ * está inválido").
+ */
 export function defaultPermissionsForProfile(
-  profile: 'admin' | 'technician' | 'os_only' | 'custom',
+  profile: 'admin' | 'technician' | 'os_only' | 'sales' | 'custom',
 ): UserPermissions {
   if (profile === 'admin') {
     const full: UserPermissions = {}
@@ -158,6 +188,20 @@ export function defaultPermissionsForProfile(
       equipments: { view: true },
       catalog: { view: true },
       stock: { view: true },
+      relatorios: { view: true },
+    }
+  }
+
+  // Vendedor: o comercial inteiro, mais o cadastro de cliente e equipamento
+  // (ele precisa incluir cliente novo na negociação) e o relatório em PDF.
+  // NÃO recebe execução de OS nem estoque — é a separação que o dono pediu.
+  if (profile === 'sales') {
+    return {
+      crm: { view: true, create: true, edit: true },
+      relatorios: { view: true },
+      clients: { view: true, create: true },
+      equipments: { view: true, create: true },
+      catalog: { view: true },
     }
   }
 
@@ -166,12 +210,15 @@ export function defaultPermissionsForProfile(
       service_orders: { view: true, create: true, edit: true },
       clients: { view: true },
       equipments: { view: true },
+      relatorios: { view: true },
     }
   }
 
+  // "custom": começa enxuto e o administrador liga o que fizer sentido.
   return {
     service_orders: { view: true },
     clients: { view: true },
+    relatorios: { view: true },
   }
 }
 
@@ -190,7 +237,12 @@ export default function UserManagementSection() {
   // Só aparece quando o usuário edita a PRÓPRIA conta: o servidor exige a
   // senha atual para trocar a própria senha.
   const [senhaAtual, setSenhaAtual] = useState('')
-  const [role, setRole] = useState<UserRole>('custom')
+  // Papel GRAVADO no banco. Nunca 'custom': o select aceita admin, technician
+  // e sales. Era isso que produzia "Nível de acesso está inválido".
+  const [role, setRole] = useState<UserRole>('sales')
+  // "Personalizado" é só um rótulo de tela: diz que o administrador está
+  // ajustando permissão na mão. O papel continua sendo um dos três válidos.
+  const [personalizado, setPersonalizado] = useState(false)
   const [phone, setPhone] = useState('')
   const [vehicle, setVehicle] = useState('')
   const [active, setActive] = useState(true)
@@ -224,7 +276,8 @@ export default function UserManagementSection() {
     setPhone('')
     setVehicle('')
     setActive(true)
-    setRole('custom')
+    setRole('sales')
+    setPersonalizado(false)
     setPermissions(defaultPermissionsForProfile('os_only'))
     setModalOpen(true)
   }
@@ -238,7 +291,7 @@ export default function UserManagementSection() {
     setPhone(u.phone || '')
     setVehicle(u.vehicle || '')
     setActive(u.active !== false)
-    setRole(u.role || 'custom')
+    setRole(u.role || 'sales')
     setPermissions(
       u.role === 'admin'
         ? defaultPermissionsForProfile('admin')
@@ -248,16 +301,40 @@ export default function UserManagementSection() {
     setModalOpen(true)
   }
 
-  const handleSelectPreset = (preset: 'admin' | 'technician' | 'os_only') => {
+  /**
+   * Presets de perfil.
+   *
+   * `custom` é só o NOME do preset de permissões livres — o papel gravado é
+   * SEMPRE um que o banco aceita (`admin`, `technician`, `sales`).
+   *
+   * Era aqui que nascia o bug: o preset "personalizado" gravava
+   * `role: 'custom'`, o select da coleção não tem esse valor e o servidor
+   * devolvia "Nível de acesso está inválido". Agora "personalizado" vira
+   * `sales` (vendedor com permissões ajustadas na mão), que é o papel real
+   * para quem trabalha no comercial.
+   */
+  const handleSelectPreset = (preset: 'admin' | 'technician' | 'sales' | 'os_only' | 'custom') => {
     if (preset === 'admin') {
       setRole('admin')
       setPermissions(defaultPermissionsForProfile('admin'))
     } else if (preset === 'technician') {
       setRole('technician')
       setPermissions(defaultPermissionsForProfile('technician'))
-    } else {
-      setRole('custom')
+    } else if (preset === 'sales') {
+      setRole('sales')
+      setPersonalizado(false)
+      setPermissions(defaultPermissionsForProfile('sales'))
+    } else if (preset === 'os_only') {
+      // "Só OS": papel de técnico, permissões maiores. Ele continua sendo
+      // técnico no banco — muda o que pode fazer, não o papel.
+      setRole('technician')
+      setPersonalizado(false)
       setPermissions(defaultPermissionsForProfile('os_only'))
+    } else {
+      // Personalizado: papel de VENDEDOR (válido no banco), permissões livres.
+      setRole('sales')
+      setPersonalizado(true)
+      setPermissions(defaultPermissionsForProfile('custom'))
     }
   }
 
@@ -343,6 +420,16 @@ export default function UserManagementSection() {
       }
     }
 
+    // TRAVA DE SEGURANÇA: o banco só aceita estes três papéis.
+    //
+    // O bug de 24/11/2026 ("Nível de acesso está inválido") foi a tela mandar
+    // `custom`. Uma validação aqui impede que uma mudança futura na interface
+    // devolva o problema: se vier algo fora da lista, salva como vendedor em
+    // vez de falhar — o administrador escolheu o que a pessoa PODE, e o papel
+    // é só o rótulo do vínculo.
+    const PAPEIS_VALIDOS: UserRole[] = ['admin', 'technician', 'sales']
+    const papelFinal: UserRole = PAPEIS_VALIDOS.includes(role) ? role : 'sales'
+
     setSaving(true)
     try {
       if (editingUserId) {
@@ -351,9 +438,9 @@ export default function UserManagementSection() {
         const payload: Record<string, unknown> = {
           name: trimmedName,
           email: trimmedEmail,
-          role,
+          role: papelFinal,
           active,
-          permissions: role === 'admin' ? defaultPermissionsForProfile('admin') : permissions,
+          permissions: papelFinal === 'admin' ? defaultPermissionsForProfile('admin') : permissions,
         }
         // Telefone e veículo aceitam vazio (serve para apagar o dado), então vão sempre.
         payload.phone = phone.trim()
@@ -387,11 +474,11 @@ export default function UserManagementSection() {
           email: email.trim(),
           password: password.trim(),
           passwordConfirm: password.trim(),
-          role,
+          role: papelFinal,
           phone: phone.trim() || undefined,
           vehicle: vehicle.trim() || undefined,
           active,
-          permissions: role === 'admin' ? defaultPermissionsForProfile('admin') : permissions,
+          permissions: papelFinal === 'admin' ? defaultPermissionsForProfile('admin') : permissions,
         })
         toast.success(`Novo usuário ${name} cadastrado com sucesso!`)
       }
@@ -718,7 +805,7 @@ export default function UserManagementSection() {
                 <Label className="text-xs text-slate-300 font-semibold">
                   Nível de Acesso / Perfil Base
                 </Label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                   <button
                     type="button"
                     onClick={() => handleSelectPreset('admin')}
@@ -740,25 +827,29 @@ export default function UserManagementSection() {
                     </p>
                   </button>
 
+                  {/* VENDEDOR: o perfil que faltava. Fica entre administrador e
+                      técnico porque é o segundo papel mais amplo — vê o
+                      comercial inteiro. */}
                   <button
                     type="button"
-                    onClick={() => handleSelectPreset('os_only')}
+                    onClick={() => handleSelectPreset('sales')}
                     className={`p-3 rounded-xl border text-left transition-all ${
-                      role === 'custom'
-                        ? 'bg-purple-500/15 border-purple-500 text-white'
+                      role === 'sales' && !personalizado
+                        ? 'bg-emerald-500/15 border-emerald-500 text-white'
                         : 'bg-slate-900/60 border-slate-800 text-slate-300 hover:border-slate-700'
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1">
                       <span className="text-xs font-bold flex items-center gap-1.5">
-                        <Sliders className="w-3.5 h-3.5 text-purple-400" />
-                        Personalizado
+                        <TrendingUp className="w-3.5 h-3.5 text-emerald-400" />
+                        Vendedor
                       </span>
-                      {role === 'custom' && <Check className="w-3.5 h-3.5 text-purple-400" />}
+                      {role === 'sales' && !personalizado && (
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                      )}
                     </div>
                     <p className="text-[11px] text-slate-400">
-                      Controle granular: ex.: apenas criar OS, sem poder cadastrar estoque ou
-                      clientes.
+                      Funil, orçamento, parceiros e relatório. Não executa OS nem mexe em estoque.
                     </p>
                   </button>
 
@@ -779,8 +870,28 @@ export default function UserManagementSection() {
                       {role === 'technician' && <Check className="w-3.5 h-3.5 text-sky-400" />}
                     </div>
                     <p className="text-[11px] text-slate-400">
-                      Executa OS atribuídas. Não cadastra clientes, equipamentos, estoque ou novas
-                      OS.
+                      As OS dele, equipamentos e o estoque do veículo.
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectPreset('custom')}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      personalizado
+                        ? 'bg-purple-500/15 border-purple-500 text-white'
+                        : 'bg-slate-900/60 border-slate-800 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-xs font-bold flex items-center gap-1.5">
+                        <Sliders className="w-3.5 h-3.5 text-purple-400" />
+                        Personalizado
+                      </span>
+                      {personalizado && <Check className="w-3.5 h-3.5 text-purple-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Marque na mão o que a pessoa pode em cada seção. O papel fica como Vendedor.
                     </p>
                   </button>
                 </div>
