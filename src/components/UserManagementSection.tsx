@@ -616,7 +616,19 @@ export default function UserManagementSection() {
             const isSelf = u.id === currentUser?.id
             const isAdmin = u.role === 'admin'
             const isTech = u.role === 'technician'
-            const isCustom = !isAdmin && !isTech
+            // VENDEDOR É UM PAPEL PRÓPRIO, não "personalizado".
+            //
+            // BUG (relatado pelo dono em 26/11/2026): "criei um perfil de
+            // vendedor para o Regis, mas aparece como personalizado".
+            //
+            // A lista tinha só duas perguntas: é admin? é técnico? Qualquer
+            // outro caía no rótulo roxo "Acesso Personalizado" — inclusive
+            // vendedor, que é um papel válido no banco desde a criação do
+            // módulo comercial. O dado estava certo (`role: 'sales'`); a tela
+            // é que não conhecia o terceiro papel.
+            const isVendedor = u.role === 'sales'
+            // "Personalizado" só faz sentido quando NÃO é um dos três papéis.
+            const isCustom = !isAdmin && !isTech && !isVendedor
             const isActive = u.active !== false
 
             return (
@@ -638,6 +650,11 @@ export default function UserManagementSection() {
                       <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#314366] text-slate-200 border border-slate-700 flex items-center gap-1">
                         <Wrench className="w-3 h-3" />
                         Técnico de Campo
+                      </span>
+                    ) : isVendedor ? (
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
+                        <TrendingUp className="w-3 h-3" />
+                        Vendedor
                       </span>
                     ) : (
                       <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30 flex items-center gap-1">
