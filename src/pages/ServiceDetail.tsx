@@ -608,7 +608,14 @@ export default function ServiceDetail() {
               o atalho de execução — o mesmo destino, por outra porta.
               Regra que ficou: ao esconder uma ação, procurar TODAS as entradas
               para a mesma tela, não só a mais visível. */}
-          {podeExecutar && (
+          {/* EXECUTAR SERVIÇO — só DEPOIS de a OS ser iniciada.
+              Pedido do dono (26/11/2026): "o botão de Executar Serviço fica
+              disponível mesmo não tendo iniciado a OS".
+              O caminho certo é: Iniciar (abre a preparação) -> OS em execução ->
+              só então o checklist de execução. Mostrar antes de iniciar cria
+              dois atalhos para a mesma tela e deixa o técnico pular a
+              preparação, que é obrigatória. */}
+          {podeExecutar && (order.status === 'in_progress' || order.status === 'paused') && (
             <Button
               onClick={() => navigate(`/servicos/${order.id}/executar`)}
               className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
@@ -618,15 +625,33 @@ export default function ServiceDetail() {
             </Button>
           )}
 
-          {/* PDF Report Print */}
-          <Button
-            variant="outline"
-            onClick={handlePrintPdf}
-            className="border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs h-9"
-          >
-            <Printer className="w-4 h-4 mr-1.5" />
-            Imprimir / Gerar PDF
-          </Button>
+          {/* IMPRIMIR / PDF — só DEPOIS DE FINALIZADA.
+              Pedido do dono (26/11/2026), para vendedor e técnico: "imprimir PDF
+              só depois de finalizada". Antes de finalizar o relatório está
+              incompleto — sem parecer, sem assinatura, às vezes sem foto — e um
+              PDF assim entregue ao cliente vira documento errado na mão dele.
+              O ADMINISTRADOR mantém o botão livre: ele confere o rascunho antes
+              de fechar o serviço, e às vezes precisa do documento para cobrar.
+              A regra de TELA combina com a de servidor, que já exige o relatório
+              para finalizar. */}
+          {(isAdmin || order.status === 'finished') && (
+            <Button
+              variant="outline"
+              onClick={handlePrintPdf}
+              className="border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs h-9"
+            >
+              <Printer className="w-4 h-4 mr-1.5" />
+              Imprimir / Gerar PDF
+            </Button>
+          )}
+
+          {/* Explica a ausência do PDF: sem isso a pessoa procura o botão e
+              conclui que o sistema está quebrado. */}
+          {!isAdmin && order.status !== 'finished' && (
+            <span className="text-[11px] text-slate-400 bg-slate-800/60 border border-slate-700 rounded-lg px-2.5 py-1.5">
+              O PDF fica disponível após finalizar a OS.
+            </span>
+          )}
 
           {/* Editar OS (Administrador / Permissão de OS) */}
           {canEditOS && (
