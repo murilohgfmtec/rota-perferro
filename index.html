@@ -28,6 +28,60 @@
       sizes="180x180"
       href="https://gestao-de-campo-8fdb1.shrd01.internal.goskip.dev/backend/v1/app-icon/apple-touch-icon-180.png"
     />
+    <!-- ============================================================
+         SELO DA PLATAFORMA FORA DO CONTEUDO (celular).
+         ------------------------------------------------------------
+         O `.skip-badge` e injetado pelo skip.js, com CSS no <head> ANTES do
+         bundle do app e `position: fixed` de 62 px de altura POR CIMA do
+         conteudo (medido com elementFromPoint). No celular ele cobria o rodape
+         de toda tela: na lista de clientes tapava o endereco do segundo
+         cliente, na OS tapava os ultimos campos.
+
+         Tentativa que NAO funcionou: regra em src/main.css. O Vite descarta
+         CSS de classe que nao aparece em nenhum arquivo .tsx (o `.skip-badge` e
+         criado em tempo de execucao pelo skip.js), entao a regra nunca chegou
+         ao bundle — conferido no CSS publicado.
+
+         AQUI funciona por dois motivos: este <style> vem depois do CSS deles e
+         o script adiciona a classe `hidden`, que o proprio CSS do Skip ja
+         define como `display: none`.
+         ============================================================ -->
+    <style>
+      @media (max-width: 1024px) {
+        html body .skip-badge {
+          opacity: 0.35 !important;
+          transform: scale(0.6) !important;
+          transform-origin: bottom right !important;
+          pointer-events: none !important;
+          padding: 2px 6px !important;
+          font-size: 9px !important;
+          line-height: 1 !important;
+          height: auto !important;
+          min-height: 0 !important;
+          bottom: max(2px, env(safe-area-inset-bottom)) !important;
+          right: 4px !important;
+          z-index: 1 !important;
+          border-radius: 6px !important;
+        }
+      }
+    </style>
+    <script>
+      // Reforco: se o CSS da plataforma vencer a disputa, esconde de vez no
+      // celular. O selo e marca da plataforma, nao do sistema — nao deve
+      // disputar espaco com o dado do cliente numa tela de 390 px.
+      ;(function () {
+        if (window.innerWidth > 1024) return
+        function esconder() {
+          var b = document.querySelector('.skip-badge')
+          if (b && b.className.indexOf('hidden') < 0) b.className += ' hidden'
+        }
+        esconder()
+        new MutationObserver(esconder).observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+        })
+      })()
+    </script>
   </head>
 
   <body>
