@@ -333,7 +333,31 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
   const vencendo = expiraAtual
     ? Date.now() > new Date(expiraAtual).getTime() - 10 * 60 * 1000
     : false
-  if (vencendo) {
+  /**
+   * TENTAR RENOVAR ANTES DE USAR — mesmo que a data diga que ainda vale.
+   *
+   * BUG (26/11/2026): a renovação só acontecia quando a DATA de expiração
+   * passava. Quando o Bling REVOGA os tokens — é o que ele faz quando os
+   * escopos do aplicativo mudam ("os escopos do aplicativo foram alterados...
+   * todos os tokens de acesso serão revogados") — a data continua no futuro e
+   * a renovação nunca era tentada. Resultado: toda chamada devolvia 401 e o
+   * sistema parecia configurado.
+   *
+   * Agora, se houver `refresh_token`, a renovação é tentada sempre: custa uma
+   * requisição por sincronização e evita o beco sem saída. Se o refresh também
+   * tiver sido revogado (caso do Bling), aí só reautorizando.
+   *
+   * `vencendo` continua existindo para o caso de NÃO haver refresh: usa o
+   * token atual até a hora do vencimento.
+   */
+  const temRefresh = (() => {
+    try {
+      return !!cfgToken.getString('refresh_token_cifrado')
+    } catch (_) {
+      return false
+    }
+  })()
+  if (vencendo || temRefresh) {
     let refresh = ''
     try {
       const brutoR = cfgToken.getString('refresh_token_cifrado') || ''
