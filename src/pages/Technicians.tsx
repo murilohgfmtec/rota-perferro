@@ -64,12 +64,9 @@ export default function Technicians() {
       const techs = isAdmin
         ? await usersService.getTechnicians()
         : (
-            (await fetch(
-              `${import.meta.env.VITE_POCKETBASE_URL || ''}/backend/v1/equipe/tecnicos`,
-              {
-                headers: { Authorization: pb.authStore.token },
-              },
-            ).then((r) => (r.ok ? r.json() : { items: [] }))) as { items: User[] }
+            (await fetch(pb.buildURL('/backend/v1/equipe/tecnicos'), {
+              headers: { Authorization: pb.authStore.token },
+            }).then((r) => (r.ok ? r.json() : { items: [] }))) as { items: User[] }
           ).items || []
       const [allStock, allOrders] = await Promise.all([
         stockService.getAll().catch(() => [] as StockItem[]),
