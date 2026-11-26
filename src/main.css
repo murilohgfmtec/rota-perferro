@@ -205,14 +205,21 @@
      Aqui ela fica discreta e não captura toque; no desktop segue normal.
      ============================================================ */
   @media (max-width: 1024px) {
+    /* `!important` é necessário aqui, não é preguiça: o CSS do selo é injetado
+       pelo próprio Skip DEPOIS do bundle do app, então um seletor de mesma
+       especificidade perde na ordem. Medido após a primeira tentativa: o selo
+       continuou com 62 px e `pointer-events: auto`. */
     .skip-badge {
-      opacity: 0.4;
-      transform: scale(0.7);
-      transform-origin: bottom right;
-      pointer-events: none;
-      bottom: max(2px, env(safe-area-inset-bottom));
-      right: 2px;
-      z-index: 1;
+      opacity: 0.4 !important;
+      transform: scale(0.62) !important;
+      transform-origin: bottom right !important;
+      pointer-events: none !important;
+      height: auto !important;
+      padding: 2px 6px !important;
+      font-size: 9px !important;
+      bottom: max(2px, env(safe-area-inset-bottom)) !important;
+      right: 4px !important;
+      z-index: 1 !important;
     }
   }
 }
