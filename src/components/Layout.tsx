@@ -57,7 +57,15 @@ export default function Layout() {
     ...(canView('crm') && !isAdmin && !isTechnician
       ? [{ to: '/comercial', label: 'Agenda Comercial', icon: CalendarDays }]
       : []),
-    { to: '/', label: 'Painel & Calendário', icon: CalendarDays },
+    // PAINEL & CALENDÁRIO SÓ PARA QUEM ENXERGA A OPERAÇÃO INTEIRA.
+    //
+    // Pedido do dono (26/11/2026): "para o perfil de vendedor, pode retirar o
+    // Painel e Calendário, visto que a Agenda comercial já faz esse papel".
+    // O painel mostra OS, atrasos e valor em aberto da empresa — é tela de quem
+    // administra, não de quem vende. O vendedor tem a própria agenda.
+    ...(!(canView('crm') && !isAdmin && !isTechnician)
+      ? [{ to: '/', label: 'Painel & Calendário', icon: CalendarDays }]
+      : []),
     ...(canView('crm') && isAdmin
       ? [{ to: '/comercial', label: 'Agenda Comercial', icon: TrendingUp }]
       : []),
@@ -72,7 +80,10 @@ export default function Layout() {
     ...(canView('technicians')
       ? [{ to: '/tecnicos', label: 'Equipe de Técnicos', icon: UserCog }]
       : []),
-    ...(canView('settings')
+    // Configurações aparece para quem tem QUALQUER UMA das duas permissões:
+    // controle de acesso (admin) ou questionários (vendedor). Sem isso o
+    // vendedor não tinha por onde chegar aos checklists.
+    ...(canView('settings') || canView('questionnaires')
       ? [{ to: '/configuracoes', label: 'Configurações', icon: Settings }]
       : []),
   ]

@@ -73,7 +73,21 @@ import { returnStockForReport } from '@/lib/stockMovements'
 export default function ServiceDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { isAdmin, isTechnician, canEdit, canDelete } = useAuth()
+  const { isAdmin, isTechnician, isSales: ehVendedor, canEdit, canDelete } = useAuth()
+
+  /**
+   * Quem pode EXECUTAR (iniciar, pausar, retomar, finalizar).
+   *
+   * Pedido do dono (26/11/2026): "os botões de iniciar, pausar e finalizar não
+   * pode ser disponível para os vendedores. Os vendedores devem poder
+   * acompanhar o andamento da OS, ver as informações e os equipamentos, e
+   * acessar o relatório técnico após a OS ser finalizada".
+   *
+   * Regra: administrador e técnico executam; vendedor acompanha e lê.
+   * Uma permissão individual de `edit` em service_orders mantém a exceção
+   * para quem o administrador liberar de propósito.
+   */
+  const podeExecutar = !ehVendedor || canEdit('service_orders')
 
   // Edição e exclusão de OS são restritas ao administrador e perfis customizados com permissão em service_orders.
   // Técnicos NUNCA podem editar dados cadastrais ou excluir a OS.
@@ -675,8 +689,12 @@ export default function ServiceDetail() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Ações por botão para o técnico / atalhos rápidos */}
-            {(order.status === 'open' || order.status === 'delayed') && (
+            {/* Ações de EXECUÇÃO — só para quem executa.
+                Pedido do dono (26/11/2026): "os botões de iniciar, pausar e
+                finalizar não pode ser disponível para os vendedores". O vendedor
+                acompanha o andamento e lê o relatório, mas não mexe na execução.
+                A trava é de TELA; a regra de servidor continua valendo por cima. */}
+            {podeExecutar && (order.status === 'open' || order.status === 'delayed') && (
               <Button
                 onClick={handleStartWithPreparation}
                 disabled={saving || finishedLocked || prepOpening}
@@ -696,7 +714,7 @@ export default function ServiceDetail() {
               </Button>
             )}
 
-            {order.status === 'in_progress' && (
+            {podeExecutar && order.status === 'in_progress' && (
               <Button
                 onClick={handlePauseResume}
                 disabled={saving || finishedLocked}
@@ -707,7 +725,7 @@ export default function ServiceDetail() {
               </Button>
             )}
 
-            {order.status === 'paused' && (
+            {podeExecutar && order.status === 'paused' && (
               <Button
                 onClick={handlePauseResume}
                 disabled={saving || finishedLocked}
@@ -718,7 +736,7 @@ export default function ServiceDetail() {
               </Button>
             )}
 
-            {(order.status === 'in_progress' || order.status === 'paused') && (
+            {podeExecutar && (order.status === 'in_progress' || order.status === 'paused') && (
               <Button
                 onClick={async () => {
                   if (finishedLocked) return
@@ -731,6 +749,15 @@ export default function ServiceDetail() {
                 <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
                 Finalizar
               </Button>
+            )}
+
+            {/* AVISO PARA QUEM SÓ ACOMPANHA.
+                Sem isso o vendedor abre a OS, não encontra botão de execução e
+                fica sem saber se é falta de permissão ou se a OS está travada. */}
+            {!podeExecutar && (
+              <span className="text-[11px] text-slate-400 bg-slate-800/60 border border-slate-700 rounded-lg px-2.5 py-1.5">
+                Você acompanha esta OS. A execução é do técnico.
+              </span>
             )}
 
             {/* Administrador pode salvar alterações gerais */}

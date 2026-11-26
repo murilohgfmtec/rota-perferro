@@ -50,7 +50,7 @@ const STATUS_MAP: Record<ServiceOrderStatus, { label: string; bg: string; text: 
 
 export default function ServicesList() {
   const navigate = useNavigate()
-  const { user, isAdmin, canCreate } = useAuth()
+  const { user, isAdmin, isTechnician, canCreate } = useAuth()
   const canCreateOS = canCreate('service_orders')
   const [orders, setOrders] = useState<ServiceOrder[]>([])
   const [technicians, setTechnicians] = useState<User[]>([])
@@ -78,8 +78,18 @@ export default function ServicesList() {
   }, [])
 
   const filtered = orders.filter((o) => {
-    // Isolamento por técnico: se não for admin, técnico só enxerga ordens atribuídas a ele
-    if (!isAdmin && user?.id && o.technician_id !== user.id) return false
+    // ISOLAMENTO SÓ DO TÉCNICO.
+    //
+    // BUG (relatado pelo dono em 26/11/2026): "na aba de ordens de serviço não
+    // aparece nenhuma OS, mas se eu criar uma OS na agenda ou no funil, eu
+    // consigo acessar". A condição era `!isAdmin` — ou seja, filtrava TODO
+    // mundo que não fosse admin, inclusive o vendedor. Como nenhuma OS é
+    // atribuída ao vendedor, a lista vinha vazia, enquanto o acesso direto
+    // pela agenda funcionava (a outra tela não aplica este filtro).
+    //
+    // Regra certa: o técnico vê as OS dele; o vendedor ACOMPANHA todas (ele
+    // precisa saber se o serviço foi feito para fechar a venda).
+    if (isTechnician && !isAdmin && user?.id && o.technician_id !== user.id) return false
     if (statusFilter !== 'all' && o.status !== statusFilter) return false
     if (isAdmin && techFilter !== 'all' && o.technician_id !== techFilter) return false
     if (search.trim()) {

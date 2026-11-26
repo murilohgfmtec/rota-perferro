@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { usersService } from '@/services/users'
+import { useAuth } from '@/contexts/AuthContext'
+import pb from '@/lib/pocketbase/client'
 import { stockService } from '@/services/stock'
 import { serviceOrdersService } from '@/services/serviceOrders'
 import type { User, StockItem, ServiceOrder } from '@/types/database'
@@ -21,6 +23,20 @@ import {
 import { toast } from 'sonner'
 
 export default function Technicians() {
+  // O VENDEDOR VÊ A EQUIPE, MAS NÃO CADASTRA.
+  //
+  // Pedido do dono (26/11/2026): "na aba de equipe de técnicos os técnicos não
+  // aparecem, mas o botão de cadastrar um novo sim. Isso é errado: o vendedor
+  // precisa ver os técnicos já cadastrados, mas não pode cadastrar, editar ou
+  // apagar".
+  //
+  // Causa da lista vazia: a tela usava `usersService.getTechnicians()`, e a
+  // regra da coleção `users` só deixa um vendedor ler o PRÓPRIO registro — o
+  // filtro por `role = technician` voltava vazio. A rota `/backend/v1/equipe/
+  // tecnicos` devolve só nome, e-mail, telefone e veículo, que é o que a tela
+  // mostra e o que ele precisa para agendar.
+  const { isAdmin, canCreate } = useAuth()
+  const podeCadastrar = canCreate('technicians')
   const [technicians, setTechnicians] = useState<User[]>([])
   const [stockList, setStockList] = useState<StockItem[]>([])
   const [orders, setOrders] = useState<ServiceOrder[]>([])
@@ -42,10 +58,22 @@ export default function Technicians() {
   const loadData = async () => {
     try {
       setLoading(true)
-      const [techs, allStock, allOrders] = await Promise.all([
-        usersService.getTechnicians(),
-        stockService.getAll(),
-        serviceOrdersService.getAll(),
+      // Admin lê a coleção direto; quem não é admin usa a rota da equipe, que
+      // devolve só o necessário (nome, contato, veículo) e respeita a regra do
+      // servidor.
+      const techs = isAdmin
+        ? await usersService.getTechnicians()
+        : (
+            (await fetch(
+              `${import.meta.env.VITE_POCKETBASE_URL || ''}/backend/v1/equipe/tecnicos`,
+              {
+                headers: { Authorization: pb.authStore.token },
+              },
+            ).then((r) => (r.ok ? r.json() : { items: [] }))) as { items: User[] }
+          ).items || []
+      const [allStock, allOrders] = await Promise.all([
+        stockService.getAll().catch(() => [] as StockItem[]),
+        serviceOrdersService.getAll().catch(() => [] as ServiceOrder[]),
       ])
       setTechnicians(techs)
       setStockList(allStock)
@@ -102,13 +130,18 @@ export default function Technicians() {
           <h1 className="text-2xl font-bold tracking-tight text-white">Equipe de Técnicos</h1>
         </div>
 
-        <Button
-          onClick={() => setShowModal(true)}
-          className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
-        >
-          <Plus className="w-4 h-4 mr-1.5" />
-          Cadastrar Novo Técnico
-        </Button>
+        {/* O botão de cadastrar só existe para quem PODE cadastrar.
+            Antes ele aparecia para o vendedor, que então via um botão levando a
+            um formulário que o servidor recusaria. */}
+        {podeCadastrar && (
+          <Button
+            onClick={() => setShowModal(true)}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9"
+          >
+            <Plus className="w-4 h-4 mr-1.5" />
+            Cadastrar Novo Técnico
+          </Button>
+        )}
       </div>
 
       {/* Modal New Tech */}
