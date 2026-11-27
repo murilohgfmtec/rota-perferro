@@ -847,24 +847,35 @@ routerAdd('GET', '/backend/v1/bling/pedido/pecas', (e) => {
     const chavesA = Object.keys(numA)
     const chavesB = Object.keys(numB)
 
-    // (1) MEDIDA: se os dois têm medida, precisa bater pelo menos uma.
+    /**
+     * (1) MEDIDA: precisa bater a MAIORIA, não só uma.
+     *
+     * Segunda correção do mesmo problema (27/11/2026). Com "bateria pelo menos
+     * uma", a placa de 1,20 ainda casava com a de 1,00: o "1,20" do pedido gera
+     * as chaves 120 E 20 (o pedaço depois da vírgula), e o "20" não existe na
+     * de 1,00, mas o 60 e o 15 batiam — maioria falsa.
+     *
+     * Agora conta quantas medidas de A existem em B e exige que sejam a
+     * MAIORIA das medidas de A. Na prática: as três medidas (largura, altura,
+     * espessura) têm de coincidir.
+     */
     if (chavesA.length > 0 && chavesB.length > 0) {
-      let bateu = false
-      for (let i = 0; i < chavesA.length; i++) {
-        if (numB[chavesA[i]]) bateu = true
-      }
-      if (!bateu) return 0 // medida diferente = peça diferente
-      // Medida igual é sinal forte: sobe a nota.
       let comunsM = 0
+      for (let i = 0; i < chavesA.length; i++) {
+        if (numB[chavesA[i]]) comunsM++
+      }
+      const precisaMaioria = Math.ceil(chavesA.length * 0.6)
+      if (comunsM < precisaMaioria) return 0 // medida diferente = peça diferente
+      let comunsPalavras = 0
       for (let i = 0; i < a.length; i++) {
         for (let j = 0; j < b.length; j++) {
           if (a[i] === b[j]) {
-            comunsM++
+            comunsPalavras++
             break
           }
         }
       }
-      return 0.9 + Math.min(comunsM, 5) / 100
+      return 0.9 + Math.min(comunsPalavras, 5) / 100
     }
 
     // (2) NOME CONTIDO
