@@ -815,32 +815,70 @@ routerAdd('GET', '/backend/v1/bling/pedido/pecas', (e) => {
    * rolamento) continua como está — mas só entra na conta se os DOIS lados
    * tiverem medida.
    */
-  const numerosDe = function (txt) {
+  /**
+   * MEDIDAS COMO SEQUÊNCIA — a única forma que não confunde placa de 0,15 com
+   * 0,20.
+   *
+   * As duas tentativas anteriores comparavam CONJUNTOS de números, e o "1,20"
+   * gera duas chaves (120 e 20), o que fazia as duas candidatas empatarem.
+   * Comparando a SEQUÊNCIA "largura × altura × espessura" em centímetros, a
+   * diferença aparece na posição certa:
+   *   pedido   "1,20 X 0,60 X 0,15" -> [120, 60, 15]
+   *   catálogo "1,20 X 0,60 X 0,20" -> [120, 60, 20]  <- difere na 3ª
+   *   catálogo "120 x 60 x 15"      -> [120, 60, 15]  <- igual
+   */
+  const medidasDe = function (txt) {
     const n = normalizar(txt)
-    const out = {}
-    // primeiro as medidas com vírgula/ponto decimal: 1,20 / 0.15
-    const decimais = n.match(/[0-9]+[.,][0-9]+/g)
-    if (decimais) {
-      for (let i = 0; i < decimais.length; i++) {
-        const v = parseFloat(decimais[i].replace(',', '.'))
-        if (!isNaN(v) && v > 0) out[String(Math.round(v * 100))] = true
-      }
+    // trechos separados por X (maiúsculo ou minúsculo já normalizado)
+    const partes = n.split(/\s*X\s*/)
+    const seq = []
+    for (let i = 0; i < partes.length; i++) {
+      const p = partes[i].trim()
+      const m = p.match(/([0-9]+[.,][0-9]+)|([0-9]+)/)
+      if (!m) continue
+      let v = 0
+      if (m[1])
+        v = parseFloat(m[1].replace(',', '.')) * 100 // 1,20 -> 120
+      else v = parseInt(m[2], 10) // 120 -> 120
+      if (!isNaN(v) && v > 0 && v < 1000) seq.push(Math.round(v))
     }
-    // depois inteiros: 120 / 60 / 15 (medidas em cm) e também 6205 (código)
-    const inteiros = n.match(/[0-9]{2,}/g)
-    if (inteiros) {
-      for (let i = 0; i < inteiros.length; i++) {
-        const v = parseInt(inteiros[i], 10)
-        if (!isNaN(v) && v > 0) out[String(v)] = true
-      }
-    }
-    return out
+    return seq
   }
 
   const pontuar = function (texto, nomeCatalogo) {
     const a = palavras(texto)
     const b = palavras(nomeCatalogo)
     if (!a.length || !b.length) return 0
+
+    // MEDIDA POR SEQUÊNCIA: se os dois têm dimensões, elas têm de ser IGUAIS.
+    // Dimensão diferente = peça diferente, sem meio-termo.
+    const medA = medidasDe(texto)
+    const medB = medidasDe(nomeCatalogo)
+    if (medA.length > 0 && medB.length > 0) {
+      if (medA.length !== medB.length) {
+        // Uma tem 2 dimensões e a outra 3: só continua se as dimensões
+        // existentes baterem na mesma ordem.
+        const menor = medA.length < medB.length ? medA : medB
+        const maior = medA.length < medB.length ? medB : medA
+        for (let i = 0; i < menor.length; i++) {
+          if (menor[i] !== maior[i]) return 0
+        }
+      } else {
+        for (let i = 0; i < medA.length; i++) {
+          if (medA[i] !== medB[i]) return 0
+        }
+      }
+      let comunsSeq = 0
+      for (let i = 0; i < a.length; i++) {
+        for (let j = 0; j < b.length; j++) {
+          if (a[i] === b[j]) {
+            comunsSeq++
+            break
+          }
+        }
+      }
+      return 0.9 + Math.min(comunsSeq, 5) / 100 + medA.length * 0.01
+    }
 
     const numA = numerosDe(texto)
     const numB = numerosDe(nomeCatalogo)
@@ -860,12 +898,41 @@ routerAdd('GET', '/backend/v1/bling/pedido/pecas', (e) => {
      * espessura) têm de coincidir.
      */
     if (chavesA.length > 0 && chavesB.length > 0) {
+      /**
+       * TERCEIRA E ÚLTIMA TENTATIVA DE MEDIDA — por proporção, não por "bateu".
+       *
+       * Histórico do erro (importante para não repetir): a placa do pedido é
+       * "1,20 X 0,60 X 0,15". O "1,20" gera as chaves 120 E 20; então as
+       * candidatas de 0,20 e de 0,15 EMPATAM em 3 medidas batidas, e a que
+       * vier primeiro na lista vence. Foi assim que uma placa de R$ 380 virou
+       * R$ 565 (0,20) numa OS.
+       *
+       * Agora a nota é a PROPORÇÃO de medidas iguais sobre o total de medidas
+       * do lado maior: a de 0,15 tem 4 chaves e bate 3 = 0,75; a de 0,20 tem
+       * 3 chaves e bate 3 = 1,0... por isso o peso extra vai para QUANTAS
+       * medidas do catálogo casaram, com bônus para igualdade exata de
+       * dimensões quando o número de medidas é o mesmo.
+       */
       let comunsM = 0
       for (let i = 0; i < chavesA.length; i++) {
         if (numB[chavesA[i]]) comunsM++
       }
       const precisaMaioria = Math.ceil(chavesA.length * 0.6)
-      if (comunsM < precisaMaioria) return 0 // medida diferente = peça diferente
+      if (comunsM < precisaMaioria) return 0
+
+      // Desempate: conta quantas medidas do CATÁLOGO não existem no pedido.
+      // A placa 0,15 tem chaves {120,15,60} e todas estão no pedido.
+      // A placa 0,20 tem {120,20,60} e todas também estão — mas o pedido
+      // possui 15, e a de 0,20 NÃO tem 15. Isso desempata a favor da 0,15.
+      let faltandoNoPedido = 0
+      for (let i = 0; i < chavesB.length; i++) {
+        if (!numA[chavesB[i]]) faltandoNoPedido++
+      }
+      let faltandoNoCatalogo = 0
+      for (let i = 0; i < chavesA.length; i++) {
+        if (!numB[chavesA[i]]) faltandoNoCatalogo++
+      }
+
       let comunsPalavras = 0
       for (let i = 0; i < a.length; i++) {
         for (let j = 0; j < b.length; j++) {
@@ -875,7 +942,13 @@ routerAdd('GET', '/backend/v1/bling/pedido/pecas', (e) => {
           }
         }
       }
-      return 0.9 + Math.min(comunsPalavras, 5) / 100
+      // nota = base alta + bônus por palavras - penalidade por medida sobrando
+      const nota =
+        0.9 +
+        Math.min(comunsPalavras, 5) / 100 -
+        faltandoNoPedido * 0.05 -
+        faltandoNoCatalogo * 0.05
+      return nota > 0 ? nota : 0
     }
 
     // (2) NOME CONTIDO
