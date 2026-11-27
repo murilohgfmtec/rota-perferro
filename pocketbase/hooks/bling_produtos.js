@@ -161,18 +161,45 @@ routerAdd(
     } catch (_) {
       catalogo = []
     }
+    /**
+     * COMPARAÇÃO EM TRÊS NÍVEIS — o segundo nível é o que recupera as correias.
+     *
+     * O dono explicou em 27/11/2026: "os produtos do tipo CORREIA não têm espaço
+     * no modelo, o correto é CORREIA A57 com a letra e o número junto". O Rota
+     * guarda "CORREIA A 57" e o Bling guarda "CORREIA A57" — mesmo produto,
+     * mesmo código no Bling (1106), e a comparação de nome falhava por um
+     * espaço. Eram 19 itens sem par por causa disso e de casos parecidos.
+     *
+     * Níveis, do mais confiável ao menos:
+     *   1) CÓDIGO exato — não tem erro possível;
+     *   2) NOME COMPACTO (sem espaço nem pontuação) — "CORREIAA57" nos dois
+     *      lados. Recupera correia, hélice e grade escritos com espaço diferente;
+     *   3) NOME normalizado idêntico.
+     *
+     * Continua SEM casar por semelhança parcial: "GRADE DIFUSORA (TETO)" não
+     * pode virar "GRADE DIFUSORA CP800". Produto errado no pedido é pior que
+     * item sem par.
+     */
+    const compactar = function (txt) {
+      return normalizar(txt).replace(/[^A-Z0-9]/g, '')
+    }
+
     const porCodigo = {}
     const porNome = {}
+    const porCompacto = {}
     for (let i = 0; i < catalogo.length; i++) {
       const c = catalogo[i]
       const cod = String(c.getString('code') || '').trim()
       if (cod) porCodigo[cod] = c
       const nome = normalizar(c.getString('name'))
       if (nome) porNome[nome] = c
+      const comp = compactar(c.getString('name'))
+      if (comp) porCompacto[comp] = c
     }
 
     let porCodigoQtd = 0
     let porNomeQtd = 0
+    let porCompactoQtd = 0
     let semPar = 0
 
     let produtos = []
@@ -186,6 +213,7 @@ routerAdd(
       const prod = produtos[i]
       const cod = String(prod.getString('codigo') || '').trim()
       const nome = normalizar(prod.getString('nome'))
+      const comp = compactar(prod.getString('nome'))
       let par = null
       let como = ''
       if (cod && porCodigo[cod]) {
@@ -194,10 +222,14 @@ routerAdd(
       } else if (nome && porNome[nome]) {
         par = porNome[nome]
         como = 'nome'
+      } else if (comp && porCompacto[comp]) {
+        par = porCompacto[comp]
+        como = 'compacto'
       }
       if (par) {
         if (como === 'codigo') porCodigoQtd++
-        else porNomeQtd++
+        else if (como === 'nome') porNomeQtd++
+        else porCompactoQtd++
         try {
           const jaVinculado = prod.getString('catalog_item_id')
           if (jaVinculado !== par.id) {
@@ -224,15 +256,44 @@ routerAdd(
       const v = produtos[i].getString('catalog_item_id')
       if (v) idsVinculados[v] = true
     }
+    /**
+     * LISTA ACIONÁVEL dos itens do Rota sem par.
+     *
+     * Para cada um, procuro candidatos no Bling pela PRIMEIRA palavra
+     * significativa do nome (CORREIA, HELICE, GRADE...) e devolvo até 5 nomes.
+     * Assim o dono decide "esse é esse" em vez de eu adivinhar. Sem candidato
+     * quer dizer que o produto provavelmente não existe no Bling.
+     */
     const semBling = []
     for (let i = 0; i < catalogo.length; i++) {
-      if (!idsVinculados[catalogo[i].id]) {
-        semBling.push({
-          id: catalogo[i].id,
-          nome: catalogo[i].getString('name'),
-          codigo: catalogo[i].getString('code'),
-        })
+      if (idsVinculados[catalogo[i].id]) continue
+      const nomeCat = catalogo[i].getString('name')
+      const chave = normalizar(nomeCat).split(' ')[0] || ''
+
+      const candidatos = []
+      if (chave.length >= 4) {
+        for (let k = 0; k < produtos.length && candidatos.length < 5; k++) {
+          const nb = normalizar(produtos[k].getString('nome'))
+          if (nb.indexOf(chave) >= 0) {
+            candidatos.push({
+              bling_id: produtos[k].getString('bling_id'),
+              nome: produtos[k].getString('nome'),
+              codigo: produtos[k].getString('codigo'),
+            })
+          }
+        }
       }
+
+      semBling.push({
+        id: catalogo[i].id,
+        nome: nomeCat,
+        codigo: catalogo[i].getString('code'),
+        candidatos_no_bling: candidatos,
+        observacao:
+          candidatos.length === 0
+            ? 'Nenhum produto com essa palavra no Bling — provavelmente não existe lá.'
+            : 'Confira qual é o mesmo produto, se houver.',
+      })
     }
 
     return e.json(200, {
@@ -242,6 +303,7 @@ routerAdd(
       gravados: gravados,
       conciliados_por_codigo: porCodigoQtd,
       conciliados_por_nome: porNomeQtd,
+      conciliados_por_nome_compacto: porCompactoQtd,
       produtos_bling_sem_par: semPar,
       itens_do_rota_sem_bling: semBling.length,
       itens_do_rota_sem_bling_lista: semBling.slice(0, 200),
