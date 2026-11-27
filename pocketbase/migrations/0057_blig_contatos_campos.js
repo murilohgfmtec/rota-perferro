@@ -57,29 +57,32 @@ migrate(
     add(new AutodateField({ name: 'created', onCreate: true, onUpdate: false }))
     add(new AutodateField({ name: 'updated', onCreate: true, onUpdate: true }))
 
-    // Índices: só cria se ainda não existir nenhum nesta coleção, senão a
-    // migration falha por índice duplicado.
-    if (!col.indexes || col.indexes.length === 0) {
-      col.indexes = [
-        'CREATE UNIQUE INDEX idx_bling_contato_id ON bling_contatos (bling_id)',
-        'CREATE INDEX idx_bling_contato_nome ON bling_contatos (nome)',
-        'CREATE INDEX idx_bling_contato_doc ON bling_contatos (numero_documento)',
-      ]
-    }
-
-    app.save(col)
-
-    // Os registros vazios que a sincronização criou não têm como ser
-    // identificados (sem bling_id). Apaga todos e deixa a sincronização
-    // recriar — é dado derivado, nada se perde de verdade.
+    // ORDEM IMPORTA: apaga PRIMEIRO, indexa depois.
+    //
+    // Na primeira tentativa o índice único falhou com "UNIQUE constraint
+    // failed: bling_contatos.bling_id". Motivo: os 500 registros vazios que a
+    // sincronização criou têm `bling_id` VAZIO, e vazio repetido viola o
+    // único. Limpar depois de indexar nunca chegaria a rodar.
+    //
+    // Como o campo acabou de ser criado, todo registro antigo está com
+    // `bling_id` nulo: apagar todos é seguro e é dado derivado (a
+    // sincronização recria completo).
     try {
-      const vazios = app.findRecordsByFilter('bling_contatos', 'id != ""', '', 2000, 0)
+      const vazios = app.findRecordsByFilter('bling_contatos', 'id != ""', '', 3000, 0)
       for (let i = 0; i < vazios.length; i++) {
         try {
           app.delete(vazios[i])
         } catch (_) {}
       }
     } catch (_) {}
+
+    col.indexes = [
+      'CREATE UNIQUE INDEX idx_bling_contato_id ON bling_contatos (bling_id)',
+      'CREATE INDEX idx_bling_contato_nome ON bling_contatos (nome)',
+      'CREATE INDEX idx_bling_contato_doc ON bling_contatos (numero_documento)',
+    ]
+
+    app.save(col)
   },
   (app) => {
     // Reverter aqui só remove os campos; a coleção fica (ninguém depende dela
