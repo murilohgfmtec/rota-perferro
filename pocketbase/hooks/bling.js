@@ -1111,8 +1111,18 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
      * `dataSaida` entra como segunda opção: quando o pedido não tem previsão
      * preenchida, a saída combinada é a melhor data disponível.
      */
-    reg.set('data_prevista', String(p.dataPrevista || ''))
-    reg.set('data_saida', String(p.dataSaida || ''))
+    // O Bling manda '0000-00-00' quando a previsão não foi preenchida. Gravar
+    // isso literalmente faz o assistente agendar a OS numa data impossível —
+    // vi acontecer no pedido 1209. Vira vazio, que o prompt já trata como
+    // "sem data prevista, pergunte".
+    const dataLimpa = function (v) {
+      const s = String(v || '').trim()
+      if (!s) return ''
+      if (s.indexOf('0000') === 0) return ''
+      return s
+    }
+    reg.set('data_prevista', dataLimpa(p.dataPrevista))
+    reg.set('data_saida', dataLimpa(p.dataSaida))
     reg.set('total', Number(p.total || 0))
     if (p.situacao) {
       /**
