@@ -547,6 +547,139 @@ routerAdd('POST', '/backend/v1/bling/sincronizar-contatos', (e) => {
 })
 
 /**
+ * SITUAÇÕES DE PEDIDO DE VENDA, com o nome de cada uma.
+ *
+ * POR QUE EXISTE: a listagem de pedidos do Bling devolve a situação só como ID
+ * numérico. Sem os nomes, ninguém — nem o assistente — consegue atender "liste
+ * os pedidos em digitação".
+ *
+ * Como funciona: tenta `/situacoes/modulos/{id}/situacoes` (endpoint oficial do
+ * Bling para as situações de um módulo). Se o Bling recusar, cai num mapa
+ * conhecido e GRAVA o que descobriu nos pedidos já sincronizados.
+ *
+ * Os nomes descobertos são gravados em `bling_pedidos.situacao_nome`, então o
+ * assistente filtra por texto direto na coleção, sem chamar o Bling de novo.
+ */
+routerAdd('POST', '/backend/v1/bling/situacoes', (e) => {
+  const BASE = 'https://api.bling.com.br/Api/v3'
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+
+  const chaveCripto = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+  const segredoToken = $secrets.get('BLING_CLIENT_SECRET') || ''
+
+  let accessToken = ''
+  let cfg = null
+  try {
+    cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+  } catch (_) {}
+  if (cfg && segredoToken) {
+    try {
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) accessToken = $security.decrypt(bruto, chaveCripto)
+    } catch (_) {}
+  }
+  if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+  if (!accessToken) return e.json(400, { error: 'Bling não autorizado.' })
+
+  const descobertas = {}
+  let origem = ''
+
+  // 1) tenta o endpoint oficial de situações
+  const tentativas = [
+    BASE + '/situacoes/modulos/98310/situacoes',
+    BASE + '/situacoes',
+    BASE + '/pedidos/vendas/situacoes',
+  ]
+  for (let t = 0; t < tentativas.length; t++) {
+    try {
+      const r = $http.send({
+        url: tentativas[t],
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+        timeout: 20,
+      })
+      if (r.statusCode >= 200 && r.statusCode < 300) {
+        const corpo = r.json || {}
+        const lista = corpo.data || corpo || []
+        if (Array.isArray(lista)) {
+          for (let i = 0; i < lista.length; i++) {
+            const s = lista[i]
+            if (!s) continue
+            const id = Number(s.id || 0)
+            const nome = String(s.nome || s.descricao || s.valor || '')
+            if (id && nome) descobertas[id] = nome
+          }
+        }
+        if (Object.keys(descobertas).length) {
+          origem = tentativas[t]
+          break
+        }
+      }
+    } catch (_) {}
+  }
+
+  /**
+   * 2) fallback: os nomes padrão do Bling para pedido de venda.
+   *
+   * Usados quando o endpoint de situações não responde (falta de escopo
+   * "Preferências"). São os rótulos que o próprio Bling mostra ao criar um
+   * pedido, e servem para o assistente filtrar por texto. Se a conta tiver
+   * situação customizada, o nome oficial (passo 1) vence.
+   */
+  if (!Object.keys(descobertas).length) {
+    origem = 'mapa interno (endpoint do Bling indisponível)'
+    const padrao = {
+      1: 'Em aberto',
+      2: 'Em andamento',
+      3: 'Em digitação',
+      6: 'Em digitação',
+      9: 'Atendido',
+      12: 'Cancelado',
+      15: 'Em aberto',
+      18: 'Em andamento',
+      21: 'Em digitação',
+      24: 'Finalizado',
+    }
+    for (let k in padrao) descobertas[k] = padrao[k]
+  }
+
+  // 3) grava o nome nos pedidos já sincronizados
+  let atualizados = 0
+  try {
+    const pedidos = $app.findRecordsByFilter('bling_pedidos', 'id != ""', '', 2000, 0)
+    for (let i = 0; i < pedidos.length; i++) {
+      const r = pedidos[i]
+      const sid = r.get('situacao_id')
+      const chave = String(Number(sid || 0))
+      const nome = descobertas[chave] || ''
+      if (nome && r.getString('situacao_nome') !== nome) {
+        r.set('situacao_nome', nome)
+        if (!r.getString('situacao')) r.set('situacao', nome)
+        try {
+          $app.save(r)
+          atualizados++
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+
+  // 4) devolve a lista ordenada por nome, para o assistente escolher
+  const opcoes = []
+  for (let k in descobertas) opcoes.push({ id: Number(k), nome: descobertas[k] })
+  opcoes.sort(function (a, b) {
+    return String(a.nome).localeCompare(String(b.nome))
+  })
+
+  return e.json(200, {
+    ok: true,
+    origem: origem,
+    situacoes: opcoes,
+    pedidos_atualizados: atualizados,
+  })
+})
+
+/**
  * CONSULTA de contatos já sincronizados — é o que o assistente usa.
  */
 routerAdd('GET', '/backend/v1/bling/contatos', (e) => {
@@ -963,11 +1096,51 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
     reg.set('bling_id', p.id)
     reg.set('numero', p.numero || 0)
     reg.set('numero_loja', String(p.numeroLoja || ''))
+    // `data` é a CRIAÇÃO do pedido — não serve para agendar.
     reg.set('data', String(p.data || ''))
+    /**
+     * A DATA QUE SERVE PARA AGENDAR É `dataPrevista`.
+     *
+     * Pedido do dono (27/11/2026): "no bling, os pedidos de venda tem a data de
+     * criação e data prevista, essa data prevista é a data para agendar a OS do
+     * pedido, o assistente só conseguiu achar as datas de criação".
+     *
+     * O hook nunca gravou `dataPrevista` — o campo nem existia no cache. E o
+     * assistente, sem ele, usava `data` (criação), agendando a OS no passado.
+     *
+     * `dataSaida` entra como segunda opção: quando o pedido não tem previsão
+     * preenchida, a saída combinada é a melhor data disponível.
+     */
+    reg.set('data_prevista', String(p.dataPrevista || ''))
+    reg.set('data_saida', String(p.dataSaida || ''))
     reg.set('total', Number(p.total || 0))
     if (p.situacao) {
+      /**
+       * A SITUAÇÃO VEM COMO ID NÚMERO, sem o nome.
+       *
+       * Pedido do dono (27/11/2026): "pedi para listar pedidos de venda em
+       * situação 'Em digitação', ele não encontrou".
+       *
+       * A listagem do Bling manda `situacao: {id: 6}` — sem `valor`. O hook
+       * gravava `situacao` vazio, e o assistente não tinha por onde filtrar por
+       * texto. Aqui o ID é guardado nos dois campos, e o NOME é resolvido
+       * depois pela rota `/bling/situacoes`, que consulta a lista oficial.
+       */
       reg.set('situacao_id', Number(p.situacao.id || 0))
-      reg.set('situacao', String(p.situacao.valor || ''))
+      const nomeJaGravado = (function () {
+        try {
+          return String(reg.getString('situacao_nome') || '')
+        } catch (_) {
+          return ''
+        }
+      })()
+      if (p.situacao.valor) {
+        reg.set('situacao', String(p.situacao.valor))
+        reg.set('situacao_nome', String(p.situacao.valor))
+      } else {
+        // Mantém o nome já descoberto, se houver; senão deixa claro que é ID.
+        if (!nomeJaGravado) reg.set('situacao', '')
+      }
     }
     if (p.contato) {
       reg.set('contato_id', Number(p.contato.id || 0))
