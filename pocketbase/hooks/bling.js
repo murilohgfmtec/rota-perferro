@@ -680,6 +680,134 @@ routerAdd('POST', '/backend/v1/bling/situacoes', (e) => {
 })
 
 /**
+ * EQUIPAMENTOS DE UM CLIENTE, derivados dos pedidos do Bling.
+ *
+ * PEDIDO DO DONO (27/11/2026): "acessar os equipamentos de cada cliente no
+ * bling, e fazer o cadastro no rota".
+ *
+ * O QUE O BLING GUARDA — e o que não guarda: o Bling não tem uma tabela de
+ * "aparelho instalado na casa do cliente". Ele tem PRODUTOS vendidos, dentro de
+ * pedidos. Então a lista de equipamentos de um cliente é, na prática, o que ele
+ * já comprou. Esta rota faz essa conta e devolve os itens agrupados, com a data
+ * do pedido mais recente.
+ *
+ * Assim o assistente consegue responder "quais aparelhos este cliente tem?"
+ * antes de criar a OS, e cadastrar em `equipments` o que ainda não existe.
+ *
+ * Filtra os itens que parecem SERVIÇO (visita, conserto, manutenção, mão de
+ * obra): serviço não é equipamento e não deve virar aparelho no Rota.
+ */
+routerAdd('GET', '/backend/v1/bling/equipamentos-cliente', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+
+  const q = e.request.url.query()
+  const documento = String(q.get('documento') || '').trim()
+  const nome = String(q.get('nome') || '').trim()
+  if (!documento && !nome) {
+    return e.json(400, { error: 'Informe documento (CPF/CNPJ) ou nome do cliente.' })
+  }
+
+  const soNumeros = documento.replace(/[^0-9]/g, '')
+
+  let pedidos = []
+  try {
+    pedidos = $app.findRecordsByFilter('bling_pedidos', 'id != ""', '-numero', 500, 0)
+  } catch (_) {
+    pedidos = []
+  }
+
+  const doCliente = []
+  for (let i = 0; i < pedidos.length; i++) {
+    const p = pedidos[i]
+    const docPedido = String(p.getString('contato_documento') || '').replace(/[^0-9]/g, '')
+    const nomePedido = String(p.getString('contato_nome') || '').toLowerCase()
+    if (soNumeros && docPedido && docPedido === soNumeros) {
+      doCliente.push(p)
+    } else if (!documento && nome && nomePedido.indexOf(nome.toLowerCase()) >= 0) {
+      doCliente.push(p)
+    }
+  }
+
+  // Agrupa por descrição do item, somando quantidade.
+  const mapa = {}
+  const palavrasServico = [
+    'visita',
+    'conserto',
+    'manutencao',
+    'manutenção',
+    'mao de obra',
+    'mão de obra',
+    'instalacao',
+    'instalação',
+    'limpeza',
+    'higien',
+  ]
+
+  for (let i = 0; i < doCliente.length; i++) {
+    const p = doCliente[i]
+    let itens = []
+    try {
+      const bruto = p.getString('itens') || ''
+      if (bruto) itens = JSON.parse(bruto)
+    } catch (_) {
+      itens = []
+    }
+    for (let k = 0; k < itens.length; k++) {
+      const it = itens[k] || {}
+      const desc = String(it.descricao || '').trim()
+      if (!desc) continue
+      const minuscula = desc.toLowerCase()
+      let ehServico = false
+      for (let s = 0; s < palavrasServico.length; s++) {
+        if (minuscula.indexOf(palavrasServico[s]) >= 0) ehServico = true
+      }
+      const chave = desc
+      if (!mapa[chave]) {
+        mapa[chave] = {
+          descricao: desc,
+          tipo_item: ehServico ? 'servico' : 'equipamento',
+          quantidade_total: 0,
+          ultima_compra: '',
+          pedidos: [],
+        }
+      }
+      mapa[chave].quantidade_total += Number(it.quantidade || 0)
+      mapa[chave].pedidos.push(p.get('numero'))
+      const dataPed = String(p.getString('data_prevista') || p.getString('data') || '')
+      if (dataPed && dataPed > mapa[chave].ultima_compra) mapa[chave].ultima_compra = dataPed
+    }
+  }
+
+  const lista = []
+  for (let k in mapa) lista.push(mapa[k])
+  lista.sort(function (a, b) {
+    return String(a.descricao).localeCompare(String(b.descricao))
+  })
+
+  const equipamentos = lista.filter(function (x) {
+    return x.tipo_item === 'equipamento'
+  })
+  const servicos = lista.filter(function (x) {
+    return x.tipo_item === 'servico'
+  })
+
+  return e.json(200, {
+    cliente: {
+      documento: documento || '',
+      nome: nome || (doCliente[0] ? doCliente[0].getString('contato_nome') : ''),
+    },
+    pedidos_encontrados: doCliente.length,
+    equipamentos: equipamentos,
+    servicos: servicos,
+    aviso:
+      equipamentos.length === 0
+        ? 'Nenhum item de equipamento nos pedidos deste cliente. Pode não haver pedido sincronizado, ou os aparelhos terem sido instalados fora do Bling — confirme com o usuário em vez de supor.'
+        : '',
+  })
+})
+
+/**
  * CONSULTA de contatos já sincronizados — é o que o assistente usa.
  */
 routerAdd('GET', '/backend/v1/bling/contatos', (e) => {
