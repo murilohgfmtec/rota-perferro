@@ -73,8 +73,25 @@ routerAdd('GET', '/backend/v1/bling/autorizar', (e) => {
    * existir, nada é enviado — que é o comportamento antigo, seguro para não
    * quebrar uma autorização que já funciona.
    */
-  let scopes = $secrets.get('BLING_SCOPES') || ''
-  scopes = String(scopes).trim()
+  /**
+   * SEM `scope` NA URL, de propósito — mudado em 27/11/2026.
+   *
+   * A documentação oficial do Bling diz que `scope` é OPCIONAL na autorização:
+   * omitido, o Bling concede TODOS os escopos cadastrados no aplicativo.
+   *
+   * Eu tinha configurado `BLING_SCOPES` com nomes inventados a partir do RÓTULO
+   * da tela ("Vendas.Pedidos", "Vendas.Propostas"...). Errado por dois motivos:
+   *   1) o valor que o Bling usa no retorno são IDs numéricos (ex.: "98309
+   *      318257570"), não nomes;
+   *   2) mandar escopo inválido pode fazer a tela de autorização falhar.
+   *
+   * Como o dono cadastrou no aplicativo exatamente os escopos que quer, o
+   * caminho seguro é NÃO pedir nada específico e receber todos. Se um dia for
+   * preciso restringir, é aqui que se põe o ID correto.
+   */
+  let scopes = String($secrets.get('BLING_SCOPES') || '').trim()
+  // Nomes amigáveis que eu havia inventado não são aceitos: descarta.
+  if (scopes && scopes.indexOf('.') >= 0) scopes = ''
 
   let url =
     `https://www.bling.com.br/Api/v3/oauth/authorize` +
@@ -150,22 +167,64 @@ routerAdd('GET', '/backend/v1/bling/callback', (e) => {
       cfg = new Record($app.findCollectionByNameOrId('bling_config'))
       cfg.set('chave', 'bling')
     }
+    /**
+     * GRAVA OS DOIS TOKENS, CIFRADOS — mudado em 27/11/2026.
+     *
+     * Antes, o callback só gravava a validade e devolvia os tokens para o
+     * administrador colar em BLING_ACCESS_TOKEN / BLING_REFRESH_TOKEN. Isso
+     * obrigava colar a cada autorização e, pior, dava a impressão de que o
+     * sistema guardava algo que ele não guardava.
+     *
+     * Agora ele cifra e salva no próprio registro (é o que o hook de
+     * sincronização já fazia na renovação). O dono autoriza uma vez e não cola
+     * mais nada.
+     */
+    const chaveCb = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    try {
+      if (dados.access_token) {
+        cfg.set('access_token_cifrado', $security.encrypt(dados.access_token, chaveCb))
+      }
+      if (dados.refresh_token) {
+        cfg.set('refresh_token_cifrado', $security.encrypt(dados.refresh_token, chaveCb))
+      }
+    } catch (erroCifra) {
+      $app.logger().error('callback bling: falha ao cifrar tokens', 'erro', String(erroCifra))
+    }
+
     cfg.set('autorizado', true)
     cfg.set('expira_em', expiraEm)
     cfg.set('autorizado_em', new Date().toISOString())
     cfg.set('ultimo_erro', '')
     $app.save(cfg)
 
-    // Devolve os tokens para o administrador gravar como secret — não são
-    // guardados em coleção nem em log.
-    return e.json(200, {
-      ok: true,
-      aviso:
-        'Autorizado. Grave os dois valores abaixo como secrets (BLING_ACCESS_TOKEN e BLING_REFRESH_TOKEN) e feche esta página.',
-      expira_em: expiraEm,
-      access_token: dados.access_token,
-      refresh_token: dados.refresh_token,
-    })
+    // Página de retorno legível: o administrador clicou em "Permitir" e precisa
+    // ver que deu certo, sem precisar de ferramenta.
+    //
+    // Os tokens NÃO aparecem aqui: já estão guardados cifrados. Mostrá-los na
+    // tela só criaria a chance de copiar para o lugar errado.
+    const escopoRecebido = dados.scope || '(não informado pelo Bling)'
+    return e.html(
+      200,
+      '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">' +
+        '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+        '<title>Bling conectado</title>' +
+        '<style>body{background:#121926;color:#e2e8f0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;' +
+        'display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:24px}' +
+        '.c{max-width:520px;background:#1b2433;border:1px solid #2d3a4f;border-radius:16px;padding:28px}' +
+        'h1{color:#81C64D;font-size:20px;margin:0 0 12px}p{line-height:1.6;margin:0 0 12px;font-size:14px}' +
+        'code{background:#0d131f;padding:2px 6px;border-radius:4px;font-size:12px;color:#81C64D}' +
+        '.ok{font-size:40px;line-height:1}</style></head><body><div class="c">' +
+        '<div class="ok">✓</div><h1>Bling conectado com sucesso</h1>' +
+        '<p>Os tokens foram guardados com segurança no sistema. <strong>Não é preciso copiar nada.</strong></p>' +
+        '<p>Validade do token: até <code>' +
+        expiraEm +
+        '</code></p>' +
+        '<p>Escopo concedido: <code>' +
+        escopoRecebido +
+        '</code></p>' +
+        '<p>Você já pode fechar esta página e voltar ao Rota Perferro.</p>' +
+        '</div></body></html>',
+    )
   } catch (err) {
     $app.logger().error('falha no callback do Bling', 'erro', String(err))
     return e.json(500, { error: 'Falha ao concluir a autorização do Bling.' })
@@ -317,16 +376,67 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
   const segredoToken = $secrets.get('BLING_CLIENT_SECRET') || ''
   let accessToken = ''
   {
+    /**
+     * QUEM MANDA É O SECRET — corrigido em 27/11/2026.
+     *
+     * BUG QUE ISSO RESOLVE: o dono colou tokens novos em BLING_ACCESS_TOKEN e
+     * BLING_REFRESH_TOKEN logo depois de reautorizar, e a sincronização
+     * continuava devolvendo 401 `invalid_token`. Motivo: o código dava
+     * PRIORIDADE ao token cifrado guardado no banco e só usava o secret quando
+     * não havia nada gravado. Ou seja — colar token novo não tinha efeito
+     * nenhum, e não havia como saber olhando a tela.
+     *
+     * Regra nova:
+     *   - se há token no secret, ele é usado;
+     *   - se ele DIFERE do que está no banco, o banco é atualizado (cifrado).
+     * Assim, colar um token novo passa a valer na hora, e o banco continua
+     * sendo a memória da renovação automática.
+     */
     let bruto = ''
     try {
       bruto = cfgToken.getString('access_token_cifrado') || ''
     } catch (_) {}
+
+    let doBanco = ''
     if (bruto && segredoToken) {
       try {
-        accessToken = $security.decrypt(bruto, chaveCripto)
+        doBanco = $security.decrypt(bruto, chaveCripto)
       } catch (_) {}
     }
-    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+
+    const doSecret = $secrets.get('BLING_ACCESS_TOKEN') || ''
+
+    if (doSecret) {
+      accessToken = doSecret
+      if (doSecret !== doBanco) {
+        // Token novo colado: assume validade de 6 h (o Bling dá 21600 s) e
+        // grava cifrado, para a renovação partir do valor certo.
+        try {
+          cfgToken.set('access_token_cifrado', $security.encrypt(doSecret, chaveCripto))
+          cfgToken.set('expira_em', new Date(Date.now() + 21600 * 1000).toISOString())
+          cfgToken.set('ultimo_erro', '')
+          $app.save(cfgToken)
+        } catch (_) {}
+      }
+    } else {
+      accessToken = doBanco
+    }
+
+    // Mesma regra para o refresh: se o secret trouxe um novo, ele manda.
+    const refreshSecret = $secrets.get('BLING_REFRESH_TOKEN') || ''
+    if (refreshSecret) {
+      let refreshBanco = ''
+      try {
+        const rb = cfgToken.getString('refresh_token_cifrado') || ''
+        if (rb && segredoToken) refreshBanco = $security.decrypt(rb, chaveCripto)
+      } catch (_) {}
+      if (refreshSecret !== refreshBanco) {
+        try {
+          cfgToken.set('refresh_token_cifrado', $security.encrypt(refreshSecret, chaveCripto))
+          $app.save(cfgToken)
+        } catch (_) {}
+      }
+    }
   }
 
   const expiraAtual = cfgToken.getString('expira_em') || ''
