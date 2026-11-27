@@ -441,7 +441,38 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
       timeout: 30,
     })
     if (r.statusCode === 401) {
-      return e.json(401, { error: 'Token do Bling expirado. Renove com o refresh_token.' })
+      /**
+       * 401 DO BLING NÃO É SEMPRE TOKEN VENCIDO — e a mensagem antiga escondia
+       * o motivo real.
+       *
+       * Caso de 26/11/2026: depois de o dono reautorizar, a sincronização
+       * continuava devolvendo "Token expirado". A causa era outra: o token novo
+       * NÃO TINHA O ESCOPO de pedidos, e o Bling responde 401 nesse caso
+       * também. Mandar a pessoa "renovar o token" quando o problema é escopo
+       * faz ela repetir a autorização sem entender por que não resolve.
+       *
+       * Aqui devolvemos o corpo que o Bling enviou, para a próxima vez ser
+       * diagnóstico e não adivinhação.
+       */
+      let detalhe = ''
+      try {
+        detalhe = typeof r.body === 'string' ? r.body : JSON.stringify(r.body || {})
+      } catch (_) {}
+      detalhe = String(detalhe).slice(0, 400)
+
+      const pareceEscopo =
+        detalhe.indexOf('scope') >= 0 ||
+        detalhe.indexOf('escopo') >= 0 ||
+        detalhe.indexOf('permission') >= 0 ||
+        detalhe.indexOf('autoriz') >= 0
+
+      return e.json(401, {
+        error: pareceEscopo
+          ? 'O Bling recusou por ESCOPO, não por validade: o token não tem permissão para ler pedidos. Reautorize conferindo os escopos de Vendas.'
+          : 'O Bling recusou a chamada (401). Token revogado ou sem escopo suficiente.',
+        resposta_do_bling: detalhe,
+        escopo_configurado: $secrets.get('BLING_SCOPES') || '(vazio)',
+      })
     }
     if (r.statusCode === 429) {
       return e.json(429, {
