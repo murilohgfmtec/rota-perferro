@@ -827,6 +827,32 @@ routerAdd('GET', '/backend/v1/bling/pedido/pecas', (e) => {
    *   catálogo "1,20 X 0,60 X 0,20" -> [120, 60, 20]  <- difere na 3ª
    *   catálogo "120 x 60 x 15"      -> [120, 60, 15]  <- igual
    */
+  /**
+   * `numerosDe` — usada no FALLBACK, quando NENHUM dos dois lados tem dimensão
+   * (peça sem medida: "CORREIA A57", "ROLAMENTO 6205"). Eu a havia apagado ao
+   * criar `medidasDe` e o hook passou a dar `ReferenceError: numerosDe is not
+   * defined` em toda chamada. Restaurada abaixo.
+   */
+  const numerosDe = function (txt) {
+    const n = normalizar(txt)
+    const out = {}
+    const decimais = n.match(/[0-9]+[.,][0-9]+/g)
+    if (decimais) {
+      for (let i = 0; i < decimais.length; i++) {
+        const v = parseFloat(decimais[i].replace(',', '.'))
+        if (!isNaN(v) && v > 0) out[String(Math.round(v * 100))] = true
+      }
+    }
+    const inteiros = n.match(/[0-9]{2,}/g)
+    if (inteiros) {
+      for (let i = 0; i < inteiros.length; i++) {
+        const v = parseInt(inteiros[i], 10)
+        if (!isNaN(v) && v > 0) out[String(v)] = true
+      }
+    }
+    return out
+  }
+
   const medidasDe = function (txt) {
     const n = normalizar(txt)
     // trechos separados por X (maiúsculo ou minúsculo já normalizado)
