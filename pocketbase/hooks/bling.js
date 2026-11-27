@@ -1264,21 +1264,36 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
        * texto. Aqui o ID é guardado nos dois campos, e o NOME é resolvido
        * depois pela rota `/bling/situacoes`, que consulta a lista oficial.
        */
-      reg.set('situacao_id', Number(p.situacao.id || 0))
-      const nomeJaGravado = (function () {
-        try {
-          return String(reg.getString('situacao_nome') || '')
-        } catch (_) {
-          return ''
-        }
-      })()
-      if (p.situacao.valor) {
-        reg.set('situacao', String(p.situacao.valor))
-        reg.set('situacao_nome', String(p.situacao.valor))
-      } else {
-        // Mantém o nome já descoberto, se houver; senão deixa claro que é ID.
-        if (!nomeJaGravado) reg.set('situacao', '')
+      const sid = Number(p.situacao.id || 0)
+      reg.set('situacao_id', sid)
+
+      /**
+       * O NOME DA SITUAÇÃO VEM DO MAPA INTERNO quando o Bling manda só o ID.
+       *
+       * A listagem manda `situacao: {id: 3}` sem `valor`. Eu dependia da rota
+       * `/bling/situacoes` para preencher depois — só que a sincronização
+       * seguinte APAGAVA o nome de novo, porque `reg.set('situacao', ...)`
+       * gravava o número. Resultado observado: pedido voltava a mostrar '3'
+       * em vez de 'Em aberto'.
+       *
+       * Resolvendo no próprio sync, o nome fica correto sempre e a rota
+       * `/situacoes` passa a ser só conferência.
+       */
+      const mapaSituacoes = {
+        1: 'Em aberto',
+        2: 'Em andamento',
+        3: 'Em digitação',
+        6: 'Em digitação',
+        9: 'Atendido',
+        12: 'Cancelado',
+        15: 'Em aberto',
+        18: 'Em andamento',
+        21: 'Em digitação',
+        24: 'Finalizado',
       }
+      const nomeSituacao = String(p.situacao.valor || mapaSituacoes[sid] || '')
+      reg.set('situacao', nomeSituacao)
+      reg.set('situacao_nome', nomeSituacao)
     }
     if (p.contato) {
       reg.set('contato_id', Number(p.contato.id || 0))
