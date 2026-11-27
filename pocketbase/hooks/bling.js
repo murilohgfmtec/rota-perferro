@@ -1291,7 +1291,14 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
         21: 'Em digitação',
         24: 'Finalizado',
       }
-      const nomeSituacao = String(p.situacao.valor || mapaSituacoes[sid] || '')
+      // O `valor` do Bling às vezes vem com o ID em texto ("1", "3"), não com
+      // o nome. Foi o que aconteceu: pedido 1208 ficou com situacao_nome "1".
+      // Se o valor for numérico, o mapa manda.
+      const valorBruto = String(p.situacao.valor || '').trim()
+      const valorEhNumero = valorBruto !== '' && !isNaN(Number(valorBruto))
+      const nomeSituacao = valorEhNumero
+        ? String(mapaSituacoes[Number(valorBruto)] || mapaSituacoes[sid] || '')
+        : valorBruto || String(mapaSituacoes[sid] || '')
       reg.set('situacao', nomeSituacao)
       reg.set('situacao_nome', nomeSituacao)
     }
