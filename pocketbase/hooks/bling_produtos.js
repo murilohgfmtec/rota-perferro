@@ -71,11 +71,16 @@ routerAdd(
       }
 
       if (r.statusCode === 429) {
-        // Limite do Bling: 3 req/s por conta. Espera e tenta a mesma página.
-        $sleep ? $sleep(1200) : null
+        /**
+         * Limite do Bling: 3 req/s por conta. Espera e repete a página.
+         *
+         * `$sleep` NÃO EXISTE neste JSVM — foi o erro que derrubou a primeira
+         * execução desta rota ("ReferenceError: $sleep is not defined"). A
+         * espera é por laço de relógio, que é o padrão que funciona aqui.
+         */
         const inicio = Date.now()
-        while (Date.now() - inicio < 1200) {
-          /* espera ocupada: JSVM não tem $sleep em todos os contextos */
+        while (Date.now() - inicio < 1500) {
+          /* espera ativa: 1,5 s para o limite de 3 req/s do Bling */
         }
         pagina--
         continue
