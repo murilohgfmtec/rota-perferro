@@ -104,8 +104,14 @@ export const usersService = {
       filter: 'active = true && (role = "technician" || role = "custom" || role = "admin")',
       sort: 'name',
     })
+    /**
+     * Mesma regra da rota: técnico entra sempre; personalizado entra com
+     * permissão de OS; admin (escritório) e vendedor NÃO entram.
+     * Ver a explicação completa em `hooks/equipe.js`.
+     */
     return todos.filter((u) => {
-      if (u.role === 'admin') return true
+      if (u.role === 'technician') return true
+      if (u.role !== 'custom') return false
       const p = u.permissions?.service_orders
       return Boolean(p?.view || p?.edit || p?.create)
     })

@@ -55,8 +55,30 @@ routerAdd(
       registros = []
     }
 
+    /**
+     * QUEM É "TÉCNICO" PARA A OS — e a regra ficou estreita de propósito.
+     *
+     * Primeira versão desta correção incluía TODO administrador ("admin
+     * executa OS"), e o resultado foi 5 pessoas na lista: três administradores,
+     * um vendedor e o Adriano. Administrador aqui é conta de escritório
+     * (Perferro Manutenção, Maria Eduarda, Valdecir) — oferecer todos eles como
+     * "técnico responsável" é pior que não oferecer ninguém: o vendedor escolhe
+     * o primeiro da lista e a OS nasce atribuída a quem não vai a campo.
+     *
+     * Regra final:
+     *   - PAPEL técnico: entra (é o caso óbvio);
+     *   - PAPEL personalizado: entra SÓ se tiver permissão de OS marcada — é o
+     *     caso do Adriano, e é exatamente o que o dono pediu;
+     *   - PAPEL admin: NÃO entra por padrão (é escritório). Se um administrador
+     *     de fato executa serviço, ele precisa ser marcado como técnico ou
+     *     personalizado — decisão de cadastro, não adivinhação minha;
+     *   - PAPEL vendedor: NÃO entra, mesmo com `service_orders.view` (vendedor vê
+     *     OS para agendar; isso não o torna executante).
+     */
     const podeExecutarOS = function (u) {
-      if (u.getString('role') === 'admin') return true
+      const papel = u.getString('role')
+      if (papel === 'technician') return true
+      if (papel !== 'custom') return false
       let perms = null
       try {
         const bruto = u.getString('permissions') || ''
