@@ -680,6 +680,340 @@ routerAdd('POST', '/backend/v1/bling/situacoes', (e) => {
 })
 
 /**
+ * PEGAS A TROCAR EM UM PEDIDO — separa serviço de peça e calcula o valor da OS.
+ *
+ * PEDIDO DO DONO (27/11/2026): "os pedidos no bling estão com o valor total da
+ * OS (serviço + peças) com as peças trocadas escritas nas observações do
+ * pedido. Quando eu pedir para gerar a OS dos pedidos do bling, ele precisa
+ * verificar se possui peças a serem trocadas, verificar o valor da peça no
+ * catálogo do Rota, criar a OS colocando o valor dela sendo o valor do pedido
+ * menos o preço da peça do catálogo, e já adicionar no relatório da OS a peça
+ * usada."
+ *
+ * POR QUE UMA ROTA E NÃO SÓ PROMPT: a conta envolve casar texto livre das
+ * observações com o catálogo. Se o agente fizesse isso "no olho", ele ia
+ * escolher a peça errada ou errar a soma — e o valor da OS é dinheiro. Aqui a
+ * conta é determinística e auditável: o agente recebe pronto o que lançar.
+ *
+ * COMO CASA A PEÇA: cada item da lista de pedido e cada trecho das observações
+ * é comparado com o nome do catálogo por palavras significativas (descarta
+ * "de", "da", "1,20" etc.). O melhor candidato vence. Devolve sempre o que
+ * encontrou E o que não encontrou, para nada ser somado por engano.
+ */
+routerAdd('GET', '/backend/v1/bling/pedido/{numero}/pecas', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+
+  const numero = String(e.request.url.query().get('numero') || e.request.pathParam('numero') || '')
+  const limpar = String(e.request.url.query().get('limpar') || '') === '1'
+
+  let pedido = null
+  try {
+    pedido = $app.findFirstRecordByFilter('bling_pedidos', 'numero = {:n}', { n: Number(numero) })
+  } catch (_) {}
+  if (!pedido) {
+    return e.json(404, {
+      error: 'Pedido ' + numero + ' não está no cache. Sincronize o Bling primeiro.',
+    })
+  }
+
+  let itensPedido = []
+  try {
+    const bruto = pedido.getString('itens') || ''
+    if (bruto) itensPedido = JSON.parse(bruto)
+  } catch (_) {}
+
+  const observacoes = String(pedido.getString('observacoes') || '')
+  const totalBig = Number(pedido.get('total') || 0)
+  const totalCent = Math.round(totalBig * 100)
+
+  // ---- catálogo do Rota
+  let catalogo = []
+  try {
+    catalogo = $app.findRecordsByFilter('catalog_items', 'id != ""', 'name', 500, 0)
+  } catch (_) {}
+
+  // ---- utilidades de casamento (inline: JSVM não enxerga função de topo)
+  const normalizar = function (txt) {
+    let s = String(txt || '').toUpperCase()
+    // remove acento
+    s = s
+      .replace(/[ÁÀÂÃÄ]/g, 'A')
+      .replace(/[ÉÈÊË]/g, 'E')
+      .replace(/[ÍÌÎÏ]/g, 'I')
+      .replace(/[ÓÒÔÕÖ]/g, 'O')
+      .replace(/[ÚÙÛÜ]/g, 'U')
+      .replace(/Ç/g, 'C')
+      .replace(/[^A-Z0-9 ,.X]/g, ' ')
+    return s.replace(/\s+/g, ' ').trim()
+  }
+  const inuteis = {
+    DE: 1,
+    DA: 1,
+    DO: 1,
+    DAS: 1,
+    DOS: 1,
+    E: 1,
+    COM: 1,
+    PARA: 1,
+    POR: 1,
+    UN: 1,
+    UNIDADE: 1,
+    CADA: 1,
+    METRO: 1,
+    METROS: 1,
+  }
+  const palavras = function (txt) {
+    const n = normalizar(txt)
+    const partes = n.split(/[ ,.]+/)
+    const out = []
+    for (let i = 0; i < partes.length; i++) {
+      const p = partes[i]
+      if (!p) continue
+      if (p.length < 2) continue
+      if (inuteis[p]) continue
+      // medidas numéricas não ajudam a casar por si sós
+      if (/^[0-9]+$/.test(p) && p.length <= 2) continue
+      out.push(p)
+    }
+    return out
+  }
+
+  const pontuar = function (texto, nomeCatalogo) {
+    const a = palavras(texto)
+    const b = palavras(nomeCatalogo)
+    if (!a.length || !b.length) return 0
+    let comuns = 0
+    for (let i = 0; i < a.length; i++) {
+      for (let j = 0; j < b.length; j++) {
+        if (a[i] === b[j]) {
+          comuns++
+          break
+        }
+      }
+    }
+    // Exige pelo menos 2 palavras em comum OU o nome inteiro contido, senão
+    // "CORREIA" casaria com qualquer correia.
+    const contido = normalizar(nomeCatalogo).indexOf(normalizar(texto)) >= 0
+    if (!contido && comuns < 2) return 0
+    return comuns / Math.max(a.length, b.length)
+  }
+
+  // ---- 1) itens do pedido: separa serviço de peça
+  const pecas = []
+  const servicos = []
+  const palavrasServico = [
+    'VISITA',
+    'CONSERTO',
+    'MANUTENCAO',
+    'MÃO DE OBRA',
+    'MAO DE OBRA',
+    'INSTALACAO',
+    'LIMPEZA',
+    'HIGIEN',
+    'LAUDO',
+    'SERVICO',
+  ]
+  for (let i = 0; i < itensPedido.length; i++) {
+    const it = itensPedido[i] || {}
+    const desc = String(it.descricao || '').trim()
+    if (!desc) continue
+    const nd = normalizar(desc)
+    let ehServico = false
+    for (let k = 0; k < palavrasServico.length; k++) {
+      if (nd.indexOf(normalizar(palavrasServico[k])) >= 0) ehServico = true
+    }
+    const qtd = Number(it.quantidade || 0)
+    const valor = Number(it.valor || 0)
+    if (ehServico) {
+      servicos.push({ descricao: desc, quantidade: qtd, valor_unitario: valor, total: qtd * valor })
+    } else {
+      pecas.push({
+        descricao: desc,
+        quantidade: qtd,
+        valor_unitario: valor,
+        total: qtd * valor,
+        origem: 'item do pedido',
+      })
+    }
+  }
+
+  // ---- 2) peças citadas nas OBSERVAÇÕES que não estão como item
+  // O dono disse que as peças a trocar vêm escritas nas observações. Aqui cada
+  // linha é examinada; se casar com o catálogo e não for serviço, entra.
+  const linhasObs = observacoes.split(/\n|;/)
+  const achadasObs = []
+  for (let i = 0; i < linhasObs.length; i++) {
+    const linha = String(linhasObs[i] || '').trim()
+    if (linha.length < 3) continue
+    const nl = normalizar(linha)
+    let ehServico = false
+    for (let k = 0; k < palavrasServico.length; k++) {
+      if (nl.indexOf(normalizar(palavrasServico[k])) >= 0) ehServico = true
+    }
+    if (ehServico) continue
+    // só interessa linha que fale de troca/substituição/peça
+    const falaTroca =
+      nl.indexOf('TROC') >= 0 ||
+      nl.indexOf('SUBSTITU') >= 0 ||
+      nl.indexOf('PLACA') >= 0 ||
+      nl.indexOf('CORREIA') >= 0 ||
+      nl.indexOf('ROLAMENTO') >= 0 ||
+      nl.indexOf('HELICE') >= 0 ||
+      nl.indexOf('MOTOR') >= 0 ||
+      nl.indexOf('PEC') >= 0
+    if (!falaTroca) continue
+    achadasObs.push(linha)
+  }
+
+  // ---- 3) casa cada peça com o catálogo do Rota
+  const resolver = function (descricao) {
+    let melhor = null
+    let melhorNota = 0
+    for (let i = 0; i < catalogo.length; i++) {
+      const nota = pontuar(descricao, catalogo[i].getString('name'))
+      if (nota > melhorNota) {
+        melhorNota = nota
+        melhor = catalogo[i]
+      }
+    }
+    if (!melhor) return null
+    return {
+      catalog_item_id: melhor.id,
+      nome: melhor.getString('name'),
+      preco: Number(melhor.get('price') || 0),
+      unidade: melhor.getString('unit') || 'Unidades',
+      confianca: Math.round(melhorNota * 100) / 100,
+    }
+  }
+
+  const itensParaRelatorio = []
+  const naoEncontradas = []
+  const resumoPecas = []
+
+  for (let i = 0; i < pecas.length; i++) {
+    const p = pecas[i]
+    const cat = resolver(p.descricao)
+    if (cat && cat.preco > 0) {
+      const precoUsado = limpar
+        ? Math.round((p.total / (p.quantidade || 1)) * 100) / 100
+        : cat.preco
+      resumoPecas.push({
+        descricao_no_pedido: p.descricao,
+        quantidade: p.quantidade,
+        valor_no_pedido: p.total,
+        catalogo: cat,
+        preco_a_usar: precoUsado,
+        subtotal_no_rota: Math.round(precoUsado * (p.quantidade || 1) * 100) / 100,
+        confianca: cat.confianca,
+      })
+    } else {
+      // Não achou com preço: entra com o valor que veio no pedido, para não
+      // sumir do total, mas FICA MARCADO para o agente avisar o usuário.
+      resumoPecas.push({
+        descricao_no_pedido: p.descricao,
+        quantidade: p.quantidade,
+        valor_no_pedido: p.total,
+        catalogo: cat,
+        preco_a_usar: p.valor_unitario,
+        subtotal_no_rota: p.total,
+        confianca: cat ? cat.confianca : 0,
+        aviso: cat
+          ? 'Peça encontrada no catálogo, mas SEM PREÇO cadastrado. Usei o valor do pedido.'
+          : 'Peça NÃO encontrada no catálogo do Rota. Usei o valor do pedido — confirme o nome com o usuário.',
+      })
+      if (!cat) naoEncontradas.push(p.descricao)
+    }
+  }
+
+  // Observações: só entram as que casaram com o catálogo E cujo nome não está
+  // repetido nos itens (evita contar a peça duas vezes).
+  for (let i = 0; i < achadasObs.length; i++) {
+    const linha = achadasObs[i]
+    const cat = resolver(linha)
+    if (!cat) {
+      naoEncontradas.push('(observação) ' + linha.slice(0, 60))
+      continue
+    }
+    let repetida = false
+    for (let k = 0; k < resumoPecas.length; k++) {
+      if (
+        resumoPecas[k].catalogo &&
+        resumoPecas[k].catalogo.catalog_item_id === cat.catalog_item_id
+      ) {
+        repetida = true
+      }
+    }
+    if (repetida) continue
+    // quantidade: tenta achar um número na linha ("2 placas", "trocar 4")
+    let qtd = 1
+    const m = normalizar(linha).match(/([0-9]+)/)
+    if (m) {
+      const n = parseInt(m[1], 10)
+      if (n > 0 && n < 100) qtd = n
+    }
+    resumoPecas.push({
+      descricao_no_pedido: linha,
+      quantidade: qtd,
+      valor_no_pedido: 0,
+      catalogo: cat,
+      preco_a_usar: cat.preco,
+      subtotal_no_rota: Math.round(cat.preco * qtd * 100) / 100,
+      confianca: cat.confianca,
+      origem: 'observação do pedido',
+      aviso: 'Peça citada nas OBSERVAÇÕES — não veio como item. Confirme a quantidade.',
+    })
+  }
+
+  // ---- 4) a conta
+  let totalPecasCent = 0
+  for (let i = 0; i < resumoPecas.length; i++) {
+    totalPecasCent += Math.round((resumoPecas[i].subtotal_no_rota || 0) * 100)
+  }
+  const valorOSCent = totalCent - totalPecasCent
+
+  // ---- 5) itens no formato do relatório do Rota (items_used)
+  for (let i = 0; i < resumoPecas.length; i++) {
+    const r = resumoPecas[i]
+    if (!r.catalogo) continue
+    itensParaRelatorio.push({
+      catalogItemId: r.catalogo.catalog_item_id,
+      name: r.catalogo.nome,
+      quantity: r.quantidade,
+      unit: r.catalogo.unidade,
+      price: r.preco_a_usar,
+      deductedFromStock: false,
+      descricao_no_pedido: r.descricao_no_pedido,
+    })
+  }
+
+  return e.json(200, {
+    pedido: {
+      numero: pedido.get('numero'),
+      cliente: pedido.getString('contato_nome'),
+      documento: pedido.getString('contato_documento'),
+      situacao: pedido.getString('situacao_nome'),
+      data_criacao: pedido.getString('data'),
+      data_prevista: pedido.getString('data_prevista'),
+      total: totalBig,
+    },
+    servicos: servicos,
+    pecas: resumoPecas,
+    total_pecas: Math.round(totalPecasCent) / 100,
+    valor_da_os: Math.round(valorOSCent) / 100,
+    items_used: itensParaRelatorio,
+    pecas_nao_encontradas: naoEncontradas,
+    observacoes_do_pedido: observacoes,
+    aviso:
+      valorOSCent < 0
+        ? 'O valor das peças é MAIOR que o total do pedido. Não crie a OS com valor negativo: confirme os preços com o usuário.'
+        : naoEncontradas.length > 0
+          ? 'Há peça não encontrada no catálogo. Avise o usuário antes de gravar.'
+          : '',
+  })
+})
+
+/**
  * EQUIPAMENTOS DE UM CLIENTE, derivados dos pedidos do Bling.
  *
  * PEDIDO DO DONO (27/11/2026): "acessar os equipamentos de cada cliente no
