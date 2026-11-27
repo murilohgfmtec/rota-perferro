@@ -331,11 +331,23 @@ export default function UserManagementSection() {
     setVehicle(u.vehicle || '')
     setActive(u.active !== false)
     setRole(u.role || 'sales')
+    /**
+     * ABRIR UM USUÁRIO `custom` COMO PERSONALIZADO.
+     *
+     * Sem esta linha, abrir um usuário personalizado deixava o cartão
+     * "Personalizado" DESMARCADO — e ao salvar ele voltava para o preset do
+     * papel, apagando o ajuste que o dono tinha feito.
+     */
+    setPersonalizado(u.role === 'custom')
     setPermissions(
       u.role === 'admin'
         ? defaultPermissionsForProfile('admin')
-        : u.permissions ||
-            defaultPermissionsForProfile(u.role === 'technician' ? 'technician' : 'custom'),
+        : u.role === 'technician'
+          ? u.permissions || defaultPermissionsForProfile('technician')
+          : u.role === 'sales'
+            ? u.permissions || defaultPermissionsForProfile('sales')
+            : // custom e qualquer outro: o que está gravado manda
+              u.permissions || defaultPermissionsForProfile('custom'),
     )
     setModalOpen(true)
   }
@@ -370,8 +382,15 @@ export default function UserManagementSection() {
       setPersonalizado(false)
       setPermissions(defaultPermissionsForProfile('os_only'))
     } else {
-      // Personalizado: papel de VENDEDOR (válido no banco), permissões livres.
-      setRole('sales')
+      /**
+       * PERSONALIZADO GRAVA `custom` — a tela decidia uma coisa e o banco
+       * gravava outra.
+       *
+       * Aqui estava o segundo ponto que fazia "personalizado virar vendedor".
+       * O comentário dizia "papel de VENDEDOR (válido no banco)" porque, antes
+       * da migration 0069, `custom` não era aceito. Agora é.
+       */
+      setRole('custom')
       setPersonalizado(true)
       setPermissions(defaultPermissionsForProfile('custom'))
     }
@@ -466,8 +485,20 @@ export default function UserManagementSection() {
     // devolva o problema: se vier algo fora da lista, salva como vendedor em
     // vez de falhar — o administrador escolheu o que a pessoa PODE, e o papel
     // é só o rótulo do vínculo.
-    const PAPEIS_VALIDOS: UserRole[] = ['admin', 'technician', 'sales']
-    const papelFinal: UserRole = PAPEIS_VALIDOS.includes(role) ? role : 'sales'
+    /**
+     * `custom` ENTRA NA LISTA — e esta é a SEGUNDA vez que corrijo aqui.
+     *
+     * O dono relatou em 27/11/2026: "coloquei como personalizado, selecionei os
+     * campos, ao finalizar ele ficou como vendedor". Esta linha era a causa:
+     * qualquer papel fora de admin/technician/sales virava `sales` no momento
+     * de salvar.
+     *
+     * Eu já tinha editado esta linha antes e o build passou — mas a edição NÃO
+     * estava no arquivo. Lição: depois de corrigir, LER de volta e conferir; e
+     * testar SALVANDO pelo formulário, não só conferindo o banco.
+     */
+    const PAPEIS_VALIDOS: UserRole[] = ['admin', 'technician', 'sales', 'custom']
+    const papelFinal: UserRole = PAPEIS_VALIDOS.includes(role) ? role : 'custom'
 
     setSaving(true)
     try {
@@ -640,7 +671,11 @@ export default function UserManagementSection() {
             // é que não conhecia o terceiro papel.
             const isVendedor = u.role === 'sales'
             // "Personalizado" só faz sentido quando NÃO é um dos três papéis.
-            const isCustom = !isAdmin && !isTech && !isVendedor
+            /**
+             * `custom` é o PAPEL gravado, não "qualquer outro".
+             * Derivar fazia um papel desconhecido aparecer como personalizado.
+             */
+            const isCustom = u.role === 'custom'
             const isActive = u.active !== false
 
             return (
