@@ -700,11 +700,13 @@ routerAdd('POST', '/backend/v1/bling/situacoes', (e) => {
  * "de", "da", "1,20" etc.). O melhor candidato vence. Devolve sempre o que
  * encontrou E o que não encontrou, para nada ser somado por engano.
  */
-routerAdd('GET', '/backend/v1/bling/pedido/{numero}/pecas', (e) => {
+routerAdd('GET', '/backend/v1/bling/pedido/pecas', (e) => {
   const userId = e.auth?.id
   if (!userId) return e.unauthorizedError('auth required')
 
-  const numero = String(e.request.url.query().get('numero') || e.request.pathParam('numero') || '')
+  // `pathParam` NÃO existe no JSVM do PocketBase (erro real: "Object has no
+  // member 'pathParam'"). Uso query string, como as outras rotas deste hook.
+  const numero = String(e.request.url.query().get('numero') || '')
   const limpar = String(e.request.url.query().get('limpar') || '') === '1'
 
   let pedido = null
