@@ -268,19 +268,53 @@ routerAdd(
     for (let i = 0; i < catalogo.length; i++) {
       if (idsVinculados[catalogo[i].id]) continue
       const nomeCat = catalogo[i].getString('name')
-      const chave = normalizar(nomeCat).split(' ')[0] || ''
+
+      /**
+       * CANDIDATOS — busca que NÃO seja só a primeira palavra.
+       *
+       * A primeira versão usava só "GRADE" e devolvia GRADE DUPLA, GRADE
+       * EXAUSTOR, GRADE EXTERNA — inútil para decidir. Agora uso as DUAS
+       * primeiras palavras significativas e as medidas: "GRADE DIFUSORA" acha
+       * GRADE DIFUSORA CP800 / CP900, e "GRADE DUPLA 0,86" filtra por 0,86.
+       */
+      const uteis = []
+      const partes = normalizar(nomeCat).split(' ')
+      for (let p = 0; p < partes.length && uteis.length < 2; p++) {
+        const w = partes[p]
+        // descarta preposições e palavras de uma letra
+        if (w.length < 3 || w === 'COM' || w === 'PARA' || w === 'DOS' || w === 'DAS') continue
+        uteis.push(w)
+      }
+      // medidas tipo 0,86 / 1,05 para refinar
+      const medidas = normalizar(nomeCat).match(/[0-9]+[,.][0-9]+/g) || []
 
       const candidatos = []
-      if (chave.length >= 4) {
-        for (let k = 0; k < produtos.length && candidatos.length < 5; k++) {
+      if (uteis.length) {
+        const pontuados = []
+        for (let k = 0; k < produtos.length; k++) {
           const nb = normalizar(produtos[k].getString('nome'))
-          if (nb.indexOf(chave) >= 0) {
-            candidatos.push({
-              bling_id: produtos[k].getString('bling_id'),
-              nome: produtos[k].getString('nome'),
-              codigo: produtos[k].getString('codigo'),
-            })
+          let bate = 0
+          for (let u = 0; u < uteis.length; u++) {
+            if (nb.indexOf(uteis[u]) >= 0) bate++
           }
+          if (bate < uteis.length) continue // exige TODAS as palavras úteis
+          let pontoMedida = 0
+          for (let m = 0; m < medidas.length; m++) {
+            if (nb.indexOf(medidas[m]) >= 0) pontoMedida++
+          }
+          pontuados.push({ p: pontoMedida, rec: produtos[k] })
+        }
+        // ordena: quem tem a medida primeiro
+        pontuados.sort(function (a, b) {
+          return b.p - a.p
+        })
+        for (let k = 0; k < pontuados.length && candidatos.length < 5; k++) {
+          candidatos.push({
+            bling_id: pontuados[k].rec.getString('bling_id'),
+            nome: pontuados[k].rec.getString('nome'),
+            codigo: pontuados[k].rec.getString('codigo'),
+            tem_medida: pontuados[k].p > 0,
+          })
         }
       }
 
