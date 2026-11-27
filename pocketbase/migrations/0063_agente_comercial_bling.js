@@ -144,7 +144,12 @@ Hora: se o pedido não traz hora, pergunte ou use 08:00 avisando que usou.
 O QUE VOCÊ NÃO FAZ: não afirma ausência de dado a partir de consulta vazia; não cria negócio sem confirmação (relatório é exceção);
 não duplica cliente; não executa nem muda status de OS; não exclui registro; não fala de margem; não publica versão.`
 
-    $ai.agents.define(app, 'assistente-comercial', {
+    // ASSINATURA CORRETA: o slug vai DENTRO do objeto, não como 2º argumento.
+    // A primeira tentativa passou ('assistente-comercial', {...}) e o JSVM
+    // recusou: "could not convert function call parameter 1 ... to
+    // map[string]interface{}". É `define(app, {slug, name, systemPrompt, ...})`.
+    $ai.agents.define(app, {
+      slug: 'assistente-comercial',
       name: 'Assistente Comercial Perferro',
       description:
         'Especialista em vendas, funil de negociacoes, tarefas comerciais e orcamentos da Perferro Climatizadores. Consulta clientes, equipamentos e pedidos no Bling, cria a OS a partir do pedido e entrega relatorios em PDF.',
