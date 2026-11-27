@@ -406,11 +406,35 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
 
     const doSecret = $secrets.get('BLING_ACCESS_TOKEN') || ''
 
-    if (doSecret) {
+    /**
+     * QUEM MANDA É O BANCO — corrigido em 27/11/2026 (segunda correção).
+     *
+     * A correção anterior passou a dar prioridade ao secret. Isso resolveu o
+     * caso do token recém-colado, mas criou um beco sem saída: quando a
+     * RENOVAÇÃO automática acontece, o token novo vai para o banco — e o secret
+     * continua com o ANTIGO, para sempre. Na próxima chamada o secret vencia de
+     * novo e o sistema usava um token já vencido, insistindo para sempre.
+     *
+     * Regra final, que cobre os dois casos:
+     *   - o BANCO é a fonte de verdade (é onde a renovação grava);
+     *   - o SECRET é semente: só é usado quando o banco está vazio, ou quando
+     *     está diferente e o banco ainda não foi renovado depois disso.
+     */
+    const renovadoEm = (() => {
+      try {
+        return cfgToken.getString('renovado_em') || ''
+      } catch (_) {
+        return ''
+      }
+    })()
+
+    if (doBanco && renovadoEm) {
+      // Já houve renovação: o banco está à frente do secret por definição.
+      accessToken = doBanco
+    } else if (doSecret) {
       accessToken = doSecret
       if (doSecret !== doBanco) {
-        // Token novo colado: assume validade de 6 h (o Bling dá 21600 s) e
-        // grava cifrado, para a renovação partir do valor certo.
+        // Token colado à mão: grava cifrado para a renovação partir dele.
         try {
           cfgToken.set('access_token_cifrado', $security.encrypt(doSecret, chaveCripto))
           cfgToken.set('expira_em', new Date(Date.now() + 21600 * 1000).toISOString())
