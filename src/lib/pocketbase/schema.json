@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-27T13:48:11.038Z",
+  "generatedAt": "2026-11-27T13:50:50.638Z",
   "collections": [
     {
       "name": "users",
@@ -1069,6 +1069,24 @@
         },
         {
           "name": "sincronizado_em",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data_prevista",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "situacao_nome",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "data_saida",
           "type": "text",
           "required": false,
           "system": false
