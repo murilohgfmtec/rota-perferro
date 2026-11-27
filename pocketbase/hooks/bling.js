@@ -602,6 +602,7 @@ routerAdd('POST', '/backend/v1/bling/situacoes', (e) => {
    * situações dele. Sem id de módulo chutado.
    */
   let idModuloPedidos = 0
+  let diagnosticoModulos = ''
   try {
     const rm = $http.send({
       url: BASE + '/situacoes/modulos',
@@ -609,6 +610,15 @@ routerAdd('POST', '/backend/v1/bling/situacoes', (e) => {
       headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
       timeout: 20,
     })
+    // DIAGNÓSTICO: guarda o status e o começo do corpo. Sem isso eu fico
+    // adivinhando por que a lista de módulos veio vazia — foi o que aconteceu
+    // na primeira tentativa desta correção.
+    let corpoBruto = ''
+    try {
+      corpoBruto = typeof rm.body === 'string' ? rm.body : JSON.stringify(rm.body || {})
+    } catch (_) {}
+    diagnosticoModulos = 'status=' + rm.statusCode + ' corpo=' + String(corpoBruto).slice(0, 300)
+
     if (rm.statusCode >= 200 && rm.statusCode < 300) {
       const modulos = (rm.json && rm.json.data) || []
       for (let i = 0; i < modulos.length; i++) {
@@ -718,6 +728,7 @@ routerAdd('POST', '/backend/v1/bling/situacoes', (e) => {
     ok: true,
     origem: origem,
     id_modulo_pedidos: idModuloPedidos,
+    diagnostico_modulos: diagnosticoModulos,
     motivo_bling: motivoBling,
     situacoes: opcoes,
     pedidos_atualizados: atualizados,
