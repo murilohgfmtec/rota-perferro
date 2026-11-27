@@ -357,6 +357,310 @@ routerAdd('GET', '/backend/v1/bling/status', (e) => {
   })
 })
 
+/**
+ * SINCRONIZAÇÃO DE CONTATOS (clientes do Bling).
+ *
+ * PEDIDO DO DONO (27/11/2026): "quero que o assistente acesse os clientes
+ * cadastrados no Bling".
+ *
+ * Rota separada da de pedidos de propósito: pedido tem teto por rodada porque
+ * o detalhe custa 1 requisição por pedido. Contato vem completo na listagem, e
+ * a conta tem milhares — então aqui a paginação anda em blocos e o teto é de
+ * páginas, não de registros.
+ *
+ * O limite do Bling é 3 req/s POR CONTA, compartilhado com a sincronização de
+ * pedidos. Como este laço é sequencial e são poucas páginas, o risco de
+ * estourar é baixo; ainda assim há espera entre páginas.
+ */
+routerAdd('POST', '/backend/v1/bling/sincronizar-contatos', (e) => {
+  const BASE = 'https://api.bling.com.br/Api/v3'
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+  if (e.auth.getString('role') !== 'admin') return e.forbiddenError('Apenas admin.')
+
+  const chaveCripto = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+  const segredoToken = $secrets.get('BLING_CLIENT_SECRET') || ''
+
+  let cfg = null
+  try {
+    cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+  } catch (_) {}
+
+  let accessToken = ''
+  if (cfg && segredoToken) {
+    try {
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) accessToken = $security.decrypt(bruto, chaveCripto)
+    } catch (_) {}
+  }
+  if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+
+  if (!accessToken) {
+    return e.json(400, { error: 'Bling não autorizado: falta token de acesso.' })
+  }
+
+  const body = e.requestInfo().body || {}
+  const paginas = Math.min(Number(body.paginas) || 5, 20)
+  const porPagina = Math.min(Number(body.por_pagina) || 100, 100)
+
+  let novos = 0
+  let atualizados = 0
+  let paginasLidas = 0
+  let erroPagina = ''
+
+  const col = $app.findCollectionByNameOrId('bling_contatos')
+
+  for (let pag = 1; pag <= paginas; pag++) {
+    let lista = null
+    try {
+      const r = $http.send({
+        url: BASE + '/contatos?limite=' + porPagina + '&pagina=' + pag + '&criterio=7',
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+        timeout: 30,
+      })
+      if (r.statusCode === 429) {
+        erroPagina = 'Limite de requisições do Bling atingido. Aguarde e tente de novo.'
+        break
+      }
+      if (r.statusCode === 401 || r.statusCode === 403) {
+        let det = ''
+        try {
+          det = typeof r.body === 'string' ? r.body : JSON.stringify(r.body || {})
+        } catch (_) {}
+        return e.json(r.statusCode === 403 ? 403 : 401, {
+          error:
+            'O Bling recusou a leitura de contatos (' +
+            r.statusCode +
+            '). Provável escopo "Clientes e Fornecedores" faltando no aplicativo.',
+          resposta_do_bling: String(det).slice(0, 300),
+        })
+      }
+      if (r.statusCode < 200 || r.statusCode >= 300) {
+        let det = ''
+        try {
+          const corpo = r.json || {}
+          det = (corpo.error && (corpo.error.description || corpo.error.message)) || ''
+        } catch (_) {}
+        erroPagina = 'Bling respondeu ' + r.statusCode + (det ? ': ' + det : '')
+        break
+      }
+      lista = r.json
+    } catch (err) {
+      erroPagina = 'Falha ao falar com o Bling: ' + String(err)
+      break
+    }
+
+    const contatos = (lista && lista.data) || []
+    if (!contatos.length) break
+    paginasLidas++
+
+    for (let i = 0; i < contatos.length; i++) {
+      const c = contatos[i]
+      if (!c || !c.id) continue
+
+      let reg = null
+      try {
+        reg = $app.findFirstRecordByFilter('bling_contatos', 'bling_id = {:id}', {
+          id: String(c.id),
+        })
+      } catch (_) {
+        reg = null
+      }
+      const ehNovo = !reg
+      if (!reg) reg = new Record(col)
+
+      reg.set('bling_id', String(c.id))
+      reg.set('id_bling', Number(c.id))
+      reg.set('nome', String(c.nome || ''))
+      reg.set('numero_documento', String(c.numeroDocumento || ''))
+      reg.set('tipo_pessoa', String(c.tipoPessoa || c.tipo || ''))
+      reg.set('email', String(c.email || ''))
+      reg.set('telefone', String(c.telefone || ''))
+      reg.set('celular', String(c.celular || ''))
+
+      if (c.endereco && typeof c.endereco === 'object') {
+        const en = c.endereco
+        reg.set('endereco', String(en.endereco || en.rua || ''))
+        reg.set('numero', String(en.numero || ''))
+        reg.set('complemento', String(en.complemento || ''))
+        reg.set('bairro', String(en.bairro || ''))
+        reg.set('cidade', String(en.municipio || en.cidade || ''))
+        reg.set('uf', String(en.uf || ''))
+        reg.set('cep', String(en.cep || ''))
+      }
+
+      // Situação do contato no Bling (Ativo/Inativo).
+      if (c.situacao) {
+        reg.set(
+          'situacao',
+          String(typeof c.situacao === 'object' ? c.situacao.valor || '' : c.situacao),
+        )
+      }
+
+      // `tipos` no Bling vem como lista de {id, descricao}. "Cliente" é o que
+      // interessa para venda de serviço; "Fornecedor" só poluiria a resposta.
+      let ehCliente = false
+      let ehFornecedor = false
+      const tipos = c.tiposContato || c.tipos || []
+      if (Array.isArray(tipos)) {
+        for (let t = 0; t < tipos.length; t++) {
+          const desc = String((tipos[t] && tipos[t].descricao) || '').toLowerCase()
+          if (desc.indexOf('cliente') >= 0) ehCliente = true
+          if (desc.indexOf('fornecedor') >= 0) ehFornecedor = true
+        }
+      }
+      reg.set('cliente', ehCliente)
+      reg.set('fornecedor', ehFornecedor)
+      reg.set(
+        'tipos',
+        Array.isArray(tipos)
+          ? tipos
+              .map(function (t) {
+                return (t && t.descricao) || ''
+              })
+              .join(', ')
+          : '',
+      )
+
+      reg.set('sincronizado_em', new Date().toISOString())
+      $app.save(reg)
+      if (ehNovo) novos++
+      else atualizados++
+    }
+
+    // 3 req/s por conta: 400 ms entre páginas é folga suficiente.
+    const limite = Date.now() + 400
+    while (Date.now() < limite) {
+      // JSVM não tem $sleep: espera ocupada curta, uma vez por página.
+    }
+  }
+
+  return e.json(200, {
+    ok: erroPagina === '',
+    paginas_lidas: paginasLidas,
+    novos: novos,
+    atualizados: atualizados,
+    total_no_cache: $app.countRecords('bling_contatos'),
+    erro: erroPagina,
+  })
+})
+
+/**
+ * CONSULTA de contatos já sincronizados — é o que o assistente usa.
+ */
+routerAdd('GET', '/backend/v1/bling/contatos', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+
+  const q = e.request.url.query()
+  const busca = String(q.get('busca') || '').trim()
+  const documento = String(q.get('documento') || '').trim()
+  const somenteClientes = String(q.get('clientes') || '') === '1'
+  const limite = Math.min(Number(q.get('limite')) || 20, 100)
+
+  let filtro = 'id != ""'
+  const params = {}
+
+  if (documento) {
+    /**
+     * CPF/CNPJ NÃO SE FILTRA NO BANCO aqui.
+     *
+     * O Bling grava o documento COM pontuação ("04.615.036/0001-30"), e o
+     * filtro do PocketBase não normaliza. Filtrar por "04615036000130" no
+     * banco devolveria zero — o mesmo falso negativo que já apareceu antes
+     * quando comparei texto formatado com número limpo.
+     *
+     * Então a comparação é feita em memória, tirando a pontuação dos dois
+     * lados. A lista é pequena (uma página de 100) e o custo é desprezível.
+     */
+    const so = String(documento).replace(/[^0-9]/g, '')
+    let todos = []
+    try {
+      todos = $app.findRecordsByFilter(
+        'bling_contatos',
+        somenteClientes ? 'cliente = true' : 'id != ""',
+        'nome',
+        500,
+        0,
+      )
+    } catch (_) {
+      todos = []
+    }
+    const filtrados = []
+    for (let i = 0; i < todos.length; i++) {
+      const docReg = String(todos[i].getString('numero_documento') || '').replace(/[^0-9]/g, '')
+      if (docReg && docReg === so) filtrados.push(todos[i])
+      if (filtrados.length >= limite) break
+    }
+    return e.json(200, {
+      total: filtrados.length,
+      itens: filtrados.map(function (r) {
+        return {
+          id: r.id,
+          bling_id: r.getString('bling_id'),
+          nome: r.getString('nome'),
+          documento: r.getString('numero_documento'),
+          tipo_pessoa: r.getString('tipo_pessoa'),
+          email: r.getString('email'),
+          telefone: r.getString('telefone'),
+          celular: r.getString('celular'),
+          endereco: r.getString('endereco'),
+          numero: r.getString('numero'),
+          bairro: r.getString('bairro'),
+          cidade: r.getString('cidade'),
+          uf: r.getString('uf'),
+          cep: r.getString('cep'),
+          situacao: r.getString('situacao'),
+          cliente: r.getBool('cliente'),
+          fornecedor: r.getBool('fornecedor'),
+          ja_no_rota: r.getString('cliente_rota_id') !== '',
+        }
+      }),
+    })
+  } else if (busca) {
+    filtro += ' && nome ~ {:nome}'
+    params.nome = busca
+  }
+  if (somenteClientes) {
+    filtro += ' && cliente = true'
+  }
+
+  let encontrados = []
+  try {
+    encontrados = $app.findRecordsByFilter('bling_contatos', filtro, 'nome', limite, 0, params)
+  } catch (_) {
+    encontrados = []
+  }
+
+  const itens = []
+  for (let i = 0; i < encontrados.length; i++) {
+    const r = encontrados[i]
+    itens.push({
+      id: r.id,
+      bling_id: r.getString('bling_id'),
+      nome: r.getString('nome'),
+      documento: r.getString('numero_documento'),
+      tipo_pessoa: r.getString('tipo_pessoa'),
+      email: r.getString('email'),
+      telefone: r.getString('telefone'),
+      celular: r.getString('celular'),
+      endereco: r.getString('endereco'),
+      numero: r.getString('numero'),
+      bairro: r.getString('bairro'),
+      cidade: r.getString('cidade'),
+      uf: r.getString('uf'),
+      cep: r.getString('cep'),
+      situacao: r.getString('situacao'),
+      cliente: r.getBool('cliente'),
+      fornecedor: r.getBool('fornecedor'),
+      ja_no_rota: r.getString('cliente_rota_id') !== '',
+    })
+  }
+
+  return e.json(200, { total: itens.length, itens: itens })
+})
+
 routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
   const BASE = 'https://api.bling.com.br/Api/v3'
   const INTERVALO_MS = 350
