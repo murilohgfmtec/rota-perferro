@@ -781,10 +781,73 @@ routerAdd('GET', '/backend/v1/bling/pedido/pecas', (e) => {
     return out
   }
 
+  /**
+   * CASAMENTO DE PEÇA — reescrito em 27/11/2026 depois de um erro grave.
+   *
+   * O QUE DEU ERRADO na primeira versão: "PLACA EVAPORATIVA 1,20 X 0,60 X 0,15"
+   * casou com "PLACA EVAPORATIVA 1,00 X 0,60 X 0,10" — a medida errada, e mais
+   * barata. Motivo: eu descartava números curtos e a palavra "X", então as duas
+   * ficavam só com "PLACA EVAPORATIVA" em comum e a primeira da lista vencia.
+   * Numa OS isso é prejuízo real: peça de R$ 380 lançada como R$ 111.
+   *
+   * Regra nova, em ordem de força:
+   *   1) MEDIDA MANDA: se as duas descrições têm números, eles precisam
+   *      coincidir. "1,20" e "1,00" são peças diferentes.
+   *   2) NOME CONTIDO: o nome do catálogo está dentro da descrição (ou o
+   *      contrário) — é o caso forte.
+   *   3) SENÃO, exige 2+ palavras em comum, e ainda assim com nota baixa.
+   *   4) Nota mínima para aceitar: 0,5. Abaixo disso devolve null, para o
+   *      agente perguntar em vez de lançar peça errada.
+   */
+  const numerosDe = function (txt) {
+    const n = normalizar(txt)
+    // pega medidas tipo 1,20 / 0,60 / 0.15 / 1.05 / 6205
+    const achados = n.match(/[0-9]+[.,][0-9]+|[0-9]{3,}/g)
+    const out = {}
+    if (achados) {
+      for (let i = 0; i < achados.length; i++) {
+        out[achados[i].replace(',', '.')] = true
+      }
+    }
+    return out
+  }
+
   const pontuar = function (texto, nomeCatalogo) {
     const a = palavras(texto)
     const b = palavras(nomeCatalogo)
     if (!a.length || !b.length) return 0
+
+    const numA = numerosDe(texto)
+    const numB = numerosDe(nomeCatalogo)
+    const chavesA = Object.keys(numA)
+    const chavesB = Object.keys(numB)
+
+    // (1) MEDIDA: se os dois têm medida, precisa bater pelo menos uma.
+    if (chavesA.length > 0 && chavesB.length > 0) {
+      let bateu = false
+      for (let i = 0; i < chavesA.length; i++) {
+        if (numB[chavesA[i]]) bateu = true
+      }
+      if (!bateu) return 0 // medida diferente = peça diferente
+      // Medida igual é sinal forte: sobe a nota.
+      let comunsM = 0
+      for (let i = 0; i < a.length; i++) {
+        for (let j = 0; j < b.length; j++) {
+          if (a[i] === b[j]) {
+            comunsM++
+            break
+          }
+        }
+      }
+      return 0.9 + Math.min(comunsM, 5) / 100
+    }
+
+    // (2) NOME CONTIDO
+    const nt = normalizar(texto)
+    const nc = normalizar(nomeCatalogo)
+    if (nc.indexOf(nt) >= 0 || nt.indexOf(nc) >= 0) return 0.85
+
+    // (3) palavras em comum
     let comuns = 0
     for (let i = 0; i < a.length; i++) {
       for (let j = 0; j < b.length; j++) {
@@ -794,10 +857,7 @@ routerAdd('GET', '/backend/v1/bling/pedido/pecas', (e) => {
         }
       }
     }
-    // Exige pelo menos 2 palavras em comum OU o nome inteiro contido, senão
-    // "CORREIA" casaria com qualquer correia.
-    const contido = normalizar(nomeCatalogo).indexOf(normalizar(texto)) >= 0
-    if (!contido && comuns < 2) return 0
+    if (comuns < 2) return 0
     return comuns / Math.max(a.length, b.length)
   }
 
@@ -879,7 +939,14 @@ routerAdd('GET', '/backend/v1/bling/pedido/pecas', (e) => {
         melhor = catalogo[i]
       }
     }
-    if (!melhor) return null
+    /**
+     * NOTA MÍNIMA 0,5 — abaixo disso é melhor NÃO casar.
+     *
+     * Casamento ruim é pior que casamento nenhum: lança peça errada no
+     * relatório e tira dinheiro da OS. Com o limite, o agente recebe a peça na
+     * lista de "não encontradas" e pergunta ao usuário.
+     */
+    if (!melhor || melhorNota < 0.5) return null
     return {
       catalog_item_id: melhor.id,
       nome: melhor.getString('name'),
@@ -967,10 +1034,27 @@ routerAdd('GET', '/backend/v1/bling/pedido/pecas', (e) => {
     })
   }
 
-  // ---- 4) a conta
+  /**
+   * A CONTA — e por que ela mudou depois do teste.
+   *
+   * Primeira versão: subtraía de TODA peça, achada ou não. No pedido 1207 isso
+   * zerou a OS — "REALOCACAO" e "SUPORTE EM VIGA U CP1500" não existem no
+   * catálogo e foram descontadas pelo valor do pedido, sobrando R$ 0,00 para
+   * uma OS de R$ 3.000.
+   *
+   * Regra corrigida: só desconta a peça que foi ENCONTRADA no catálogo. Peça
+   * não identificada fica no valor da OS até o usuário dizer o que é — é o
+   * lado seguro do erro (cobrar a mais e ajustar, nunca cobrar de menos).
+   */
   let totalPecasCent = 0
+  let totalNaoIdentificadoCent = 0
   for (let i = 0; i < resumoPecas.length; i++) {
-    totalPecasCent += Math.round((resumoPecas[i].subtotal_no_rota || 0) * 100)
+    const r = resumoPecas[i]
+    if (r.catalogo) {
+      totalPecasCent += Math.round((r.subtotal_no_rota || 0) * 100)
+    } else {
+      totalNaoIdentificadoCent += Math.round((r.subtotal_no_rota || 0) * 100)
+    }
   }
   const valorOSCent = totalCent - totalPecasCent
 
@@ -1002,7 +1086,16 @@ routerAdd('GET', '/backend/v1/bling/pedido/pecas', (e) => {
     servicos: servicos,
     pecas: resumoPecas,
     total_pecas: Math.round(totalPecasCent) / 100,
+    total_nao_identificado: Math.round(totalNaoIdentificadoCent) / 100,
     valor_da_os: Math.round(valorOSCent) / 100,
+    explicacao_da_conta:
+      'Valor da OS = total do pedido (' +
+      totalBig +
+      ') - peças encontradas no catálogo (' +
+      Math.round(totalPecasCent) / 100 +
+      '). Peças não identificadas (' +
+      Math.round(totalNaoIdentificadoCent) / 100 +
+      ') NÃO foram descontadas e continuam no valor da OS até serem identificadas.',
     items_used: itensParaRelatorio,
     pecas_nao_encontradas: naoEncontradas,
     observacoes_do_pedido: observacoes,
