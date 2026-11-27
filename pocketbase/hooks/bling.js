@@ -584,13 +584,51 @@ routerAdd('POST', '/backend/v1/bling/situacoes', (e) => {
 
   const descobertas = {}
   let origem = ''
+  let motivoBling = ''
 
-  // 1) tenta o endpoint oficial de situações
-  const tentativas = [
-    BASE + '/situacoes/modulos/98310/situacoes',
-    BASE + '/situacoes',
-    BASE + '/pedidos/vendas/situacoes',
-  ]
+  /**
+   * ENDPOINT CORRETO DAS SITUAÇÕES — corrigido em 27/11/2026.
+   *
+   * Eu chamava `/situacoes/modulos/98310/situacoes`, com um id de módulo
+   * INVENTADO e uma parte `/situacoes` que não existe. Resultado: 404 em todas
+   * as tentativas, e o sistema caía no mapa interno achando que o Bling não
+   * tinha a informação.
+   *
+   * A documentação diz que são DOIS passos:
+   *   1) GET /situacoes/modulos            -> lista os módulos (Vendas, etc.)
+   *   2) GET /situacoes/modulos/{idModulo} -> lista as situações daquele módulo
+   *
+   * Então primeiro descubro o módulo de Pedidos de Venda, depois leio as
+   * situações dele. Sem id de módulo chutado.
+   */
+  let idModuloPedidos = 0
+  try {
+    const rm = $http.send({
+      url: BASE + '/situacoes/modulos',
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+      timeout: 20,
+    })
+    if (rm.statusCode >= 200 && rm.statusCode < 300) {
+      const modulos = (rm.json && rm.json.data) || []
+      for (let i = 0; i < modulos.length; i++) {
+        const m = modulos[i] || {}
+        const desc = String(m.descricao || m.nome || '').toLowerCase()
+        // Prioriza "Pedidos de Venda"; aceita "Vendas" como segunda opção.
+        if (desc.indexOf('pedidos de venda') >= 0) {
+          idModuloPedidos = Number(m.id || 0)
+          break
+        }
+        if (!idModuloPedidos && desc.indexOf('vendas') >= 0) {
+          idModuloPedidos = Number(m.id || 0)
+        }
+      }
+    }
+  } catch (_) {}
+
+  const tentativas = []
+  if (idModuloPedidos) tentativas.push(BASE + '/situacoes/modulos/' + idModuloPedidos)
+  tentativas.push(BASE + '/situacoes/modulos/98310')
   for (let t = 0; t < tentativas.length; t++) {
     try {
       const r = $http.send({
@@ -614,6 +652,11 @@ routerAdd('POST', '/backend/v1/bling/situacoes', (e) => {
         if (Object.keys(descobertas).length) {
           origem = tentativas[t]
           break
+        }
+        // Diagnóstico honesto: se o Bling recusou, guarda o motivo no retorno
+        // em vez de dizer só "indisponível".
+        if (r.statusCode === 404 || r.statusCode === 403 || r.statusCode === 401) {
+          motivoBling = tentativas[t] + ' -> ' + r.statusCode
         }
       }
     } catch (_) {}
@@ -674,6 +717,8 @@ routerAdd('POST', '/backend/v1/bling/situacoes', (e) => {
   return e.json(200, {
     ok: true,
     origem: origem,
+    id_modulo_pedidos: idModuloPedidos,
+    motivo_bling: motivoBling,
     situacoes: opcoes,
     pedidos_atualizados: atualizados,
   })
