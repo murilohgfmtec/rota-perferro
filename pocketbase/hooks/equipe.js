@@ -30,21 +30,50 @@ routerAdd(
     const papel = e.auth?.getString('role')
     if (!papel) return e.unauthorizedError('auth required')
 
-    // Vendedor, técnico e administrativo precisam ver a equipe: um para
-    // agendar, os outros para saber com quem falar. Leitor de outro papel cai
-    // no mesmo recorte.
+    /**
+     * QUEM APARECE COMO "TÉCNICO" — corrigido em 27/11/2026.
+     *
+     * Antes: `role = 'technician' && active = true`. Depois que o dono
+     * transformou o Adriano em PERSONALIZADO, a conta ficou com ZERO usuários
+     * no papel `technician` e esta rota passou a devolver lista vazia. A tela
+     * de OS ficou sem ninguém para escolher e o sistema improvisava um
+     * "técnico provisório".
+     *
+     * PEDIDO DO DONO: "a OS deve aceitar qualquer usuário com técnico e não
+     * criar um provisório".
+     *
+     * REGRA NOVA: é técnico para fins de OS quem está ATIVO e tem permissão
+     * de OS marcada (`service_orders.view` ou `.edit`), independente do papel.
+     * Assim entram: técnico de papel, personalizado com OS (o Adriano),
+     * administrador que executa. Não entram vendedor sem OS nem quem está
+     * desativado.
+     */
     let registros = []
     try {
-      registros = $app.findRecordsByFilter(
-        'users',
-        "role = 'technician' && active = true",
-        'name',
-        200,
-        0,
-      )
+      registros = $app.findRecordsByFilter('users', 'active = true', 'name', 200, 0)
     } catch (_) {
       registros = []
     }
+
+    const podeExecutarOS = function (u) {
+      if (u.getString('role') === 'admin') return true
+      let perms = null
+      try {
+        const bruto = u.getString('permissions') || ''
+        if (bruto) perms = JSON.parse(bruto)
+      } catch (_) {
+        perms = null
+      }
+      if (!perms) return false
+      const os = perms.service_orders || {}
+      return Boolean(os.view || os.edit || os.create)
+    }
+
+    const filtrados = []
+    for (let i = 0; i < registros.length; i++) {
+      if (podeExecutarOS(registros[i])) filtrados.push(registros[i])
+    }
+    registros = filtrados
 
     const itens = []
     for (let i = 0; i < registros.length; i++) {
