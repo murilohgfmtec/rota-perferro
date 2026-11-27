@@ -799,14 +799,39 @@ routerAdd('GET', '/backend/v1/bling/pedido/pecas', (e) => {
    *   4) Nota mínima para aceitar: 0,5. Abaixo disso devolve null, para o
    *      agente perguntar em vez de lançar peça errada.
    */
+  /**
+   * MEDIDAS NORMALIZADAS — a mesma medida escrita de dois jeitos.
+   *
+   * BUG ENCONTRADO EM TESTE (27/11/2026): o pedido do Bling escreve
+   * "1,20 X 0,60" e o catálogo escreve "120 x 60". Comparando texto, as duas
+   * medidas pareciam diferentes e o casamento passava batido — a placa de
+   * 1,20 casou com a de 1,00.
+   *
+   * Aqui tudo vira centímetro inteiro:
+   *   "1,20" -> 120     "120" -> 120
+   *   "0,60" -> 60      "60"  -> 60
+   *   "0,15" -> 15
+   * Número com 3+ dígitos que não é medida (código de peça, "6205" do
+   * rolamento) continua como está — mas só entra na conta se os DOIS lados
+   * tiverem medida.
+   */
   const numerosDe = function (txt) {
     const n = normalizar(txt)
-    // pega medidas tipo 1,20 / 0,60 / 0.15 / 1.05 / 6205
-    const achados = n.match(/[0-9]+[.,][0-9]+|[0-9]{3,}/g)
     const out = {}
-    if (achados) {
-      for (let i = 0; i < achados.length; i++) {
-        out[achados[i].replace(',', '.')] = true
+    // primeiro as medidas com vírgula/ponto decimal: 1,20 / 0.15
+    const decimais = n.match(/[0-9]+[.,][0-9]+/g)
+    if (decimais) {
+      for (let i = 0; i < decimais.length; i++) {
+        const v = parseFloat(decimais[i].replace(',', '.'))
+        if (!isNaN(v) && v > 0) out[String(Math.round(v * 100))] = true
+      }
+    }
+    // depois inteiros: 120 / 60 / 15 (medidas em cm) e também 6205 (código)
+    const inteiros = n.match(/[0-9]{2,}/g)
+    if (inteiros) {
+      for (let i = 0; i < inteiros.length; i++) {
+        const v = parseInt(inteiros[i], 10)
+        if (!isNaN(v) && v > 0) out[String(v)] = true
       }
     }
     return out
