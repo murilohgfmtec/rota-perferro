@@ -87,8 +87,22 @@ export interface CatalogItem {
   cost_price?: number
   code?: string
   description?: string
-  /** Item disponível para uso em estoque e orçamento. Desativado fica só no histórico. */
-  active?: boolean
+  /**
+   * Nomes dos arquivos de imagem do item (campo `fotos` do PocketBase, até 6,
+   * JPG/PNG/WebP até 5 MB).
+   *
+   * O CAMPO EXISTIA NO BANCO E NÃO NA TELA (27/11/2026): o pedido do dono foi
+   * "no cadastro de produtos e peças, não tem o campo de adicionar ou remover a
+   * imagem do item". A coleção `catalog_items` sempre teve `fotos` — o orçamento
+   * já usa `!!c.fotos` para mostrar "com foto" e a foto vai para o PDF. Só o
+   * formulário do catálogo nunca deu como enviar. O tipo também não declarava o
+   * campo, então o TypeScript escondia a falta.
+   */
+  fotos?: string[]
+  especificacoes?: string
+  bling_produto_id?: string
+  collectionId?: string
+  collectionName?: string
   created?: string
   updated?: string
 }

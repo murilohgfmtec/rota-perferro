@@ -5,7 +5,18 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
-import { Plus, Search, Trash2, Edit, Power, PowerOff, AlertTriangle, Loader2 } from 'lucide-react'
+import {
+  Plus,
+  Search,
+  Trash2,
+  Edit,
+  Power,
+  PowerOff,
+  AlertTriangle,
+  Loader2,
+  ImagePlus,
+  X,
+} from 'lucide-react'
 import { toast } from 'sonner'
 
 import { useAuth } from '@/contexts/AuthContext'
@@ -33,6 +44,11 @@ export default function Catalog() {
   const [costPrice, setCostPrice] = useState<number>(0)
   const [description, setDescription] = useState('')
   const [saving, setSaving] = useState(false)
+
+  // Imagem do item — nomes de arquivo que o PocketBase gravou no campo `fotos`.
+  const [fotosAtuais, setFotosAtuais] = useState<string[]>([])
+  const [salvandoImagem, setSalvandoImagem] = useState(false)
+  const [erroImagem, setErroImagem] = useState('')
 
   // Confirmações (excluir / desativar)
   const [confirmDelete, setConfirmDelete] = useState<CatalogItem | null>(null)
@@ -65,6 +81,8 @@ export default function Catalog() {
     setPrice(0)
     setCostPrice(0)
     setDescription('')
+    setFotosAtuais([])
+    setErroImagem('')
   }
 
   const openCreate = () => {
@@ -85,7 +103,63 @@ export default function Catalog() {
     setPrice(Number(item.price) || 0)
     setCostPrice(Number(item.cost_price) || 0)
     setDescription(item.description || '')
+    setFotosAtuais(item.fotos || [])
+    setErroImagem('')
     setShowModal(true)
+  }
+
+  /**
+   * Envio e remoção da imagem do item.
+   *
+   * Valido o tamanho antes de mandar: o limite do campo é 5 MB e o erro do
+   * servidor chega como mensagem genérica — melhor avisar direto qual arquivo
+   * é grande do que fazer a pessoa adivinhar.
+   */
+  const enviarImagens = async (arquivos: FileList | null) => {
+    if (!arquivos || !arquivos.length || !editingId) return
+    setErroImagem('')
+
+    const lista = Array.from(arquivos)
+    const grande = lista.find((f) => f.size > 5 * 1024 * 1024)
+    if (grande) {
+      setErroImagem(`"${grande.name}" passa de 5 MB. Reduza a imagem antes de enviar.`)
+      return
+    }
+    const total = fotosAtuais.length + lista.length
+    if (total > 6) {
+      setErroImagem(
+        `O item já tem ${fotosAtuais.length} imagem(ns) e o limite é 6. Remova alguma antes.`,
+      )
+      return
+    }
+
+    setSalvandoImagem(true)
+    try {
+      const atualizado = await catalogService.adicionarFotos(editingId, lista)
+      setFotosAtuais(atualizado.fotos || [])
+      toast.success('Imagem adicionada.')
+      loadData()
+    } catch {
+      setErroImagem('Não foi possível enviar a imagem. Tente de novo.')
+    } finally {
+      setSalvandoImagem(false)
+    }
+  }
+
+  const removerImagem = async (arquivo: string) => {
+    if (!editingId) return
+    setSalvandoImagem(true)
+    setErroImagem('')
+    try {
+      const atualizado = await catalogService.removerFoto(editingId, arquivo)
+      setFotosAtuais(atualizado.fotos || [])
+      toast.success('Imagem removida.')
+      loadData()
+    } catch {
+      setErroImagem('Não foi possível remover a imagem. Tente de novo.')
+    } finally {
+      setSalvandoImagem(false)
+    }
   }
 
   const handleSubmitItem = async (e: React.FormEvent) => {
@@ -348,6 +422,81 @@ export default function Catalog() {
                 />
               </div>
 
+              {/*
+                IMAGEM DO ITEM — pedido do dono em 27/11/2026.
+                O campo já existia no banco e a foto já saía no orçamento em
+                PDF; o que faltava era a tela deixar enviar e remover.
+
+                Imagens só depois de salvar: o PocketBase grava arquivo em um
+                registro que já existe. No cadastro novo, salvo primeiro e
+                reabro em edição com o recado na tela.
+              */}
+              {editingId ? (
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-slate-300">
+                    Imagem do item
+                    <span className="ml-1 text-slate-500 font-normal">
+                      (até 6 · JPG, PNG ou WebP · vai no orçamento em PDF)
+                    </span>
+                  </Label>
+
+                  {fotosAtuais.length > 0 && (
+                    <div className="grid grid-cols-3 gap-2">
+                      {fotosAtuais.map((arq) => (
+                        <div
+                          key={arq}
+                          className="relative group rounded-lg overflow-hidden border border-slate-700 bg-slate-900"
+                        >
+                          <img
+                            src={catalogService.urlDaFoto({ id: editingId } as CatalogItem, arq)}
+                            alt="Imagem do item"
+                            className="w-full h-20 object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => removerImagem(arq)}
+                            disabled={salvandoImagem}
+                            className="absolute top-1 right-1 bg-black/70 hover:bg-rose-600 text-white rounded-full p-1"
+                            aria-label="Remover imagem"
+                            title="Remover imagem"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <label className="flex items-center justify-center gap-1.5 h-9 rounded-lg border border-dashed border-slate-600 hover:border-[#81C64D] cursor-pointer text-xs text-slate-300">
+                    {salvandoImagem ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" /> Enviando...
+                      </>
+                    ) : (
+                      <>
+                        <ImagePlus className="w-3.5 h-3.5" />
+                        {fotosAtuais.length ? 'Adicionar outra imagem' : 'Adicionar imagem'}
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      multiple
+                      disabled={salvandoImagem}
+                      onChange={(e) => enviarImagens(e.target.files)}
+                      className="hidden"
+                    />
+                  </label>
+
+                  {erroImagem && <p className="text-[10px] text-rose-400">{erroImagem}</p>}
+                </div>
+              ) : (
+                <p className="text-[10px] text-slate-500 bg-slate-900/60 border border-slate-800 rounded-lg px-2 py-1.5">
+                  A imagem é adicionada depois de salvar: salve o item e abra em &quot;Editar&quot;
+                  para enviar a foto.
+                </p>
+              )}
+
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
                 <Button
                   type="button"
@@ -497,6 +646,16 @@ export default function Catalog() {
                       </Badge>
                     </div>
                   </div>
+
+                  {/* Miniatura: sem ela, a imagem só apareceria dentro do
+                      formulário e a pessoa não saberia quais itens têm foto. */}
+                  {item.fotos && item.fotos.length > 0 && (
+                    <img
+                      src={catalogService.urlDaFoto(item, item.fotos[0])}
+                      alt={item.name}
+                      className="w-full h-24 object-cover rounded-lg mt-2 border border-slate-800"
+                    />
+                  )}
 
                   <h3 className="text-sm font-bold text-white mt-2 leading-tight">{item.name}</h3>
                   {item.description && (

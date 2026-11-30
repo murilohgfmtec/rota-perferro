@@ -1,7 +1,47 @@
 import pb from '@/lib/pocketbase/client'
 import type { CatalogItem } from '@/types/database'
 
+/**
+ * IMAGEM DO ITEM DE CATÁLOGO — pedido do dono em 27/11/2026.
+ *
+ * O campo `fotos` sempre existiu na coleção (até 6 imagens, JPG/PNG/WebP,
+ * 5 MB cada) e a foto já saía no orçamento. O que faltava era o formulário
+ * deixar enviar e remover. Estas três funções são a ponte:
+ *   - `urlDaFoto`: monta a URL pública da imagem para a miniatura;
+ *   - `adicionarFotos`: envia arquivos novos, somando aos que já existem;
+ *   - `removerFoto`: tira UMA imagem pelo nome do arquivo.
+ *
+ * Detalhe que costuma quebrar: no PocketBase, remover arquivo se faz enviando
+ * o nome do arquivo com o prefixo "-" no campo. Mandar um array só com os que
+ * ficam NÃO apaga os que sobraram no registro antigo — por isso o remove.
+ */
 export const catalogService = {
+  /** URL da foto do item. `thumb` usa a miniatura do PocketBase (bem mais leve). */
+  urlDaFoto(item: CatalogItem, arquivo: string): string {
+    if (!item?.id || !arquivo) return ''
+    const colecao = item.collectionId || pb.collection('catalog_items').collectionIdOrName
+    return pb.files.getURL({ id: item.id, collectionId: colecao }, arquivo)
+  },
+
+  /**
+   * Envia imagens novas para o item (soma às existentes).
+   * Devolve o registro atualizado, com os nomes reais que o PocketBase gravou.
+   */
+  async adicionarFotos(id: string, arquivos: File[]): Promise<CatalogItem> {
+    if (!arquivos.length) throw new Error('Nenhum arquivo para enviar.')
+    const form = new FormData()
+    arquivos.forEach((f) => form.append('fotos', f))
+    return await pb.collection('catalog_items').update<CatalogItem>(id, form)
+  },
+
+  /** Remove UMA imagem do item pelo nome do arquivo. */
+  async removerFoto(id: string, arquivo: string): Promise<CatalogItem> {
+    const form = new FormData()
+    // O "-" na frente é como o PocketBase entende "apague este arquivo".
+    form.append('fotos', `-${arquivo}`)
+    return await pb.collection('catalog_items').update<CatalogItem>(id, form)
+  },
+
   async getAll(): Promise<CatalogItem[]> {
     return await pb.collection('catalog_items').getFullList<CatalogItem>({
       sort: 'name',
