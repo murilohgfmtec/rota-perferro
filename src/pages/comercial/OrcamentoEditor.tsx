@@ -31,6 +31,7 @@ import {
   User,
   CheckCircle2,
   Paperclip,
+  Search,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -94,6 +95,25 @@ export default function OrcamentoEditor() {
   const [repNome, setRepNome] = useState('')
   const [repTelefone, setRepTelefone] = useState('')
   const [repEmail, setRepEmail] = useState('')
+  /**
+   * BUSCA DE VENDEDOR PARA O REPRESENTANTE — pedido do dono em 27/11/2026.
+   *
+   * Antes: três campos de texto livre, e quem esquecia de preencher deixava o
+   * orçamento sem responsável. Pior: nome digitado errado (ou apelido) não
+   * casava com nenhum cadastro, e o PDF saía sem telefone nem e-mail para o
+   * cliente retornar.
+   *
+   * Agora: campo de busca nos usuários cadastrados. Ao escolher, nome,
+   * telefone e e-mail vêm do cadastro. E se ninguém for escolhido, o
+   * orçamento assume QUEM ESTÁ CRIANDO — que é a pessoa certa na maioria das
+   * vezes, e melhor que um campo vazio.
+   */
+  const [vendedores, setVendedores] = useState<
+    Array<{ id: string; name: string; email?: string; phone?: string; role?: string }>
+  >([])
+  const [buscaVendedor, setBuscaVendedor] = useState('')
+  const [mostrarBusca, setMostrarBusca] = useState(false)
+  const [vendedorEscolhido, setVendedorEscolhido] = useState<string>('')
   const [carregando, setCarregando] = useState(true)
   const [salvando, setSalvando] = useState(false)
   const [erro, setErro] = useState('')
@@ -103,12 +123,58 @@ export default function OrcamentoEditor() {
   const [anexosAtuais, setAnexosAtuais] = useState<Array<{ nome: string }>>([])
   const [enviandoAnexo, setEnviandoAnexo] = useState(false)
 
+  /**
+   * CARREGA OS VENDEDORES E JÁ PREENCHE O REPRESENTANTE COM QUEM ESTÁ CRIANDO.
+   *
+   * PEDIDO DO DONO (27/11/2026): "se não preencher, precisa ser colocado
+   * automaticamente o usuário que está criando esse orçamento".
+   *
+   * Uso a rota `/equipe/usuarios` (que lista todos os papéis, não só técnico) e
+   * filtro vendedor + administrador: são quem atende cliente. Técnico e
+   * personalizado sem CRM ficam de fora — não é papel deles vender.
+   *
+   * O preenchimento automático só acontece se o campo estiver VAZIO: se a
+   * pessoa já escreveu algo, não sobrescrevo o trabalho dela.
+   */
   useEffect(() => {
     Promise.all([crmService.revendedores(), crmService.etapas()])
       .then(([revs]) => {
         setRevendedores(revs)
       })
       .catch(() => setRevendedores([]))
+
+    async function carregarVendedores() {
+      try {
+        const baseUrl = import.meta.env.VITE_POCKETBASE_URL || ''
+        const res = await fetch(`${baseUrl}/backend/v1/equipe/usuarios`, {
+          headers: { Authorization: pb.authStore.token },
+        })
+        if (!res.ok) return
+        const corpo = await res.json()
+        const lista = (corpo.usuarios || []).filter(
+          (u: { papel?: string }) => u.papel === 'sales' || u.papel === 'admin',
+        )
+        setVendedores(lista)
+
+        // Preenche com o usuário logado, se ele estiver entre os vendedores.
+        const eu = pb.authStore.record as { id?: string; name?: string; email?: string } | null
+        const meuCadastro = lista.find((u: { id: string }) => u.id === eu?.id)
+        const fonte = meuCadastro || null
+        if (fonte) {
+          setRepNome((atual) => atual || fonte.name || '')
+          setRepTelefone((atual) => atual || '')
+          setRepEmail((atual) => atual || fonte.emailPessoal || fonte.email || '')
+          setVendedorEscolhido((atual) => atual || fonte.id)
+        } else if (eu?.name) {
+          // Administrador que não aparece na lista ainda assina o orçamento.
+          setRepNome((atual) => atual || eu.name || '')
+          setRepEmail((atual) => atual || eu.email || '')
+        }
+      } catch {
+        /* sem rede: o campo fica manual, como antes */
+      }
+    }
+    void carregarVendedores()
 
     pb.collection('catalog_items')
       .getFullList<{
@@ -557,13 +623,120 @@ export default function OrcamentoEditor() {
               Atendimento
             </h2>
             <div className="space-y-1">
-              <Label className="text-[10px] text-slate-400">Representante</Label>
-              <Input
-                value={repNome}
-                onChange={(e) => setRepNome(e.target.value)}
-                placeholder="Quem atende o cliente"
-                className="bg-slate-900 border-slate-700 text-xs text-white h-8"
-              />
+              <Label className="text-[10px] text-slate-400">
+                Representante
+                {vendedorEscolhido && (
+                  <span className="ml-1 text-[#81C64D] normal-case font-normal">· do cadastro</span>
+                )}
+              </Label>
+
+              {/*
+                BUSCA NO CADASTRO — pedido do dono em 27/11/2026: "na aba para
+                escrever o nome do representante, precisa ser um campo de busca
+                dos vendedores cadastrados, e assim preencher os dados
+                automaticamente conforme cadastro".
+
+                Mostro o nome como BOTÃO (não input) porque a fonte da verdade é
+                o cadastro: se a pessoa puder digitar solto, volta o problema de
+                antes (nome fora do cadastro, sem telefone). A opção "digitar
+                manualmente" fica embaixo, para o caso de alguém de fora.
+              */}
+              {!mostrarBusca ? (
+                <button
+                  type="button"
+                  onClick={() => setMostrarBusca(true)}
+                  className="w-full flex items-center justify-between gap-2 bg-slate-900 border border-slate-700 hover:border-slate-600 rounded-md px-2 h-8 text-xs text-left"
+                >
+                  <span className={repNome ? 'text-white truncate' : 'text-slate-500'}>
+                    {repNome || 'Buscar vendedor...'}
+                  </span>
+                  <Search className="w-3 h-3 text-slate-500 shrink-0" />
+                </button>
+              ) : (
+                <div className="space-y-1">
+                  <Input
+                    autoFocus
+                    value={buscaVendedor}
+                    onChange={(e) => setBuscaVendedor(e.target.value)}
+                    placeholder="Digite o nome..."
+                    className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+                  />
+                  <div className="max-h-32 overflow-y-auto rounded-md border border-slate-700 bg-slate-950">
+                    {vendedores
+                      .filter((v) =>
+                        buscaVendedor.trim()
+                          ? (v.name || '')
+                              .toLowerCase()
+                              .includes(buscaVendedor.trim().toLowerCase())
+                          : true,
+                      )
+                      .map((v) => (
+                        <button
+                          key={v.id}
+                          type="button"
+                          onClick={() => {
+                            // Preenche os três campos a partir do cadastro.
+                            setRepNome(v.name || '')
+                            setRepTelefone(v.phone || '')
+                            setRepEmail(v.email || '')
+                            setVendedorEscolhido(v.id)
+                            setMostrarBusca(false)
+                            setBuscaVendedor('')
+                          }}
+                          className={`w-full text-left px-2 py-1.5 text-xs hover:bg-slate-800 border-b border-slate-800 last:border-0 ${
+                            v.id === vendedorEscolhido ? 'text-[#81C64D]' : 'text-slate-200'
+                          }`}
+                        >
+                          <span className="block truncate">{v.name}</span>
+                          {v.role && (
+                            <span className="block text-[10px] text-slate-500">
+                              {v.role === 'admin' ? 'Administrador' : 'Vendedor'}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    {vendedores.length === 0 && (
+                      <div className="px-2 py-2 text-[10px] text-slate-500">
+                        Nenhum vendedor cadastrado.
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMostrarBusca(false)
+                        setBuscaVendedor('')
+                      }}
+                      className="text-[10px] text-slate-400 hover:text-slate-200"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        // Permite digitar alguém fora do cadastro (ex.: parceiro).
+                        setVendedorEscolhido('')
+                        setMostrarBusca(false)
+                        setBuscaVendedor('')
+                      }}
+                      className="text-[10px] text-slate-400 hover:text-slate-200"
+                    >
+                      Digitar manualmente
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Modo manual: só aparece quando ninguém do cadastro foi escolhido. */}
+              {!mostrarBusca && !vendedorEscolhido && (
+                <Input
+                  value={repNome}
+                  onChange={(e) => setRepNome(e.target.value)}
+                  placeholder="Quem atende o cliente"
+                  className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+                />
+              )}
             </div>
             <div className="space-y-1">
               <Label className="text-[10px] text-slate-400">Telefone</Label>
