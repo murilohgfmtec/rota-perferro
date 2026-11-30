@@ -32,6 +32,7 @@ import {
   CheckCircle2,
   Paperclip,
   Search,
+  History,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -318,6 +319,32 @@ export default function OrcamentoEditor() {
       .catch(() => setRevendedores([]))
 
     /**
+     * HISTÓRICO DE ORÇAMENTOS DA NEGOCIAÇÃO — pedido do dono (27/11/2026).
+     *
+     * Antes só existia o botão "criar orçamento": salvava por cima do anterior e
+     * não havia lista. Quem precisava reenviar um orçamento de semana passada não
+     * tinha como achar, nem sabia que já tinha mandado um.
+     *
+     * Agora a tela carrega as versões e permite REABRIR uma delas: os itens, o
+     * representante, a validade e as condições voltam para o formulário, e o
+     * vendedor só gera o PDF de novo. Reabrir não regrava nada — só carrega.
+     */
+    const [historico, setHistorico] = useState<
+      Array<{
+        id: string
+        numero: string
+        versao: number
+        criado_em: string
+        status: string
+        valor_total: number
+        qtd_itens: number
+        representante: string
+      }>
+    >([])
+    const [carregandoHistorico, setCarregandoHistorico] = useState(true)
+    const [reabrindoId, setReabrindoId] = useState('')
+
+    /**
      * O DEFEITO QUE O DONO ENCONTROU (27/11/2026): "se não preencher o vendedor
      * é o usuário que está fazendo o orçamento, achei que já tinha deixado
      * claro isso".
@@ -396,6 +423,28 @@ export default function OrcamentoEditor() {
     }
     void carregarVendedores()
 
+    /**
+     * Carrega o histórico de orçamentos desta negociação.
+     * Falha aqui nunca trava a tela: o formulário de criação continua
+     * funcionando, só mostra o aviso de que o histórico não veio.
+     */
+    async function carregarHistorico() {
+      try {
+        const res = await fetch(
+          `${import.meta.env.VITE_POCKETBASE_URL || ''}/backend/v1/crm/negociacoes/${negociacaoId}/propostas`,
+          { headers: { Authorization: pb.authStore.token } },
+        )
+        if (!res.ok) return
+        const corpo = await res.json()
+        setHistorico(corpo.propostas || [])
+      } catch {
+        /* sem rede: fica só o formulário */
+      } finally {
+        setCarregandoHistorico(false)
+      }
+    }
+    void carregarHistorico()
+
     pb.collection('catalog_items')
       .getFullList<{
         id: string
@@ -441,6 +490,53 @@ export default function OrcamentoEditor() {
     () => itens.reduce((s, it) => s + (it.quantidade || 0) * (it.valor_unitario || 0), 0),
     [itens],
   )
+
+  /**
+   * REABRE um orçamento já salvo, para reenviar ou ajustar.
+   *
+   * Busca os dados daquela versão na rota `/crm/propostas/{id}/dados` — a mesma
+   * que o PDF usa, então o que aparece na tela é exatamente o que o cliente
+   * recebeu. NÃO grava nada: salvar depois cria a versão seguinte, preservando
+   * a que foi reaberta.
+   */
+  const reabrirVersao = async (id: string) => {
+    setReabrindoId(id)
+    try {
+      const dados = await crmService.dadosOrcamento(id)
+
+      // Itens voltam como vieram no documento, reconstruindo o formulário.
+      setItens(
+        (dados.itens || []).length
+          ? dados.itens.map((it) => ({
+              chave: Math.random().toString(36).slice(2),
+              catalog_item_id: '',
+              descricao: it.descricao || '',
+              quantidade: Number(it.quantidade) || 1,
+              valor_unitario: Number(it.valor_unitario) || 0,
+              observacao: it.observacao || '',
+            }))
+          : [novoItem()],
+      )
+      setCondicoes(dados.proposta.condicoes || CONDICAO_PADRAO)
+      setObservacoes(dados.proposta.observacoes || '')
+      setValidade(dados.proposta.validade || hojeMais(15))
+      if (dados.representante?.nome) {
+        setRepNome(dados.representante.nome)
+        setRepTelefone(dados.representante.telefone || '')
+        setRepEmail(dados.representante.email || '')
+        setVendedorEscolhido('')
+      }
+      if (dados.revendedor?.id) setRevendedorId(dados.revendedor.id)
+      setProposta({ id: dados.proposta.id, numero: dados.proposta.numero })
+      setNumero(dados.proposta.numero || '')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+      toast.success(`Orçamento ${dados.proposta.numero} reaberto. Salvar cria uma versão nova.`)
+    } catch {
+      toast.error('Não foi possível abrir esse orçamento.')
+    } finally {
+      setReabrindoId('')
+    }
+  }
 
   const escolherDoCatalogo = (chave: string, catalogoId: string) => {
     const c = catalogo.find((x) => x.id === catalogoId)
@@ -633,6 +729,84 @@ export default function OrcamentoEditor() {
           >
             Abrir PDF
           </Button>
+        </Card>
+      )}
+
+      {/*
+        HISTÓRICO — pedido do dono (27/11/2026): "esses orçamentos não ficam
+        salvos para ser enviados novamente posteriormente, ou algum histórico
+        para saber se foi criado um orçamento e quando foi criado".
+
+        A lista mostra TODAS as versões da negociação, mais recente primeiro.
+        Reabrir carrega os dados no formulário; "PDF" regenera o documento
+        daquela versão exatamente como foi enviado.
+      */}
+      {!carregandoHistorico && historico.length > 0 && (
+        <Card className="bg-[#121926] border-slate-800 p-3 space-y-2">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold text-white flex items-center gap-1.5">
+              <History className="w-3.5 h-3.5 text-slate-500" />
+              Orçamentos desta negociação
+            </h2>
+            <span className="text-[10px] text-slate-500">
+              {historico.length} {historico.length === 1 ? 'versão' : 'versões'}
+            </span>
+          </div>
+
+          <div className="space-y-1">
+            {historico.map((h) => (
+              <div
+                key={h.id}
+                className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-900/40 px-2 py-1.5"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[11px] font-bold text-white truncate">
+                      {h.numero || 'sem código'}
+                    </span>
+                    <span className="text-[9px] px-1 rounded bg-slate-800 text-slate-400">
+                      v{h.versao}
+                    </span>
+                    <span className="text-[9px] text-slate-500">
+                      {h.criado_em
+                        ? new Date(h.criado_em).toLocaleString('pt-BR', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })
+                        : 'data não registrada'}
+                    </span>
+                  </div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {moeda(h.valor_total)} · {h.qtd_itens} {h.qtd_itens === 1 ? 'item' : 'itens'}
+                    {h.representante ? ` · ${h.representante}` : ''}
+                  </div>
+                </div>
+
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => reabrirVersao(h.id)}
+                  disabled={reabrindoId === h.id}
+                  className="text-slate-300 hover:text-white text-[10px] h-7 px-2 shrink-0"
+                  title="Carregar este orçamento no formulário para reenviar"
+                >
+                  {reabrindoId === h.id ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Reabrir'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => abrirPdf(h.id)}
+                  className="text-emerald-300 text-[10px] h-7 px-2 shrink-0"
+                  title="Gerar o PDF desta versão"
+                >
+                  PDF
+                </Button>
+              </div>
+            ))}
+          </div>
         </Card>
       )}
 

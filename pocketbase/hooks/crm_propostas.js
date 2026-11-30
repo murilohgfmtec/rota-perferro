@@ -312,6 +312,96 @@ routerAdd(
   $apis.requireAuth(),
 )
 
+/**
+ * LISTA OS ORÇAMENTOS DE UMA NEGOCIAÇÃO — o histórico pedido pelo dono.
+ *
+ * GET /backend/v1/crm/negociacoes/{id}/propostas
+ *
+ * Devolve cada versão com número, data de criação, quem criou, valor, status e
+ * a quantidade de itens. A tela usa isso para "reenviar o orçamento de antes"
+ * — abre a versão e regenera o PDF, sem redigitar os itens.
+ *
+ * Ordenação: `versao` decrescente seria ideal, mas o JSVM não aceita DESC no
+ * filtro de forma confiável; ordeno em memória, como já se faz no histórico.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/crm/negociacoes/{id}/propostas',
+  (e) => {
+    const userId = e.auth?.id
+    if (!userId) return e.unauthorizedError('auth required')
+
+    const negociacaoId = e.request.pathValue('id')
+    let neg = null
+    try {
+      neg = $app.findRecordById('crm_negociacoes', negociacaoId)
+    } catch (_) {
+      return e.json(404, { error: 'Negociação não encontrada.' })
+    }
+
+    // Mesma regra do dossiê: quem acompanha a negociação vê os orçamentos.
+    const role = e.auth.getString('role')
+    const verTudo = role === 'admin' || e.auth.getBool('permissions', 'crm', 'view') === true
+    const dono = neg.getString('responsavel_id') === userId
+    if (!verTudo && !dono) {
+      return e.forbiddenError('Você só vê os orçamentos que pode acompanhar.')
+    }
+
+    const lista = []
+    try {
+      const regs = $app.findRecordsByFilter(
+        'crm_propostas',
+        'negociacao_id = {:n}',
+        'versao',
+        200,
+        0,
+        { n: negociacaoId },
+      )
+      for (let i = 0; i < regs.length; i++) {
+        const r = regs[i]
+        let itens = []
+        // `json` NUNCA sai com get(): vem em bytes e iterar gera 1 item por
+        // caractere. Sempre getString + JSON.parse.
+        try {
+          const bruto = r.getString('itens')
+          if (bruto) {
+            const conv = JSON.parse(bruto)
+            itens = Array.isArray(conv) ? conv : []
+          }
+        } catch (_) {}
+
+        lista.push({
+          id: r.id,
+          numero: r.getString('numero'),
+          versao: Number(r.get('versao') || 1),
+          criado_em: r.getString('criado_em'),
+          status: r.getString('status') || 'rascunho',
+          valor_total: r.get('valor_total') || 0,
+          qtd_itens: itens.length,
+          representante: r.getString('representante_nome'),
+          revendedor_id: r.getString('revendedor_id'),
+          validade: r.getString('validade'),
+          // A tela mostra "enviado em" quando existir; hoje o status é manual.
+          enviada_em: r.getString('enviada_em'),
+        })
+      }
+    } catch (err) {
+      return e.json(200, {
+        propostas: [],
+        aviso: 'Não foi possível listar os orçamentos: ' + String(err),
+      })
+    }
+
+    // Mais recente primeiro.
+    lista.sort(function (a, b) {
+      return b.versao - a.versao
+    })
+
+    return e.json(200, { propostas: lista, total: lista.length })
+  },
+  $apis.requireAuth(),
+)
+
 routerAdd(
   'POST',
   '/backend/v1/crm/propostas',
@@ -394,29 +484,51 @@ routerAdd(
 
     const col = $app.findCollectionByNameOrId('crm_propostas')
 
-    // Reaproveita o rascunho SÓ se ele for do mesmo modo (revendedor x interno).
-    // Sem isso, salvar um orçamento interno depois de um de revendedor herdava
-    // a logo e os dados do revendedor — o documento sairia com a marca errada.
+    /*
+     * HISTÓRICO — cada salvamento é uma VERSÃO NOVA.
+     *
+     * PEDIDO DO DONO (27/11/2026): "ao criar orçamentos de uma negociação,
+     * esses orçamentos não ficam salvos para ser enviados novamente
+     * posteriormente, ou algum histórico para saber se foi criado um orçamento
+     * e quando foi criado".
+     *
+     * ANTES: a rota procurava o rascunho da negociação e sobrescrevia. Existia
+     * UM orçamento por negociação — o segundo apagava o primeiro. O vendedor
+     * não podia reabrir o que enviou semana passada, nem saber que já tinha
+     * mandado uma proposta ao cliente.
+     *
+     * AGORA: todo salvamento cria um registro novo, com `versao` crescente. O
+     * histórico é a lista desses registros, e reenviar é abrir a versão e gerar
+     * o PDF de novo. Rascunho não é mais reaproveitado em silêncio.
+     *
+     * O que NÃO mudou: reabrir a tela e salvar continua gerando versão nova —
+     * é o comportamento desejado por quem pediu histórico. O que protege o
+     * vendedor de duplicar sem querer é a tela mostrar a lista antes de salvar.
+     */
     const revendedorPedido = String(body.revendedor_id || '')
-    let prop = null
+    const prop = new Record(col)
+
+    // Próxima versão desta negociação. Ordeno por versao porque `-created` não
+    // é sort válido no JSVM e devolveria ordem arbitrária.
+    let ultimaVersao = 0
     try {
-      const existentes = $app.findRecordsByFilter(
+      const anteriores = $app.findRecordsByFilter(
         'crm_propostas',
-        'negociacao_id = {:n} && status = {:s}',
-        '',
-        20,
+        'negociacao_id = {:n}',
+        'versao',
+        200,
         0,
-        { n: negociacaoId, s: 'rascunho' },
+        { n: negociacaoId },
       )
-      for (let i = 0; i < existentes.length; i++) {
-        const revDoRascunho = existentes[i].getString('revendedor_id')
-        if ((revDoRascunho || '') === revendedorPedido) {
-          prop = existentes[i]
-          break
-        }
+      for (let i = 0; i < anteriores.length; i++) {
+        const v = Number(anteriores[i].get('versao') || 0)
+        if (v > ultimaVersao) ultimaVersao = v
       }
     } catch (_) {}
-    if (!prop) prop = new Record(col)
+    const novaVersao = ultimaVersao + 1
+    prop.set('versao', novaVersao)
+    // `created` é autodate e não sai legível no hook: data própria em texto.
+    prop.set('criado_em', new Date().toISOString())
 
     // ---------- número do orçamento ----------
     //
@@ -432,14 +544,16 @@ routerAdd(
     const numeroPedido = String(body.numero || '').trim()
     const numeroAtual = prop.getString('numero')
 
-    if (numeroPedido && numeroPedido !== numeroAtual) {
+    if (numeroPedido) {
+      // Unicidade agora é por (numero, versao) — ver migration 0073. O código
+      // pode repetir em outra versão, nunca na mesma.
       let ocupado = false
       try {
-        const achados = $app.findRecordsByFilter('crm_propostas', 'numero = {:n}', '', 5, 0, {
+        const achados = $app.findRecordsByFilter('crm_propostas', 'numero = {:n}', '', 20, 0, {
           n: numeroPedido,
         })
         for (let i = 0; i < achados.length; i++) {
-          if (achados[i].id !== prop.id) ocupado = true
+          if (Number(achados[i].get('versao') || 0) === novaVersao) ocupado = true
         }
       } catch (_) {}
       if (ocupado) {
