@@ -24,22 +24,37 @@ export const catalogService = {
   },
 
   /**
-   * Envia imagens novas para o item (soma às existentes).
-   * Devolve o registro atualizado, com os nomes reais que o PocketBase gravou.
+   * Envia imagens novas PRESERVANDO as que já existem.
+   *
+   * TESTADO EM 27/11/2026: mandar só os arquivos novos num FormData SUBSTITUI o
+   * campo inteiro — a foto antiga sumia ao adicionar a segunda. Para manter, é
+   * preciso reenviar o NOME de cada arquivo que fica, junto com os novos.
    */
   async adicionarFotos(id: string, arquivos: File[]): Promise<CatalogItem> {
     if (!arquivos.length) throw new Error('Nenhum arquivo para enviar.')
+    const atual = await pb.collection('catalog_items').getOne<CatalogItem>(id)
+
     const form = new FormData()
+    ;(atual.fotos || []).forEach((nome) => form.append('fotos', nome))
     arquivos.forEach((f) => form.append('fotos', f))
+
     return await pb.collection('catalog_items').update<CatalogItem>(id, form)
   },
 
-  /** Remove UMA imagem do item pelo nome do arquivo. */
+  /**
+   * Remove UMA imagem do item pelo nome do arquivo.
+   *
+   * O prefixo "-" que a documentação sugere NÃO funcionou nesta versão do
+   * PocketBase ("Failed to update record"). O que funciona, testado na API, é
+   * mandar a LISTA FINAL só com os nomes que ficam: lista vazia apaga todas,
+   * lista com um nome mantém aquele.
+   */
   async removerFoto(id: string, arquivo: string): Promise<CatalogItem> {
-    const form = new FormData()
-    // O "-" na frente é como o PocketBase entende "apague este arquivo".
-    form.append('fotos', `-${arquivo}`)
-    return await pb.collection('catalog_items').update<CatalogItem>(id, form)
+    const atual = await pb.collection('catalog_items').getOne<CatalogItem>(id)
+    const restantes = (atual.fotos || []).filter((f) => f !== arquivo)
+    return await pb
+      .collection('catalog_items')
+      .update<CatalogItem>(id, { fotos: restantes } as Partial<CatalogItem>)
   },
 
   async getAll(): Promise<CatalogItem[]> {
