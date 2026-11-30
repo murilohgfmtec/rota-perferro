@@ -143,35 +143,81 @@ export default function OrcamentoEditor() {
       })
       .catch(() => setRevendedores([]))
 
+    /**
+     * O DEFEITO QUE O DONO ENCONTROU (27/11/2026): "se não preencher o vendedor
+     * é o usuário que está fazendo o orçamento, achei que já tinha deixado
+     * claro isso".
+     *
+     * A primeira versão lia `/equipe/usuarios` e esperava os campos `name`,
+     * `email` e `phone`. Só que aquela rota devolve `{ nome, papel }` — sem
+     * e-mail e sem telefone, por decisão de privacidade pensada para o chat do
+     * assistente. Resultado: a comparação `u.papel === 'sales'` dava sempre
+     * falso, a lista chegava vazia e o preenchimento automático NUNCA rodava.
+     * O erro estava silencioso: `catch` engolia tudo e a tela ficava manual.
+     *
+     * Agora leio `/equipe/vendedores`, que devolve exatamente o que o orçamento
+     * precisa (nome, e-mail, telefone) e só de quem pode atender cliente.
+     *
+     * REGRA DO DONO, agora explícita: se ninguém for escolhido, o representante
+     * É O USUÁRIO LOGADO. Isso vale sempre — inclusive para quem não está na
+     * lista de vendedores, porque quem criou o orçamento é quem responde por
+     * ele. O único caso em que não preencho é quando já existe valor no campo
+     * (orçamento reaberto, ou revendedor que trouxe o representante dele).
+     */
     async function carregarVendedores() {
+      const eu = pb.authStore.record as {
+        id?: string
+        name?: string
+        email?: string
+        phone?: string
+      } | null
+
       try {
         const baseUrl = import.meta.env.VITE_POCKETBASE_URL || ''
-        const res = await fetch(`${baseUrl}/backend/v1/equipe/usuarios`, {
+        const res = await fetch(`${baseUrl}/backend/v1/equipe/vendedores`, {
           headers: { Authorization: pb.authStore.token },
         })
-        if (!res.ok) return
-        const corpo = await res.json()
-        const lista = (corpo.usuarios || []).filter(
-          (u: { papel?: string }) => u.papel === 'sales' || u.papel === 'admin',
-        )
-        setVendedores(lista)
+        if (res.ok) {
+          const corpo = await res.json()
+          const lista: Array<{
+            id: string
+            nome: string
+            papel: string
+            papel_nome: string
+            email: string
+            telefone: string
+          }> = corpo.vendedores || []
+          setVendedores(
+            lista.map((v) => ({
+              id: v.id,
+              name: v.nome,
+              role: v.papel,
+              email: v.email,
+              phone: v.telefone,
+            })),
+          )
 
-        // Preenche com o usuário logado, se ele estiver entre os vendedores.
-        const eu = pb.authStore.record as { id?: string; name?: string; email?: string } | null
-        const meuCadastro = lista.find((u: { id: string }) => u.id === eu?.id)
-        const fonte = meuCadastro || null
-        if (fonte) {
-          setRepNome((atual) => atual || fonte.name || '')
-          setRepTelefone((atual) => atual || '')
-          setRepEmail((atual) => atual || fonte.emailPessoal || fonte.email || '')
-          setVendedorEscolhido((atual) => atual || fonte.id)
-        } else if (eu?.name) {
-          // Administrador que não aparece na lista ainda assina o orçamento.
-          setRepNome((atual) => atual || eu.name || '')
-          setRepEmail((atual) => atual || eu.email || '')
+          // Quem está criando: usa o cadastro da lista, que tem os dados
+          // completos; se não estiver nela, cai no registro do login.
+          const meuCadastro = lista.find((v) => v.id === eu?.id)
+          if (meuCadastro) {
+            setRepNome((atual) => atual || meuCadastro.nome || '')
+            setRepTelefone((atual) => atual || meuCadastro.telefone || '')
+            setRepEmail((atual) => atual || meuCadastro.email || '')
+            setVendedorEscolhido((atual) => atual || meuCadastro.id)
+            return
+          }
         }
       } catch {
-        /* sem rede: o campo fica manual, como antes */
+        /* sem rede: ainda preenche com o registro do login abaixo */
+      }
+
+      // Fallback que não depende da rota: o próprio registro logado.
+      if (eu?.name) {
+        setRepNome((atual) => atual || eu.name || '')
+        setRepTelefone((atual) => atual || eu.phone || '')
+        setRepEmail((atual) => atual || eu.email || '')
+        setVendedorEscolhido((atual) => atual || eu.id || '')
       }
     }
     void carregarVendedores()
@@ -266,9 +312,14 @@ export default function OrcamentoEditor() {
       validade: validade || undefined,
       condicoes: condicoes || undefined,
       observacoes: observacoes || undefined,
-      representante_nome: repNome || undefined,
+      // Trava final da regra do dono: orçamento sem representante fica com
+      // QUEM CRIOU. Se a tela não preencheu (rota fora do ar, sessão antiga),
+      // o registro do login cobre — e o PDF nunca sai sem assinatura.
+      representante_nome:
+        repNome || (pb.authStore.record as { name?: string } | null)?.name || undefined,
       representante_telefone: repTelefone || undefined,
-      representante_email: repEmail || undefined,
+      representante_email:
+        repEmail || (pb.authStore.record as { email?: string } | null)?.email || undefined,
     })
     setSalvando(false)
 
