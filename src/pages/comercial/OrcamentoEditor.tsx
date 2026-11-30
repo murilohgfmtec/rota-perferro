@@ -298,6 +298,22 @@ export default function OrcamentoEditor() {
   const [anexosAtuais, setAnexosAtuais] = useState<Array<{ nome: string }>>([])
   const [enviandoAnexo, setEnviandoAnexo] = useState(false)
 
+  // HISTÓRICO DE ORÇAMENTOS da negociação (pedido do dono, 27/11/2026).
+  const [historico, setHistorico] = useState<
+    Array<{
+      id: string
+      numero: string
+      versao: number
+      criado_em: string
+      status: string
+      valor_total: number
+      qtd_itens: number
+      representante: string
+    }>
+  >([])
+  const [carregandoHistorico, setCarregandoHistorico] = useState(true)
+  const [reabrindoId, setReabrindoId] = useState('')
+
   /**
    * CARREGA OS VENDEDORES E JÁ PREENCHE O REPRESENTANTE COM QUEM ESTÁ CRIANDO.
    *
@@ -329,21 +345,6 @@ export default function OrcamentoEditor() {
      * representante, a validade e as condições voltam para o formulário, e o
      * vendedor só gera o PDF de novo. Reabrir não regrava nada — só carrega.
      */
-    const [historico, setHistorico] = useState<
-      Array<{
-        id: string
-        numero: string
-        versao: number
-        criado_em: string
-        status: string
-        valor_total: number
-        qtd_itens: number
-        representante: string
-      }>
-    >([])
-    const [carregandoHistorico, setCarregandoHistorico] = useState(true)
-    const [reabrindoId, setReabrindoId] = useState('')
-
     /**
      * O DEFEITO QUE O DONO ENCONTROU (27/11/2026): "se não preencher o vendedor
      * é o usuário que está fazendo o orçamento, achei que já tinha deixado
