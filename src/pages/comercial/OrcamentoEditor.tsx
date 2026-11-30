@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
 import { crmService, type Revendedor, type DadosOrcamento } from '@/services/crm'
@@ -46,6 +46,182 @@ import { toast } from 'sonner'
  * não procura arquivo para o equipamento: só anexa o que é dele (projeto, 3D).
  */
 
+/**
+ * SELETOR DE ITEM DO CATÁLOGO COM BUSCA.
+ *
+ * PEDIDO DO DONO (27/11/2026): "ao tentar selecionar o equipamento no orçamento,
+ * aparece a lista de equipamentos cadastrados, mas seria bom poder escrever o
+ * nome e pesquisar para ser mais rápido do que procurar um por um na lista".
+ *
+ * Antes o campo era um `Select` do shadcn: abria uma lista com os 97 itens
+ * ativos, em ordem alfabética, e a pessoa rolava até achar. Num catálogo de 97
+ * itens isso é lento e erra fácil — peça parecida escolhida errada.
+ *
+ * Agora: digita e a lista filtra na hora. Busca por NOME, CÓDIGO e TIPO, sem
+ * diferenciar maiúscula nem acento. O código existe porque é assim que o
+ * vendedor conhece a peça no dia a dia ("CP800", "A60") — e a busca por tipo
+ * resolve o caso de "quero ver só as peças".
+ *
+ * Teclado: seta para baixo/cima anda na lista, Enter escolhe, Esc fecha. O
+ * vendedor monta orçamento o dia inteiro; tirar a mão do teclado para usar o
+ * mouse a cada item é o que mais atrasa.
+ */
+function semAcento(txt: string): string {
+  return (txt || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+}
+
+const TIPO_ROTULO: Record<string, string> = {
+  product: 'Produto',
+  part: 'Peça',
+  service: 'Serviço',
+}
+
+interface ItemCatalogo {
+  id: string
+  name: string
+  code: string
+  type: string
+  price: number
+  temFoto: boolean
+}
+
+function SeletorCatalogo({
+  itens,
+  selecionado,
+  onEscolher,
+}: {
+  itens: ItemCatalogo[]
+  selecionado: string
+  onEscolher: (id: string) => void
+}) {
+  const [aberto, setAberto] = useState(false)
+  const [busca, setBusca] = useState('')
+  const [destaque, setDestaque] = useState(0)
+  const caixa = useRef<HTMLDivElement | null>(null)
+
+  const atual = itens.find((c) => c.id === selecionado)
+
+  const filtrados = useMemo(() => {
+    const alvo = semAcento(busca.trim())
+    if (!alvo) return itens
+    return itens.filter((c) => {
+      const nome = semAcento(c.name)
+      const codigo = semAcento(c.code)
+      const tipo = semAcento(TIPO_ROTULO[c.type] || c.type)
+      return nome.includes(alvo) || codigo.includes(alvo) || tipo.includes(alvo)
+    })
+  }, [itens, busca])
+
+  // Fecha ao clicar fora — sem isso, a lista fica aberta por cima dos outros
+  // campos e o vendedor clica no lugar errado.
+  useEffect(() => {
+    if (!aberto) return
+    function fora(e: MouseEvent) {
+      if (caixa.current && !caixa.current.contains(e.target as Node)) setAberto(false)
+    }
+    document.addEventListener('mousedown', fora)
+    return () => document.removeEventListener('mousedown', fora)
+  }, [aberto])
+
+  useEffect(() => {
+    setDestaque(0)
+  }, [busca, aberto])
+
+  const escolher = (c: ItemCatalogo) => {
+    onEscolher(c.id)
+    setAberto(false)
+    setBusca('')
+  }
+
+  return (
+    <div className="relative" ref={caixa}>
+      <button
+        type="button"
+        onClick={() => setAberto((a) => !a)}
+        className="w-full flex items-center justify-between gap-2 bg-slate-900 border border-slate-700 hover:border-slate-600 rounded-md px-2 h-8 text-xs text-left"
+        aria-haspopup="listbox"
+        aria-expanded={aberto}
+      >
+        <span className={atual ? 'text-white truncate' : 'text-slate-500 truncate'}>
+          {atual ? atual.name : 'Buscar item do catálogo...'}
+        </span>
+        <Search className="w-3 h-3 text-slate-500 shrink-0" />
+      </button>
+
+      {aberto && (
+        <div className="absolute z-50 left-0 right-0 mt-1 rounded-md border border-slate-700 bg-slate-950 shadow-xl overflow-hidden">
+          <div className="p-1.5 border-b border-slate-800">
+            <Input
+              autoFocus
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setDestaque((d) => Math.min(d + 1, filtrados.length - 1))
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setDestaque((d) => Math.max(d - 1, 0))
+                } else if (e.key === 'Enter') {
+                  e.preventDefault()
+                  const alvo = filtrados[destaque]
+                  if (alvo) escolher(alvo)
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setAberto(false)
+                }
+              }}
+              placeholder="Digite nome, código ou tipo..."
+              className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+            />
+          </div>
+
+          <div className="max-h-56 overflow-y-auto" role="listbox">
+            {filtrados.length === 0 && (
+              <div className="px-2 py-3 text-[10px] text-slate-500">
+                Nenhum item com “{busca}”. Tente outra palavra, ou escreva a descrição no campo
+                abaixo e o valor à mão.
+              </div>
+            )}
+            {filtrados.map((c, i) => (
+              <button
+                key={c.id}
+                type="button"
+                role="option"
+                aria-selected={c.id === selecionado}
+                onMouseEnter={() => setDestaque(i)}
+                onClick={() => escolher(c)}
+                className={`w-full text-left px-2 py-1.5 border-b border-slate-800 last:border-0 ${
+                  i === destaque ? 'bg-slate-800' : ''
+                } ${c.id === selecionado ? 'text-[#81C64D]' : 'text-slate-200'}`}
+              >
+                <span className="block text-xs truncate">{c.name}</span>
+                <span className="block text-[10px] text-slate-500 truncate">
+                  {[
+                    c.code || null,
+                    TIPO_ROTULO[c.type] || c.type,
+                    c.price ? moeda(c.price) : null,
+                    c.temFoto ? 'com foto' : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <div className="px-2 py-1 border-t border-slate-800 text-[10px] text-slate-500">
+            {filtrados.length} de {itens.length} itens
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface ItemForm {
   chave: string
   catalog_item_id: string
@@ -81,9 +257,7 @@ export default function OrcamentoEditor() {
   const navigate = useNavigate()
 
   const [revendedores, setRevendedores] = useState<Revendedor[]>([])
-  const [catalogo, setCatalogo] = useState<
-    Array<{ id: string; name: string; code: string; type: string; price: number; temFoto: boolean }>
-  >([])
+  const [catalogo, setCatalogo] = useState<ItemCatalogo[]>([])
   const [itens, setItens] = useState<ItemForm[]>([novoItem()])
   const [revendedorId, setRevendedorId] = useState('')
   const [validade, setValidade] = useState(hojeMais(15))
@@ -501,22 +675,11 @@ export default function OrcamentoEditor() {
                   <Label className="text-[10px] text-slate-400">
                     Do catálogo (traz a foto do modelo e o preço)
                   </Label>
-                  <Select
-                    value={it.catalog_item_id}
-                    onValueChange={(v) => escolherDoCatalogo(it.chave, v)}
-                  >
-                    <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-white h-8">
-                      <SelectValue placeholder="Buscar item do catálogo" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {catalogo.map((c) => (
-                        <SelectItem key={c.id} value={c.id}>
-                          {c.name}
-                          {c.temFoto ? ' · com foto' : ''}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <SeletorCatalogo
+                    itens={catalogo}
+                    selecionado={it.catalog_item_id}
+                    onEscolher={(id) => escolherDoCatalogo(it.chave, id)}
+                  />
                 </div>
 
                 <div className="grid grid-cols-12 gap-1.5">
