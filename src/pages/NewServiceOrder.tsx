@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { serviceOrdersService } from '@/services/serviceOrders'
 import { clientsService } from '@/services/clients'
@@ -33,6 +33,173 @@ function readDraftSelection(): string[] {
   } catch {
     return []
   }
+}
+
+/**
+ * SELETOR DE CLIENTE COM BUSCA — pedido do dono (30/11/2026):
+ * "precisa adicionar a pesquisa pelo cliente por nome ao criar uma OS, como foi
+ * feito no orçamento".
+ *
+ * Antes era um `<select>` nativo com os 116 clientes em ordem alfabética: abrir
+ * e rolar até achar. Quem atende no balcão com o cliente na frente não rola
+ * lista — digita o começo do nome.
+ *
+ * Mesmo comportamento do seletor do orçamento:
+ *   - busca sem acento e sem caixa (digitar "tradicao" acha "Tradição");
+ *   - mostra documento junto do nome, porque cliente com nome parecido existe;
+ *   - teclado: setas, Enter e Esc;
+ *   - fecha ao clicar fora.
+ */
+function semAcentoCliente(txt: string): string {
+  return (txt || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+}
+
+interface ClienteBusca {
+  id: string
+  name: string
+  document?: string
+  city?: string
+}
+
+function SeletorCliente({
+  clientes,
+  selecionado,
+  onEscolher,
+}: {
+  clientes: ClienteBusca[]
+  selecionado: string
+  onEscolher: (id: string) => void
+}) {
+  const [aberto, setAberto] = useState(false)
+  const [busca, setBusca] = useState('')
+  const [destaque, setDestaque] = useState(0)
+  const caixa = useRef<HTMLDivElement | null>(null)
+
+  const atual = clientes.find((c) => c.id === selecionado)
+
+  const filtrados = useMemo(() => {
+    const alvo = semAcentoCliente(busca.trim())
+    if (!alvo) return clientes
+    return clientes.filter((c) => {
+      const nome = semAcentoCliente(c.name)
+      const doc = (c.document || '').replace(/\D/g, '')
+      const cidade = semAcentoCliente(c.city || '')
+      const digitos = busca.replace(/\D/g, '')
+      return (
+        nome.includes(alvo) ||
+        cidade.includes(alvo) ||
+        (digitos.length > 2 && doc.includes(digitos))
+      )
+    })
+  }, [clientes, busca])
+
+  useEffect(() => {
+    if (!aberto) return
+    function fora(e: MouseEvent) {
+      if (caixa.current && !caixa.current.contains(e.target as Node)) setAberto(false)
+    }
+    document.addEventListener('mousedown', fora)
+    return () => document.removeEventListener('mousedown', fora)
+  }, [aberto])
+
+  useEffect(() => {
+    setDestaque(0)
+  }, [busca, aberto])
+
+  const escolher = (c: ClienteBusca) => {
+    onEscolher(c.id)
+    setAberto(false)
+    setBusca('')
+  }
+
+  return (
+    <div className="relative" ref={caixa}>
+      <button
+        type="button"
+        onClick={() => setAberto((a) => !a)}
+        className="w-full flex items-center justify-between gap-2 bg-slate-900 border border-slate-700 hover:border-slate-600 rounded-lg px-3 py-2 text-xs text-left"
+        aria-haspopup="listbox"
+        aria-expanded={aberto}
+      >
+        <span className={atual ? 'text-slate-200 truncate' : 'text-slate-500 truncate'}>
+          {atual ? atual.name : 'Selecione um cliente...'}
+        </span>
+        <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+      </button>
+
+      {aberto && (
+        <div className="absolute z-50 left-0 right-0 mt-1 rounded-lg border border-slate-700 bg-slate-950 shadow-xl overflow-hidden">
+          <div className="p-1.5 border-b border-slate-800">
+            <Input
+              autoFocus
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setDestaque((d) => Math.min(d + 1, filtrados.length - 1))
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setDestaque((d) => Math.max(d - 1, 0))
+                } else if (e.key === 'Enter') {
+                  e.preventDefault()
+                  const alvo = filtrados[destaque]
+                  if (alvo) escolher(alvo)
+                } else if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setAberto(false)
+                }
+              }}
+              placeholder="Digite o nome do cliente..."
+              className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+            />
+          </div>
+
+          <div className="max-h-56 overflow-y-auto" role="listbox">
+            {filtrados.length === 0 && (
+              <div className="px-2 py-3 text-[10px] text-slate-500">
+                Nenhum cliente com “{busca}”.{' '}
+                <button
+                  type="button"
+                  onClick={() => setAberto(false)}
+                  className="underline text-slate-400"
+                >
+                  Fechar
+                </button>
+              </div>
+            )}
+            {filtrados.map((c, i) => (
+              <button
+                key={c.id}
+                type="button"
+                role="option"
+                aria-selected={c.id === selecionado}
+                onMouseEnter={() => setDestaque(i)}
+                onClick={() => escolher(c)}
+                className={`w-full text-left px-3 py-2 border-b border-slate-800 last:border-0 ${
+                  i === destaque ? 'bg-slate-800' : ''
+                } ${c.id === selecionado ? 'text-[#81C64D]' : 'text-slate-200'}`}
+              >
+                <span className="block text-xs truncate">{c.name}</span>
+                {(c.document || c.city) && (
+                  <span className="block text-[10px] text-slate-500 truncate">
+                    {[c.document, c.city].filter(Boolean).join(' · ')}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+
+          <div className="px-3 py-1 border-t border-slate-800 text-[10px] text-slate-500">
+            {filtrados.length} de {clientes.length} clientes
+          </div>
+        </div>
+      )}
+    </div>
+  )
 }
 
 export default function NewServiceOrder() {
@@ -355,23 +522,15 @@ export default function NewServiceOrder() {
             <Label className="text-xs text-slate-300">
               Cliente <span className="text-[#81C64D]">*</span>
             </Label>
-            <select
-              required
-              value={clientId}
-              onChange={(e) => {
-                setClientId(e.target.value)
+            <SeletorCliente
+              clientes={clients}
+              selecionado={clientId}
+              onEscolher={(id) => {
+                setClientId(id)
                 setSelectedEquipmentIds([])
                 setEquipmentSearch('')
               }}
-              className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
-            >
-              <option value="">Selecione um cliente...</option>
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            />
           </div>
 
           {/* Seleção Múltipla de Equipamentos com Pesquisa, Chips e Contador */}
