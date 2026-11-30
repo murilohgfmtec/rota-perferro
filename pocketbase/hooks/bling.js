@@ -2349,6 +2349,131 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
   })
 })
 
+/**
+ * CONTAGEM DIRETA NO BLING — sem cache.
+ *
+ * PEDIDO DO DONO (30/11/2026): "verifique no bling, quantos pedidos em aberto
+ * existem?"
+ *
+ * POR QUE NÃO LER O CACHE: o cache guarda também registros de sincronizações
+ * antigas, fora da janela que o `/sincronizar` reabre (30 dias). Esses ficam
+ * com a situação de quando entraram — ou com a situação que o mapa errado
+ * gravou. Contar por eles mistura dado de hoje com dado de duas semanas atrás.
+ *
+ * Esta rota vai ao Bling e pagina até acabar, então o número é o do ERP no
+ * momento da chamada. `limite=100` é o teto aceito por página pelo Bling.
+ *
+ * Custo: 1 requisição por página. Para este volume (dezenas de pedidos) são
+ * poucas. Respeita os 3 req/s com uma pausa entre páginas.
+ */
+routerAdd('GET', '/backend/v1/bling/contagem', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+
+  const BASE = 'https://api.bling.com.br/Api/v3'
+  const segredoToken = $secrets.get('BLING_CLIENT_SECRET') || ''
+  const chaveCripto = $security.sha256(segredoToken).slice(0, 32)
+
+  const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+  let accessToken = ''
+  try {
+    const bruto = cfg.getString('access_token_cifrado') || ''
+    if (bruto) accessToken = $security.decrypt(bruto, chaveCripto)
+  } catch (_) {}
+  if (!accessToken) return e.json(400, { error: 'Bling não autorizado.' })
+
+  const q = e.request.url.query()
+  const dias = Number(q.get('dias') || 180)
+
+  const de = new Date(Date.now() - dias * 86400000).toISOString().slice(0, 10)
+  const ate = new Date().toISOString().slice(0, 10)
+  const cab = { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' }
+
+  const mapa = {
+    6: 'Em aberto',
+    15: 'Em andamento',
+    9: 'Atendido',
+    12: 'Cancelado',
+    18: 'Venda Agenciada',
+    21: 'Em digitação',
+    24: 'Verificado',
+  }
+
+  const contagem = {}
+  const abertos = []
+  let lidos = 0
+  let paginas = 0
+  let falha = ''
+
+  for (let pagina = 1; pagina <= 20; pagina++) {
+    const r = $http.send({
+      url:
+        BASE +
+        '/pedidos/vendas?dataInicial=' +
+        de +
+        '&dataFinal=' +
+        ate +
+        '&limite=100&pagina=' +
+        pagina,
+      method: 'GET',
+      headers: cab,
+      timeout: 30,
+    })
+
+    if (r.statusCode < 200 || r.statusCode >= 300) {
+      falha = 'Bling respondeu ' + r.statusCode + ' na página ' + pagina
+      break
+    }
+    paginas++
+    const arr = (r.json && r.json.data) || []
+    if (!arr.length) break
+
+    for (let i = 0; i < arr.length; i++) {
+      const p = arr[i]
+      lidos++
+      const sid = p.situacao ? Number(p.situacao.id || 0) : 0
+      const valor = p.situacao ? String(p.situacao.valor || '').trim() : ''
+      const numerico = valor !== '' && !isNaN(Number(valor))
+      const nome = numerico ? mapa[Number(valor)] || mapa[sid] || '' : valor || mapa[sid] || ''
+      const chave = nome || 'situacao ' + sid
+
+      contagem[chave] = (contagem[chave] || 0) + 1
+      if (chave === 'Em aberto') {
+        abertos.push({
+          numero: p.numero,
+          data: String(p.data || '').slice(0, 10),
+          cliente: (p.contato && p.contato.nome) || '',
+          documento: (p.contato && p.contato.numeroDocumento) || '',
+          total: Number(p.total || 0),
+        })
+      }
+    }
+
+    if (arr.length < 100) break
+
+    // Respeita 3 req/s da conta inteira.
+    const alvo = Date.now() + 400
+    while (Date.now() < alvo) {
+      /* espera */
+    }
+  }
+
+  abertos.sort(function (a, b) {
+    return (a.numero || 0) - (b.numero || 0)
+  })
+
+  return e.json(200, {
+    periodo: { de: de, ate: ate },
+    pedidos_lidos: lidos,
+    paginas: paginas,
+    contagem: contagem,
+    em_aberto: abertos.length,
+    lista_em_aberto: abertos,
+    falha: falha,
+    consultado_em: new Date().toISOString(),
+  })
+})
+
 routerAdd('GET', '/backend/v1/bling/pedidos', (e) => {
   const userId = e.auth?.id
   if (!userId) return e.unauthorizedError('auth required')
