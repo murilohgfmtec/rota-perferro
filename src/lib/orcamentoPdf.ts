@@ -361,6 +361,38 @@ ${
     : ''
 }
 
+<!-- ==================== FECHO ==================== -->
+<!--
+  PEDIDO DO DONO (27/11/2026): "Coloca 'Atenciosamente' como saudação somente."
+  Ou seja: sem o texto "Olá! Sou fulano, da Perferro..." — só o fecho formal,
+  assinado por quem atende.
+
+  Isso também resolve uma falta que existia: o bloco de ATENDIMENTO fica dentro
+  da seção do parceiro comercial, que só é montada quando há revendedor. Num
+  orçamento interno (sem parceiro) o representante não aparecia em lugar nenhum
+  do PDF. Aqui ele aparece sempre que estiver preenchido, com ou sem parceiro.
+-->
+${
+  d.representante.nome
+    ? `<div style="margin-top:16px;page-break-inside:avoid">
+      <div style="font-size:9.5pt;color:#1a2233">Atenciosamente,</div>
+      <div style="font-size:10.5pt;font-weight:700;color:${AZUL};margin-top:8px">${esc(d.representante.nome)}</div>
+      ${
+        d.representante.telefone || d.representante.email
+          ? `<div style="font-size:8.5pt;color:${CINZA};margin-top:1px">${[
+              d.representante.telefone,
+              d.representante.email,
+            ]
+              .filter(Boolean)
+              .map((x) => esc(x as string))
+              .join(' · ')}</div>`
+          : ''
+      }
+      <div style="font-size:8pt;color:${CINZA};margin-top:1px">Perferro Climatizadores</div>
+    </div>`
+    : ''
+}
+
 ${secaoParceiro}
 
 ${galeria}
