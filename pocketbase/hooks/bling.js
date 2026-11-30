@@ -195,6 +195,16 @@ routerAdd('GET', '/backend/v1/bling/callback', (e) => {
     cfg.set('expira_em', expiraEm)
     cfg.set('autorizado_em', new Date().toISOString())
     cfg.set('ultimo_erro', '')
+    /**
+     * ZERA `renovado_em` — corrigido em 30/11/2026.
+     *
+     * `renovado_em` é o que marca "o banco já está à frente do secret". Ele
+     * ficava com data ANTIGA depois de uma reautorização, o que fazia o hook
+     * achar que o banco era mais novo do que o par recém-autorizado. Zerando
+     * aqui, a autorização nova vira a base limpa e a próxima renovação grava a
+     * marca de novo.
+     */
+    cfg.set('renovado_em', '')
     $app.save(cfg)
 
     // Página de retorno legível: o administrador clicou em "Permitir" e precisa
