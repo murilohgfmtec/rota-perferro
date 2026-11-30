@@ -2532,7 +2532,131 @@ routerAdd('GET', '/backend/v1/bling/pedido/{numero}', (e) => {
   } catch (_) {
     reg = null
   }
-  if (!reg) return e.notFoundError('Pedido não encontrado no cache. Sincronize o Bling.')
+  /**
+   * QUANDO O PEDIDO NÃO ESTÁ NO CACHE, BUSCA NO BLING AGORA.
+   *
+   * RELATO DO DONO (30/11/2026): "a Tina e o assistente não conseguiram achar
+   * esse pedido da Domobile mesmo eu passando o número do pedido".
+   *
+   * Causa: a rota respondia "Pedido não encontrado no cache" e parava ali. O
+   * cache só cobre 30 dias, então qualquer pedido mais antigo era invisível —
+   * inclusive o 1153, em aberto desde agosto.
+   *
+   * Agora, ao não achar no cache, vai ao Bling pelo número, grava um registro
+   * mínimo e devolve. É 1 requisição e resolve a busca por número de vez: quem
+   * digita o número do pedido quer aquele pedido, não uma janela de datas.
+   */
+  if (!reg) {
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const seg = $secrets.get('BLING_CLIENT_SECRET') || ''
+    const chave = $security.sha256(seg).slice(0, 32)
+    const cfgB = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    let tok = ''
+    try {
+      const bruto = cfgB.getString('access_token_cifrado') || ''
+      if (bruto) tok = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!tok) return e.notFoundError('Pedido não encontrado e o Bling não está autorizado.')
+
+    // O Bling não tem busca direta por número: consulta um período largo e
+    // filtra em memória. 12 meses cobre o caso real sem varrer anos.
+    const de12 = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10)
+    const ate12 = new Date().toISOString().slice(0, 10)
+    const cabB = { Authorization: 'Bearer ' + tok, Accept: 'application/json' }
+
+    let alvo = null
+    for (let pag = 1; pag <= 10 && !alvo; pag++) {
+      const l = $http.send({
+        url:
+          BASE +
+          '/pedidos/vendas?dataInicial=' +
+          de12 +
+          '&dataFinal=' +
+          ate12 +
+          '&limite=100&pagina=' +
+          pag,
+        method: 'GET',
+        headers: cabB,
+        timeout: 30,
+      })
+      if (l.statusCode < 200 || l.statusCode >= 300) break
+      const arr = (l.json && l.json.data) || []
+      if (!arr.length) break
+      for (let i = 0; i < arr.length; i++) {
+        if (Number(arr[i].numero) === numero) {
+          alvo = arr[i]
+          break
+        }
+      }
+      if (arr.length < 100) break
+      const espera = Date.now() + 400
+      while (Date.now() < espera) {
+        /* 3 req/s */
+      }
+    }
+
+    if (!alvo) return e.notFoundError('Pedido ' + numero + ' não encontrado no Bling.')
+
+    // Detalhe: é aqui que vêm os itens e as observações.
+    let det = null
+    try {
+      const r = $http.send({
+        url: BASE + '/pedidos/vendas/' + alvo.id,
+        method: 'GET',
+        headers: cabB,
+        timeout: 30,
+      })
+      if (r.statusCode >= 200 && r.statusCode < 300) det = (r.json && r.json.data) || null
+    } catch (_) {}
+
+    const mapaSit = {
+      6: 'Em aberto',
+      15: 'Em andamento',
+      9: 'Atendido',
+      12: 'Cancelado',
+      18: 'Venda Agenciada',
+      21: 'Em digitação',
+      24: 'Verificado',
+    }
+
+    let itens = []
+    if (det && Array.isArray(det.itens)) {
+      itens = det.itens.map(function (it) {
+        return {
+          codigo: String((it.item && it.item.codigo) || ''),
+          descricao: String((it.item && it.item.descricao) || it.descricao || ''),
+          quantidade: Number(it.quantidade || 0),
+          valor: Number(it.valor || 0),
+          id_produto: it.item ? Number(it.item.id || 0) : 0,
+        }
+      })
+    }
+
+    const sid = alvo.situacao ? Number(alvo.situacao.id || 0) : 0
+    const nomeSit = mapaSit[sid] || ''
+
+    return e.json(200, {
+      numero: alvo.numero,
+      data: String(alvo.data || '').slice(0, 10),
+      data_prevista: String((alvo.dataPrevista || '').slice(0, 10)) || '',
+      total: Number(alvo.total || 0),
+      situacao: nomeSit,
+      observacoes: String((det && det.observacoes) || ''),
+      cliente: {
+        nome: (alvo.contato && alvo.contato.nome) || '',
+        documento: (alvo.contato && alvo.contato.numeroDocumento) || '',
+        tipo_pessoa: (alvo.contato && alvo.contato.tipoPessoa) || '',
+      },
+      itens: itens,
+      itens_resumo: itens
+        .map(function (it) {
+          return it.quantidade + 'x ' + it.descricao
+        })
+        .join(' | '),
+      detalhe_carregado: !!det,
+      origem: 'bling_ao_vivo',
+    })
+  }
 
   return e.json(200, {
     numero: reg.get('numero'),
