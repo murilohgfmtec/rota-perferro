@@ -1765,22 +1765,37 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
       }
     })()
 
-    if (doBanco && renovadoEm) {
-      // Já houve renovação: o banco está à frente do secret por definição.
+    /**
+     * REGRA FINAL — corrigido em 30/11/2026 (terceira e definitiva).
+     *
+     * O BANCO MANDA SEMPRE QUE TIVER TOKEN. O secret é SÓ SEMENTE.
+     *
+     * POR QUE CHEGUEI AQUI: a tentativa anterior usava `renovado_em` como
+     * critério ("se já renovou, o banco manda"). Parecia limpo, mas quebrava no
+     * caso mais importante: logo depois de uma AUTORIZAÇÃO NOVA não existe
+     * renovação ainda, então `renovado_em` está vazio — e o código caía no
+     * ramo do secret, usando o BLING_ACCESS_TOKEN ANTIGO e gravando ele por
+     * cima do token recém-autorizado. Resultado: o dono autorizou, o callback
+     * gravou o par novo, e a primeira sincronização já devolveu
+     * `invalid_token`. Cada autorização era destruída pela própria proteção.
+     *
+     * Agora não há critério a interpretar: se o registro tem access token
+     * (callback ou renovação gravaram), ele é usado. O secret só entra quando
+     * o registro está vazio — instalação nova, ou depois de alguém limpar o
+     * registro. Colar token em secret não é mais necessário: o callback grava
+     * sozinho. E, de propósito, o secret NUNCA mais sobrescreve o banco.
+     */
+    if (doBanco) {
       accessToken = doBanco
     } else if (doSecret) {
+      // Semente: só na primeira vez, com o registro vazio.
       accessToken = doSecret
-      if (doSecret !== doBanco) {
-        // Token colado à mão: grava cifrado para a renovação partir dele.
-        try {
-          cfgToken.set('access_token_cifrado', $security.encrypt(doSecret, chaveCripto))
-          cfgToken.set('expira_em', new Date(Date.now() + 21600 * 1000).toISOString())
-          cfgToken.set('ultimo_erro', '')
-          $app.save(cfgToken)
-        } catch (_) {}
-      }
-    } else {
-      accessToken = doBanco
+      try {
+        cfgToken.set('access_token_cifrado', $security.encrypt(doSecret, chaveCripto))
+        cfgToken.set('expira_em', new Date(Date.now() + 21600 * 1000).toISOString())
+        cfgToken.set('ultimo_erro', '')
+        $app.save(cfgToken)
+      } catch (_) {}
     }
 
     /**
@@ -1807,6 +1822,9 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
      *     difere e o banco ainda NÃO foi renovado (caso de token colado à mão
      *     depois de zerar o registro).
      */
+    // Refresh com a MESMA regra do access token: banco manda, secret só semeia
+    // quando o registro está vazio. O Bling troca o refresh a cada renovação,
+    // então qualquer sobrescrita vinda do secret mataria o par bom.
     const refreshSecret = $secrets.get('BLING_REFRESH_TOKEN') || ''
     if (refreshSecret) {
       let refreshBanco = ''
@@ -1814,16 +1832,7 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
         const rb = cfgToken.getString('refresh_token_cifrado') || ''
         if (rb && segredoToken) refreshBanco = $security.decrypt(rb, chaveCripto)
       } catch (_) {}
-      const jaRenovadoRefresh = (() => {
-        try {
-          return !!cfgToken.getString('renovado_em')
-        } catch (_) {
-          return false
-        }
-      })()
-      // Só deixa o secret sobrescrever quando o banco está vazio OU quando o
-      // refresh gravado veio do callback (sem `renovado_em` ainda).
-      if (refreshSecret !== refreshBanco && (!refreshBanco || !jaRenovadoRefresh)) {
+      if (!refreshBanco) {
         try {
           cfgToken.set('refresh_token_cifrado', $security.encrypt(refreshSecret, chaveCripto))
           $app.save(cfgToken)
