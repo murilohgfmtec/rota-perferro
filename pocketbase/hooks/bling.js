@@ -1542,6 +1542,148 @@ routerAdd('GET', '/backend/v1/bling/contatos', (e) => {
   return e.json(200, { total: itens.length, itens: itens })
 })
 
+/**
+ * ─────────────────────────────────────────────────────────────────────────
+ * JOB DIÁRIO — RENOVAR O TOKEN DO BLING SEM NINGUÉM PEDIR
+ * ─────────────────────────────────────────────────────────────────────────
+ *
+ * PEDIDO DO DONO (30/11/2026): "precisa renovar automaticamente usando o
+ * refresh token sem eu precisar ficar dando autorização".
+ *
+ * O QUE ESTAVA ACONTECENDO: a renovação existia, mas só dentro da
+ * sincronização — ou seja, dependia de alguém abrir a tela e clicar. Se
+ * ninguém sincronizasse por alguns dias, o access token vencia e o primeiro
+ * aviso era um erro na cara do usuário.
+ *
+ * COMO RESOLVE: `cronAdd` roda dentro do PocketBase, sem depender de tela nem
+ * de agendador externo. Duas vezes por dia ele faz uma chamada mínima ao Bling
+ * (`/contatos?limite=1`) usando o token vigente. Essa chamada:
+ *   - renova o token se estiver perto de vencer (ou se já houver refresh);
+ *   - custa 1 requisição de 3/s e ~2 de 120.000/dia do limite da conta;
+ *   - deixa o motivo no registro quando falha, em vez de falhar em silêncio.
+ *
+ * POR QUE NÃO SÓ RENOVAR: renovar exige refresh válido, e o Bling TROCA o
+ * refresh a cada uso. Se o refresh morrer (escopo alterado, revogação,
+ * inatividade), não existe caminho por código — só reautorização humana. Nesse
+ * caso o job NÃO esconde: grava `ultimo_erro` dizendo que é preciso reautorizar.
+ *
+ * Horário em UTC: 09h e 21h UTC = 06h e 18h em Brasília — antes do expediente e
+ * no fim da tarde, quando o refresh token de 6h ainda está longe de morrer.
+ */
+cronAdd('bling_token_automatico', '0 9,21 * * *', () => {
+  try {
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const segredoToken = $secrets.get('BLING_CLIENT_SECRET') || ''
+    const clientIdCron = $secrets.get('BLING_CLIENT_ID') || ''
+    if (!segredoToken || !clientIdCron) return
+
+    const chaveCripto = $security.sha256(segredoToken).slice(0, 32)
+    const cfgToken = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', {
+      c: 'bling',
+    })
+
+    // Lê o token do banco (fonte de verdade depois da primeira renovação).
+    let accessToken = ''
+    try {
+      const bruto = cfgToken.getString('access_token_cifrado') || ''
+      if (bruto) accessToken = $security.decrypt(bruto, chaveCripto)
+    } catch (_) {}
+    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+
+    // ── renovação (mesma regra do sincronizar) ──
+    const expiraAtual = cfgToken.getString('expira_em') || ''
+    const vencendo = expiraAtual
+      ? Date.now() > new Date(expiraAtual).getTime() - 10 * 60 * 1000
+      : false
+
+    let refresh = ''
+    try {
+      const brutoR = cfgToken.getString('refresh_token_cifrado') || ''
+      if (brutoR) refresh = $security.decrypt(brutoR, chaveCripto)
+    } catch (_) {}
+
+    if ((vencendo || refresh) && refresh) {
+      const credencial = btoa(clientIdCron + ':' + segredoToken)
+      const ren = $http.send({
+        url: `${BASE}/oauth/token`,
+        method: 'POST',
+        headers: {
+          Authorization: 'Basic ' + credencial,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: '1.0',
+        },
+        body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refresh),
+        timeout: 25,
+      })
+
+      if (ren.statusCode >= 200 && ren.statusCode < 300) {
+        const d = ren.json || {}
+        accessToken = d.access_token || accessToken
+        cfgToken.set('access_token_cifrado', $security.encrypt(accessToken, chaveCripto))
+        if (d.refresh_token) {
+          cfgToken.set('refresh_token_cifrado', $security.encrypt(d.refresh_token, chaveCripto))
+        }
+        cfgToken.set(
+          'expira_em',
+          new Date(Date.now() + (d.expires_in || 3600) * 1000).toISOString(),
+        )
+        cfgToken.set('renovado_em', new Date().toISOString())
+        cfgToken.set('ultimo_erro', '')
+        $app.save(cfgToken)
+      } else {
+        let motivo = ''
+        try {
+          const corpo = ren.json || {}
+          motivo = (corpo.error && corpo.error.description) || corpo.error || ''
+        } catch (_) {}
+        cfgToken.set(
+          'ultimo_erro',
+          'Renovação automática recusada pelo Bling (' +
+            ren.statusCode +
+            '): ' +
+            (motivo || 'sem detalhe') +
+            '. É preciso REAUTORIZAR o Bling.',
+        )
+        $app.save(cfgToken)
+        $app
+          .logger()
+          .error('bling: renovação automática falhou', 'status', ren.statusCode, 'motivo', motivo)
+        return
+      }
+    }
+
+    // ── prova de vida: 1 requisição barata ──
+    // Sem isto, um token revogado continuaria parecendo bom até alguém abrir a
+    // tela. Aqui o erro aparece no registro no mesmo dia.
+    if (accessToken) {
+      const teste = $http.send({
+        url: `${BASE}/contatos?limite=1`,
+        method: 'GET',
+        headers: {
+          Authorization: 'Bearer ' + accessToken,
+          Accept: '1.0',
+        },
+        timeout: 25,
+      })
+      if (teste.statusCode === 401) {
+        cfgToken.set(
+          'ultimo_erro',
+          'O Bling recusou o token na verificação automática (401). É preciso REAUTORIZAR o Bling.',
+        )
+        $app.save(cfgToken)
+      } else if (teste.statusCode >= 200 && teste.statusCode < 300) {
+        // Voltou a funcionar: limpa erro antigo para não assustar sem motivo.
+        if (cfgToken.getString('ultimo_erro')) {
+          cfgToken.set('ultimo_erro', '')
+          $app.save(cfgToken)
+        }
+      }
+    }
+  } catch (err) {
+    $app.logger().error('bling: falha no job de renovação', 'erro', String(err))
+  }
+})
+
 routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
   const BASE = 'https://api.bling.com.br/Api/v3'
   const INTERVALO_MS = 350
@@ -1631,7 +1773,30 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
       accessToken = doBanco
     }
 
-    // Mesma regra para o refresh: se o secret trouxe um novo, ele manda.
+    /**
+     * MESMA REGRA PARA O REFRESH — corrigido em 30/11/2026.
+     *
+     * BUG QUE ISSO RESOLVE (o mais grave de todos, porque se repetia sempre):
+     * o token de acesso tinha a proteção "depois de renovado, o banco manda",
+     * mas o REFRESH não tinha. O código reescrevia o refresh do banco com o
+     * valor do secret SEMPRE que fossem diferentes.
+     *
+     * Como o Bling TROCA o refresh a cada renovação, o ciclo era:
+     *   1. dono autoriza -> banco recebe o par novo (bom);
+     *   2. 1ª renovação -> funciona, banco grava um refresh ainda mais novo;
+     *   3. 2ª chamada -> o secret (velho, morto) difere do banco (bom) e
+     *      SOBRESCREVE o bom pelo velho;
+     *   4. daí em diante "Invalid refresh token", para sempre.
+     *
+     * Era por isso que reautorizar não resolvia: a 2ª sincronização já
+     * quebrava tudo outra vez.
+     *
+     * Regra final, igual à do access token:
+     *   - o BANCO é a fonte de verdade quando já houve renovação (`renovado_em`);
+     *   - o SECRET é só semente: vale quando o banco está vazio, ou quando
+     *     difere e o banco ainda NÃO foi renovado (caso de token colado à mão
+     *     depois de zerar o registro).
+     */
     const refreshSecret = $secrets.get('BLING_REFRESH_TOKEN') || ''
     if (refreshSecret) {
       let refreshBanco = ''
@@ -1639,7 +1804,16 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
         const rb = cfgToken.getString('refresh_token_cifrado') || ''
         if (rb && segredoToken) refreshBanco = $security.decrypt(rb, chaveCripto)
       } catch (_) {}
-      if (refreshSecret !== refreshBanco) {
+      const jaRenovadoRefresh = (() => {
+        try {
+          return !!cfgToken.getString('renovado_em')
+        } catch (_) {
+          return false
+        }
+      })()
+      // Só deixa o secret sobrescrever quando o banco está vazio OU quando o
+      // refresh gravado veio do callback (sem `renovado_em` ainda).
+      if (refreshSecret !== refreshBanco && (!refreshBanco || !jaRenovadoRefresh)) {
         try {
           cfgToken.set('refresh_token_cifrado', $security.encrypt(refreshSecret, chaveCripto))
           $app.save(cfgToken)
