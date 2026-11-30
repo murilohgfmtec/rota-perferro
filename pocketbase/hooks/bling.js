@@ -1580,6 +1580,120 @@ routerAdd('GET', '/backend/v1/bling/contatos', (e) => {
  * Horário em UTC: 09h e 21h UTC = 06h e 18h em Brasília — antes do expediente e
  * no fim da tarde, quando o refresh token de 6h ainda está longe de morrer.
  */
+/**
+ * SINCRONIZAÇÃO DIÁRIA DO CACHE DE PEDIDOS — 30/11/2026.
+ *
+ * O cache só atualizava quando alguém abria a tela e clicava, ou quando o
+ * assistente consultava. Fim de semana e feriado passavam sem sincronizar, e a
+ * segunda-feira começava com retrato de sexta — foi assim que a Tina respondeu
+ * com situação de dias atrás.
+ *
+ * Aqui o cache se mantém por conta própria: 30 dias de pedidos, mais recentes
+ * primeiro, a cada 15 minutos (`/pedidos/vendas` é 1 requisição, não 1 por
+ * pedido). Custo: 96 req/dia de um teto de 120.000.
+ *
+ * Por que 15 minutos e não 1: a situação de um pedido não muda a cada minuto, e
+ * 15 min é bem abaixo do tempo em que alguém decide algo errado com dado velho.
+ */
+cronAdd('bling_pedidos_sync', '*/15 * * * *', () => {
+  try {
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const segredoToken = $secrets.get('BLING_CLIENT_SECRET') || ''
+    if (!segredoToken) return
+
+    const chaveCripto = $security.sha256(segredoToken).slice(0, 32)
+    const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+
+    let accessToken = ''
+    try {
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) accessToken = $security.decrypt(bruto, chaveCripto)
+    } catch (_) {}
+
+    // Sem token no banco, não inventa: o job de renovação cuida disso.
+    if (!accessToken) return
+
+    const de = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)
+    const ate = new Date().toISOString().slice(0, 10)
+
+    const resp = $http.send({
+      url:
+        BASE +
+        '/pedidos/vendas?dataInicial=' +
+        de +
+        '&dataFinal=' +
+        ate +
+        '&limite=15&pagina=1&ordem=desc',
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+      timeout: 30,
+    })
+
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      // 401 aqui significa token revogado: registra para não passar em branco.
+      if (resp.statusCode === 401) {
+        cfg.set('ultimo_erro', 'Sincronização automática recebeu 401 do Bling. Reautorize.')
+        $app.save(cfg)
+      }
+      return
+    }
+
+    const arr = (resp.json && resp.json.data) || []
+    const col = $app.findCollectionByNameOrId('bling_pedidos')
+    const mapa = {
+      6: 'Em aberto',
+      15: 'Em andamento',
+      9: 'Atendido',
+      12: 'Cancelado',
+      18: 'Venda Agenciada',
+      21: 'Em digitação',
+      24: 'Verificado',
+    }
+
+    for (let i = 0; i < arr.length; i++) {
+      const p = arr[i]
+      let reg = null
+      try {
+        reg = $app.findFirstRecordByFilter('bling_pedidos', 'bling_id = {:id}', { id: p.id })
+      } catch (_) {
+        reg = null
+      }
+      if (!reg) reg = new Record(col)
+
+      reg.set('bling_id', p.id)
+      reg.set('numero', p.numero || 0)
+      reg.set('data', String(p.data || ''))
+      reg.set('total', Number(p.total || 0))
+      if (p.situacao) {
+        const sid = Number(p.situacao.id || 0)
+        const valor = String(p.situacao.valor || '').trim()
+        const numerico = valor !== '' && !isNaN(Number(valor))
+        const nome = numerico ? mapa[Number(valor)] || mapa[sid] || '' : valor || mapa[sid] || ''
+        reg.set('situacao_id', sid)
+        if (nome) {
+          reg.set('situacao', nome)
+          reg.set('situacao_nome', nome)
+        }
+      }
+      if (p.contato) {
+        reg.set('contato_id', Number(p.contato.id || 0))
+        reg.set('contato_nome', String(p.contato.nome || ''))
+        reg.set('contato_documento', String(p.contato.numeroDocumento || ''))
+      }
+      reg.set('sincronizado_em', new Date().toISOString())
+      try {
+        $app.save(reg)
+      } catch (_) {}
+    }
+
+    cfg.set('ultima_sincronizacao', new Date().toISOString())
+    cfg.set('ultimo_erro', '')
+    $app.save(cfg)
+  } catch (err) {
+    $app.logger().error('bling: falha no sync automático de pedidos', 'erro', String(err))
+  }
+})
+
 cronAdd('bling_token_automatico', '0 9,21 * * *', () => {
   try {
     const BASE = 'https://api.bling.com.br/Api/v3'
@@ -2092,17 +2206,32 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
        * Resolvendo no próprio sync, o nome fica correto sempre e a rota
        * `/situacoes` passa a ser só conferência.
        */
+      /**
+       * MAPA OFICIAL DAS SITUAÇÕES — corrigido em 30/11/2026.
+       *
+       * O mapa anterior estava INVENTADO e errado em quatro posições:
+       *   6  era "Em digitação" -> é "Em aberto"
+       *   15 era "Em aberto"    -> é "Em andamento"
+       *   18 era "Em andamento" -> é "Venda Agenciada"
+       *   24 era "Finalizado"   -> é "Verificado"
+       *
+       * Consequência real: o sistema classificava pedido "Em aberto" como
+       * "Em digitação" e vice-versa. Foi o que fez a Tina responder que havia
+       * 5 pedidos em digitação e 6 em aberto, quando a divisão real é 3 e 11.
+       *
+       * Fonte: `POST /backend/v1/bling/situacoes` (rota que consulta
+       * `/situacoes/modulos/98310` no Bling). NÃO alterar de memória — se
+       * mudar, conferir por lá. 'Acerto' e 'Atendido sem comissão' também
+       * existem na conta, mas não têm id fixo previsível.
+       */
       const mapaSituacoes = {
-        1: 'Em aberto',
-        2: 'Em andamento',
-        3: 'Em digitação',
-        6: 'Em digitação',
+        6: 'Em aberto',
+        15: 'Em andamento',
         9: 'Atendido',
         12: 'Cancelado',
-        15: 'Em aberto',
-        18: 'Em andamento',
+        18: 'Venda Agenciada',
         21: 'Em digitação',
-        24: 'Finalizado',
+        24: 'Verificado',
       }
       // O `valor` do Bling às vezes vem com o ID em texto ("1", "3"), não com
       // o nome. Foi o que aconteceu: pedido 1208 ficou com situacao_nome "1".

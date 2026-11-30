@@ -127,7 +127,42 @@ routerAdd(
           reg.set('total', Number(p.total || 0))
           if (p.situacao) {
             reg.set('situacao_id', Number(p.situacao.id || 0))
-            reg.set('situacao', String(p.situacao.valor || ''))
+            /**
+             * NOME DA SITUAÇÃO — corrigido em 30/11/2026.
+             *
+             * A listagem do Bling manda `situacao: {id: 6}` SEM `valor`. O
+             * código gravava `String(p.situacao.valor || '')` = string vazia,
+             * APAGANDO o nome correto que o `/sincronizar` já tinha gravado.
+             *
+             * Era essa a origem do "cache errado e desatualizado" que a Tina
+             * via: a cada consulta do assistente ao Bling, os nomes de situação
+             * viravam vazio ou número, e o filtro por "Em aberto" parava de
+             * achar pedidos que existiam.
+             *
+             * Regras agora:
+             *   - `valor` numérico ou vazio -> resolve pelo mapa oficial;
+             *   - nome desconhecido com mapa não resolvido -> não sobrescreve.
+             */
+            const mapaAssist = {
+              6: 'Em aberto',
+              15: 'Em andamento',
+              9: 'Atendido',
+              12: 'Cancelado',
+              18: 'Venda Agenciada',
+              21: 'Em digitação',
+              24: 'Verificado',
+            }
+            const sidAssist = Number(p.situacao.id || 0)
+            const valorAssist = String(p.situacao.valor || '').trim()
+            const valorNumerico = valorAssist !== '' && !isNaN(Number(valorAssist))
+            const nomeAssist = valorNumerico
+              ? mapaAssist[Number(valorAssist)] || mapaAssist[sidAssist] || ''
+              : valorAssist || mapaAssist[sidAssist] || ''
+
+            if (nomeAssist) {
+              reg.set('situacao', nomeAssist)
+              reg.set('situacao_nome', nomeAssist)
+            }
           }
           if (p.contato) {
             reg.set('contato_id', Number(p.contato.id || 0))
@@ -234,10 +269,40 @@ routerAdd(
             const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
             ultima = cfg.getString('ultima_sincronizacao')
           } catch (_) {}
-          const velho = !ultima || Date.now() - new Date(ultima).getTime() > 10 * 60 * 1000
+          /**
+           * SEMPRE ATUALIZA ANTES DE LISTAR — mudado em 30/11/2026.
+           *
+           * Antes havia um TTL de 10 minutos: dentro dessa janela o assistente
+           * respondia do CACHE, sem tocar no Bling. O dono relatou (30/11) que a
+           * Tina "está carregando dados de cache que estão errados e
+           * desatualizados" — e era exatamente isto.
+           *
+           * Custo de mudar a regra: 1 requisição ao Bling por mensagem que fale
+           * de pedido. O limite da conta é 3/s e 120.000/dia; numa conversa de
+           * 100 mensagens isso é 0,1% do teto. O custo de NÃO mudar: decisão de
+           * negócio tomada sobre pedido que já mudou de situação.
+           *
+           * `velho` fica true sempre de propósito. Se um dia o limite do Bling
+           * apertar, é esta linha que volta a ter um TTL — conscientemente.
+           */
+          const velho = true
+          void ultima
 
           if (velho) {
-            const de = new Date(Date.now() - 60 * 86400000).toISOString().slice(0, 10)
+            /**
+             * A JANELA VAI PARA 30 DIAS, MAIS RECENTES PRIMEIRO — 30/11/2026.
+             *
+             * Duas correções:
+             *
+             * 1) JANELA DE 60 DIAS COM `limite=15` trazia os pedidos MAIS
+             *    ANTIGOS do período — justamente os já atendidos — e deixava de
+             *    fora os da semana. A janela de 30 dias cobre o ciclo comercial
+             *    real e cabe nas 15 vagas.
+             *
+             * 2) `ordem=desc` no pedido à API faz o Bling devolver do mais novo
+             *    para o mais velho. Sem ele, o assistente via o passado.
+             */
+            const de = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)
             const ate = new Date().toISOString().slice(0, 10)
             const lista = $http.send({
               url:
@@ -246,7 +311,7 @@ routerAdd(
                 de +
                 '&dataFinal=' +
                 ate +
-                '&limite=15&pagina=1',
+                '&limite=15&pagina=1&ordem=desc',
               method: 'GET',
               headers: cab,
               timeout: 30,
@@ -261,7 +326,10 @@ routerAdd(
                 cfg.set('ultima_sincronizacao', new Date().toISOString())
                 $app.save(cfg)
               } catch (_) {}
-              avisoSync = 'Lista de pedidos atualizada do Bling.'
+              avisoSync =
+                'Lista de pedidos atualizada do Bling agora (' +
+                new Date().toLocaleString('pt-BR') +
+                '). Não há dado de cache anterior nesta resposta.'
             }
           }
         }
