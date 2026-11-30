@@ -237,16 +237,55 @@ routerAdd(
 
           // Falta o pedido (ou só o detalhe).
           if (!reg) {
-            const lista = $http.send({
-              url: API + '/pedidos/vendas?numero=' + numero + '&limite=1',
-              method: 'GET',
-              headers: cab,
-              timeout: 25,
-            })
-            if (lista.statusCode < 200 || lista.statusCode >= 300) continue
-            const itensLista = (lista.json && lista.json.data) || []
-            if (!itensLista.length) continue
-            const p = itensLista[0]
+            /**
+             * BUSCA POR NÚMERO NO BLING — corrigido em 30/11/2026.
+             *
+             * ESTE ERRO É A RAIZ DO "a Tina não acha o pedido mesmo eu passando
+             * o número". O código chamava:
+             *     /pedidos/vendas?numero=1153&limite=1
+             * e o Bling IGNORA o parâmetro `numero` nessa rota — devolve uma
+             * lista qualquer, sem o pedido. Como a resposta era 200, o código
+             * seguia, não achava nada e o assistente concluía "não existe".
+             *
+             * O caminho certo (o mesmo da rota /bling/pedido/{numero}): listar
+             * por PERÍODO e filtrar o número em memória. 12 meses cobre
+             * qualquer pedido que alguém vá citar; 100 por página.
+             */
+            const de12 = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10)
+            const ate12 = new Date().toISOString().slice(0, 10)
+
+            let p = null
+            for (let pag = 1; pag <= 10 && !p; pag++) {
+              const lista = $http.send({
+                url:
+                  API +
+                  '/pedidos/vendas?dataInicial=' +
+                  de12 +
+                  '&dataFinal=' +
+                  ate12 +
+                  '&limite=100&pagina=' +
+                  pag,
+                method: 'GET',
+                headers: cab,
+                timeout: 30,
+              })
+              if (lista.statusCode < 200 || lista.statusCode >= 300) break
+              const itensLista = (lista.json && lista.json.data) || []
+              if (!itensLista.length) break
+              for (let k = 0; k < itensLista.length; k++) {
+                if (Number(itensLista[k].numero) === numero) {
+                  p = itensLista[k]
+                  break
+                }
+              }
+              if (itensLista.length < 100) break
+              const espera = Date.now() + 400 // respeita 3 req/s
+              while (Date.now() < espera) {
+                /* espera */
+              }
+            }
+
+            if (!p) continue
             const det = buscarDetalhe(p.id)
             gravar(p, det)
             sincronizados++
