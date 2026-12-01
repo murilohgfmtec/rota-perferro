@@ -420,11 +420,43 @@ routerAdd('POST', '/backend/v1/bling/sincronizar-contatos', (e) => {
 
   const col = $app.findCollectionByNameOrId('bling_contatos')
 
+  /**
+   * NORMALIZADOR — precisa ficar DENTRO do callback.
+   *
+   * No JSVM os callbacks rodam em outro escopo: uma função no topo do arquivo
+   * não é enxergada aqui dentro ("Hook scoping error"). Já custou caro neste
+   * projeto.
+   *
+   * Também não uso `.normalize()` de propósito: em alguns runtimes do JSVM ele
+   * não vem completo. A tabela abaixo cobre o português que aparece nos nomes
+   * de cliente: acentos do dia a dia, cedilha e os casos de "ç" e "ã".
+   */
+  const normalizar = function (texto) {
+    let s = String(texto || '').toLowerCase()
+    const de = 'áàâãäéèêëíìîïóòôõöúùûüçñ'
+    const para = 'aaaaaeeeeiiiiooooouuuucn'
+    let saida = ''
+    for (let i = 0; i < s.length; i++) {
+      const ch = s.charAt(i)
+      const pos = de.indexOf(ch)
+      saida += pos >= 0 ? para.charAt(pos) : ch
+    }
+    // Colapsa espaços múltiplos: "LTDA  ME" e "LTDA ME" precisam casar.
+    return saida.replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '')
+  }
+
   for (let pag = 1; pag <= paginas; pag++) {
     let lista = null
     try {
       const r = $http.send({
-        url: BASE + '/contatos?limite=' + porPagina + '&pagina=' + pag + '&criterio=7',
+        // `criterio` REMOVIDO — corrigido em 01/12/2026.
+        //
+        // O código mandava criterio=7, que NÃO EXISTE: a documentação aceita
+        // apenas 1 (Todos), 2 (Excluídos) e 3 (Último). Um valor inválido é
+        // ignorado por sorte na maioria das vezes, mas quando o Bling valida,
+        // a página volta vazia ou com erro — e a sincronização "termina com
+        // sucesso" sem ter lido nada. Sem o parâmetro, o padrão é todos.
+        url: BASE + '/contatos?limite=' + porPagina + '&pagina=' + pag,
         method: 'GET',
         headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
         timeout: 30,
@@ -483,6 +515,26 @@ routerAdd('POST', '/backend/v1/bling/sincronizar-contatos', (e) => {
       reg.set('bling_id', String(c.id))
       reg.set('id_bling', Number(c.id))
       reg.set('nome', String(c.nome || ''))
+      /**
+       * FANTASIA — corrigido em 01/12/2026.
+       *
+       * A API do Bling devolve `fantasia` no contato (confirmado no openapi) e
+       * o `pesquisa` dele busca por ela. Este laço nunca leu o campo, então
+       * cliente cadastrado pela fantasia simplesmente não aparecia na busca do
+       * Rota — foi o que o dono relatou ao pedir a pesquisa por razão social.
+       */
+      reg.set('fantasia', String(c.fantasia || ''))
+      /**
+       * Nome normalizado para busca: sem acento e minúsculo.
+       *
+       * Por que aqui e não na consulta: normalizar 2.000 contatos a cada busca
+       * é caro e some no SQLite (que não dobra acento sozinho). Gravando no
+       * sincronizar, a busca vira um `~` simples.
+       */
+      try {
+        const semAcento = String(c.nome || '') + ' ' + String(c.fantasia || '')
+        reg.set('nome_busca', normalizar(semAcento))
+      } catch (_) {}
       reg.set('numero_documento', String(c.numeroDocumento || ''))
       reg.set('tipo_pessoa', String(c.tipoPessoa || c.tipo || ''))
       reg.set('email', String(c.email || ''))
@@ -1444,6 +1496,21 @@ routerAdd('GET', '/backend/v1/bling/contatos', (e) => {
   const userId = e.auth?.id
   if (!userId) return e.unauthorizedError('auth required')
 
+  // Normalizador DENTRO do callback (função no topo do arquivo não é enxergada
+  // no JSVM: "Hook scoping error"). Igual ao usado na sincronização.
+  const normalizarTexto = function (texto) {
+    let s = String(texto || '').toLowerCase()
+    const de = 'áàâãäéèêëíìîïóòôõöúùûüçñ'
+    const para = 'aaaaaeeeeiiiiooooouuuucn'
+    let saida = ''
+    for (let i = 0; i < s.length; i++) {
+      const ch = s.charAt(i)
+      const pos = de.indexOf(ch)
+      saida += pos >= 0 ? para.charAt(pos) : ch
+    }
+    return saida.replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '')
+  }
+
   const q = e.request.url.query()
   const busca = String(q.get('busca') || '').trim()
   const documento = String(q.get('documento') || '').trim()
@@ -1491,6 +1558,7 @@ routerAdd('GET', '/backend/v1/bling/contatos', (e) => {
           id: r.id,
           bling_id: r.getString('bling_id'),
           nome: r.getString('nome'),
+          fantasia: r.getString('fantasia'),
           documento: r.getString('numero_documento'),
           tipo_pessoa: r.getString('tipo_pessoa'),
           email: r.getString('email'),
@@ -1510,8 +1578,23 @@ routerAdd('GET', '/backend/v1/bling/contatos', (e) => {
       }),
     })
   } else if (busca) {
-    filtro += ' && nome ~ {:nome}'
-    params.nome = busca
+    /**
+     * BUSCA POR NOME E POR FANTASIA — corrigido em 01/12/2026.
+     *
+     * Antes filtrava só em `nome`. Quem cadastra o cliente pela fantasia no
+     * Bling ("Supermercado Tradição") mas tem razão social diferente
+     * ("COMERCIO DE ALIMENTOS TRADICAO LTDA") não era encontrado — e o dono
+     * pesquisa pela razão social, então os dois campos precisam ser buscados.
+     *
+     * `nome_busca` guarda os dois nomes já sem acento e em minúsculo (gravado
+     * na sincronização). Normalizar o termo aqui é o que faz "tradicao" casar
+     * com "TRADIÇÃO" — o `~` do PocketBase ignora maiúscula, mas não acento.
+     */
+    const termo = normalizarTexto(busca)
+    if (termo) {
+      filtro += ' && nome_busca ~ {:busca}'
+      params.busca = termo
+    }
   }
   if (somenteClientes) {
     filtro += ' && cliente = true'
@@ -1531,6 +1614,7 @@ routerAdd('GET', '/backend/v1/bling/contatos', (e) => {
       id: r.id,
       bling_id: r.getString('bling_id'),
       nome: r.getString('nome'),
+      fantasia: r.getString('fantasia'),
       documento: r.getString('numero_documento'),
       tipo_pessoa: r.getString('tipo_pessoa'),
       email: r.getString('email'),
