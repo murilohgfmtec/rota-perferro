@@ -1634,7 +1634,97 @@ routerAdd('GET', '/backend/v1/bling/contatos', (e) => {
         }
       }),
     })
-  } else if (busca) {
+  }
+
+  /**
+   * BUSCA AO VIVO NO BLING — adicionada em 01/12/2026.
+   *
+   * POR QUE: o cache tem 1.559 contatos, mas o Bling pode ter mais (a
+   * sincronização percorre páginas e depende de token bom). Procurar "Braço
+   * Forte" e "Reis" no cache devolveu zero, e zero no cache NÃO prova que o
+   * cliente não existe no Bling — prova só que ele não foi sincronizado.
+   *
+   * `ao_vivo=1` usa o parâmetro `pesquisa` do Bling, que busca em nome,
+   * fantasia, CPF/CNPJ, e-mail e código. É o único jeito de responder "existe
+   * esse cliente lá?" com segurança.
+   */
+  if (String(q.get('ao_vivo') || '') === '1' && busca) {
+    // Esta rota trabalha com o cache e não carregava token: carrega aqui, do
+    // mesmo lugar que as outras (banco cifrado, com o secret só como semente).
+    const chaveVivo = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredoVivo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    let accessTokenVivo = ''
+    try {
+      const cfgVivo = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+      if (cfgVivo && segredoVivo) {
+        const brutoVivo = cfgVivo.getString('access_token_cifrado') || ''
+        if (brutoVivo) accessTokenVivo = $security.decrypt(brutoVivo, chaveVivo)
+      }
+    } catch (_) {}
+    if (!accessTokenVivo) accessTokenVivo = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!accessTokenVivo) {
+      return e.json(400, { error: 'Bling sem token: o administrador precisa autorizar.' })
+    }
+    const cabVivo = { Authorization: 'Bearer ' + accessTokenVivo, Accept: 'application/json' }
+    let achados = []
+    let statusVivo = 0
+    let erroVivo = ''
+    try {
+      const r = $http.send({
+        url:
+          'https://api.bling.com.br/Api/v3/contatos?pesquisa=' +
+          encodeURIComponent(busca) +
+          '&limite=30',
+        method: 'GET',
+        headers: cabVivo,
+        timeout: 30,
+      })
+      statusVivo = r.statusCode
+      if (r.statusCode >= 200 && r.statusCode < 300 && r.json) {
+        achados = r.json.data || []
+      } else {
+        let corpo = ''
+        try {
+          corpo = typeof r.body === 'string' ? r.body : JSON.stringify(r.body || {})
+        } catch (_) {}
+        erroVivo = 'status ' + r.statusCode + ' ' + String(corpo).slice(0, 200)
+      }
+    } catch (erro) {
+      erroVivo = String(erro)
+    }
+
+    // Marca quem já está no cache do Rota, para não cadastrar de novo.
+    const saidaVivo = []
+    for (let i = 0; i < achados.length; i++) {
+      const c = achados[i] || {}
+      let noCache = false
+      try {
+        const existente = $app.findFirstRecordByFilter('bling_contatos', 'bling_id = {:id}', {
+          id: String(c.id || ''),
+        })
+        noCache = !!existente
+      } catch (_) {}
+      saidaVivo.push({
+        bling_id: String(c.id || ''),
+        nome: String(c.nome || ''),
+        documento: String(c.numeroDocumento || ''),
+        tipo_pessoa: String(c.tipo || ''),
+        telefone: String(c.telefone || c.celular || ''),
+        email: String(c.email || ''),
+        ja_no_cache: noCache,
+      })
+    }
+    return e.json(200, {
+      ao_vivo: true,
+      termo: busca,
+      status_bling: statusVivo,
+      erro: erroVivo,
+      total: saidaVivo.length,
+      itens: saidaVivo,
+    })
+  }
+
+  if (busca) {
     /**
      * BUSCA POR NOME E POR FANTASIA — corrigido em 01/12/2026.
      *
