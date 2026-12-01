@@ -22,13 +22,15 @@
  * ACESSO: só admin lê e escreve. O hook grava com `$app` (superusuário), então
  * a regra vale para a API, que é por onde a tela e o assistente chegam.
  *
- * LIÇÃO DO 0070 APLICADA (e uma tentativa perdida para aprendê-la): o validador
- * de migrations do Skip lê as chamadas `findCollectionByNameOrId('x')` como
- * DEPENDÊNCIA e as avalia na ordem em que aparecem no arquivo. Consultar antes
- * de criar — mesmo dentro de try/catch — faz a validação falhar com
+ * LIÇÃO DO 0070 APLICADA (e duas tentativas perdidas para aprendê-la): o
+ * validador de migrations do Skip lê as buscas de coleção por NOME como
+ * DEPENDÊNCIA, na ordem em que aparecem no arquivo — e lê o ARQUIVO INTEIRO,
+ * incluindo comentários e inclusive nomes entre aspas aqui dentro. Consultar
+ * antes de criar, mesmo dentro de try/catch, faz a validação falhar com
  * "referenced collection does not exist at this point", porque o validador não
  * entende o try/catch. Por isso aqui: CRIAR e salvar primeiro, consultar
- * depois, exatamente como no 0070.
+ * depois, exatamente como no 0070. E nenhum nome de coleção citado em
+ * comentário neste arquivo.
  */
 migrate(
   (app) => {
