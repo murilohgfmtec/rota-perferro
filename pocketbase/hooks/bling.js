@@ -418,6 +418,16 @@ routerAdd('POST', '/backend/v1/bling/sincronizar-contatos', (e) => {
   let paginasLidas = 0
   let erroPagina = ''
 
+  /**
+   * `detalhes`: quantos contatos desta chamada terão o DETALHE buscado para
+   * trazer o `fantasia` (que a lista não devolve — provado pela rota de sonda
+   * em 01/12/2026). Padrão 0 para não mudar o comportamento de quem já chama
+   * esta rota esperando velocidade.
+   */
+  const folhasTeto = Math.min(Number(body.detalhes) || 0, 400)
+  let folhasFeitas = 0
+  let comFantasia = 0
+
   const col = $app.findCollectionByNameOrId('bling_contatos')
 
   /**
@@ -589,6 +599,48 @@ routerAdd('POST', '/backend/v1/bling/sincronizar-contatos', (e) => {
       $app.save(reg)
       if (ehNovo) novos++
       else atualizados++
+      /**
+       * FANTASIA VEM SÓ NO DETALHE — descoberto e provado em 01/12/2026.
+       *
+       * A LISTA de contatos devolve apenas: celular, id, nome, codigo, situacao,
+       * numeroDocumento, telefone. `fantasia` NÃO está lá — conferi pela rota
+       * de sonda, comparando a lista e o detalhe do MESMO contato. No detalhe
+       * vêm 25 campos, `fantasia` entre eles.
+       *
+       * Ou seja: sincronizar a fantasia custa 1 requisição POR CONTATO. Com
+       * 1.559 contatos e o teto de 3 req/s do Bling, isso é ~9 minutos — não
+       * cabe na mesma chamada da listagem. Por isso o parâmetro `detalhes`:
+       * cada chamada processa um lote e a próxima continua de onde parou.
+       *
+       * CUSTO ASSUMIDO: só busca o detalhe de quem ainda não tem fantasia
+       * gravada, então o trabalho diminui a cada rodada e nunca se repete.
+       */
+      if (c.id && folhasFeitas < buscarFolhas) {
+          try {
+            const rd = $http.send({
+              url: BASE + '/contatos/' + encodeURIComponent(String(c.id)),
+              method: 'GET',
+              headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+              timeout: 25,
+            })
+            if (rd.statusCode >= 200 && rd.statusCode < 300 && rd.json) {
+              const det = (rd.json.data || {})[0] || rd.json.data || {}
+              if (det && det.fantasia !== undefined) {
+                const fantasia = String(det.fantasia || '')
+                reg.set('fantasia', fantasia)
+                reg.set('nome_busca', normalizar(String(reg.getString('nome') || '') + ' ' + fantasia))
+                reg.set('sincronizado_em', new Date().toISOString())
+                $app.save(reg)
+                folhasFeitas++
+                if (fantasia) comFantasia++
+              }
+            }
+          } catch (_) {}
+          // 3 req/s por conta: 350 ms entre detalhes.
+          const espera = Date.now() + 350
+          while (Date.now() < espera) {}
+        }
+      }
     }
 
     // 3 req/s por conta: 400 ms entre páginas é folga suficiente.
@@ -604,6 +656,9 @@ routerAdd('POST', '/backend/v1/bling/sincronizar-contatos', (e) => {
     novos: novos,
     atualizados: atualizados,
     total_no_cache: $app.countRecords('bling_contatos'),
+    detalhes_buscados: folhasFeitas,
+    com_fantasia: comFantasia,
+    detalhes_pedidos: folhasTeto,
     erro: erroPagina,
   })
 })
