@@ -615,31 +615,33 @@ routerAdd('POST', '/backend/v1/bling/sincronizar-contatos', (e) => {
        * CUSTO ASSUMIDO: só busca o detalhe de quem ainda não tem fantasia
        * gravada, então o trabalho diminui a cada rodada e nunca se repete.
        */
-      if (c.id && folhasFeitas < buscarFolhas) {
-          try {
-            const rd = $http.send({
-              url: BASE + '/contatos/' + encodeURIComponent(String(c.id)),
-              method: 'GET',
-              headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
-              timeout: 25,
-            })
-            if (rd.statusCode >= 200 && rd.statusCode < 300 && rd.json) {
-              const det = (rd.json.data || {})[0] || rd.json.data || {}
-              if (det && det.fantasia !== undefined) {
-                const fantasia = String(det.fantasia || '')
-                reg.set('fantasia', fantasia)
-                reg.set('nome_busca', normalizar(String(reg.getString('nome') || '') + ' ' + fantasia))
-                reg.set('sincronizado_em', new Date().toISOString())
-                $app.save(reg)
-                folhasFeitas++
-                if (fantasia) comFantasia++
-              }
+      if (c.id && folhasFeitas < folhasTeto) {
+        try {
+          const rd = $http.send({
+            url: BASE + '/contatos/' + encodeURIComponent(String(c.id)),
+            method: 'GET',
+            headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+            timeout: 25,
+          })
+          if (rd.statusCode >= 200 && rd.statusCode < 300 && rd.json) {
+            const det = (rd.json.data || {})[0] || rd.json.data || {}
+            if (det && det.fantasia !== undefined) {
+              const fantasia = String(det.fantasia || '')
+              reg.set('fantasia', fantasia)
+              reg.set(
+                'nome_busca',
+                normalizar(String(reg.getString('nome') || '') + ' ' + fantasia),
+              )
+              reg.set('sincronizado_em', new Date().toISOString())
+              $app.save(reg)
+              folhasFeitas++
+              if (fantasia) comFantasia++
             }
-          } catch (_) {}
-          // 3 req/s por conta: 350 ms entre detalhes.
-          const espera = Date.now() + 350
-          while (Date.now() < espera) {}
-        }
+          }
+        } catch (_) {}
+        // 3 req/s por conta: 350 ms entre detalhes.
+        const espera = Date.now() + 350
+        while (Date.now() < espera) {}
       }
     }
 
