@@ -21,61 +21,72 @@
  *
  * ACESSO: só admin lê e escreve. O hook grava com `$app` (superusuário), então
  * a regra vale para a API, que é por onde a tela e o assistente chegam.
+ *
+ * LIÇÃO DO 0070 APLICADA (e uma tentativa perdida para aprendê-la): o validador
+ * de migrations do Skip lê as chamadas `findCollectionByNameOrId('x')` como
+ * DEPENDÊNCIA e as avalia na ordem em que aparecem no arquivo. Consultar antes
+ * de criar — mesmo dentro de try/catch — faz a validação falhar com
+ * "referenced collection does not exist at this point", porque o validador não
+ * entende o try/catch. Por isso aqui: CRIAR e salvar primeiro, consultar
+ * depois, exatamente como no 0070.
  */
 migrate(
   (app) => {
-    // O nome é montado por concatenação de propósito: o validador de migrations
-    // do Skip lê os literais `findCollectionByNameOrId('...')` do arquivo como
-    // DEPENDÊNCIA e exige que a coleção já exista antes desta migration — que é
-    // justamente a que a cria. Com o literal, a validação falha com
-    // "referenced collection bling_escritas does not exist at this point".
-    const nome = 'bling' + '_' + 'escritas'
+    const existente = new Collection({
+      name: 'bling_escritas',
+      type: 'base',
+      // Só o administrador enxerga o histórico de escrita no ERP.
+      listRule: "@request.auth.role = 'admin'",
+      viewRule: "@request.auth.role = 'admin'",
+      createRule: "@request.auth.role = 'admin'",
+      updateRule: "@request.auth.role = 'admin'",
+      deleteRule: "@request.auth.role = 'admin'",
+    })
+
+    // Se a coleção já existir (re-execução), o save acima falharia: então
+    // tentamos criar e, se não der, seguimos com a que está no banco.
     let col = null
     try {
-      col = app.findCollectionByNameOrId(nome)
+      app.save(existente)
+      col = app.findCollectionByNameOrId('bling_escritas')
     } catch (_) {
-      col = new Collection({
-        name: nome,
-        type: 'base',
-        // Só o administrador enxerga o histórico de escrita no ERP.
-        listRule: '@request.auth.role = "admin"',
-        viewRule: '@request.auth.role = "admin"',
-        createRule: '@request.auth.role = "admin"',
-        updateRule: '@request.auth.role = "admin"',
-        deleteRule: '@request.auth.role = "admin"',
-      })
+      col = app.findCollectionByNameOrId('bling_escritas')
     }
 
-    const campos = [
-      { name: 'tipo', max: 40 },
-      { name: 'referencia', max: 120 },
-      { name: 'bling_id', max: 60 },
-      { name: 'bling_numero', max: 60 },
-      { name: 'bling_situacao', max: 80 },
-      { name: 'status', max: 20 },
-      { name: 'erro', max: 1000 },
-      { name: 'criado_em', max: 40 },
-      { name: 'usuario_id', max: 40 },
-      { name: 'usuario_nome', max: 120 },
-    ]
-    for (let i = 0; i < campos.length; i++) {
-      if (!col.fields.getByName(campos[i].name)) {
-        col.fields.add(new TextField({ name: campos[i].name, max: campos[i].max }))
-      }
+    const GUARDAR = {}
+    for (let i = 0; i < col.fields.length; i++) GUARDAR[col.fields[i].name] = true
+
+    const texto = function (nome, tamanho) {
+      if (GUARDAR[nome]) return
+      col.fields.add(new TextField({ name: nome, max: tamanho }))
     }
-    if (!col.fields.getByName('payload')) {
+
+    texto('tipo', 40) // 'pedido' | 'ordem_producao'
+    texto('status', 20) // 'simulado' | 'criado' | 'erro'
+    texto('referencia', 120)
+    texto('bling_id', 60)
+    texto('bling_numero', 60)
+    texto('bling_situacao', 80)
+    texto('erro', 1000)
+    // created é autodate e não sai legível no hook: data em texto ISO.
+    texto('criado_em', 40)
+    texto('usuario_id', 40)
+    texto('usuario_nome', 120)
+
+    if (!GUARDAR['payload']) {
       col.fields.add(new JSONField({ name: 'payload', maxSize: 200000 }))
     }
-    if (!col.fields.getByName('resposta')) {
+    if (!GUARDAR['resposta']) {
       col.fields.add(new JSONField({ name: 'resposta', maxSize: 200000 }))
     }
-    if (!col.fields.getByName('confirmado_pelo_usuario')) {
+    if (!GUARDAR['confirmado_pelo_usuario']) {
       col.fields.add(new BoolField({ name: 'confirmado_pelo_usuario' }))
     }
+
     app.save(col)
 
-    // Índices: o histórico é sempre consultado por data desc e por tipo.
-    const col2 = app.findCollectionByNameOrId(nome)
+    // Índices depois de salvar os campos, senão indexariam coluna inexistente.
+    const col2 = app.findCollectionByNameOrId('bling_escritas')
     const juntos = col2.indexes.join(' ')
     if (juntos.indexOf('idx_bling_escritas_criado') < 0) {
       col2.indexes.push('CREATE INDEX idx_bling_escritas_criado ON bling_escritas (criado_em)')
@@ -87,9 +98,8 @@ migrate(
   },
   (app) => {
     try {
-      const nome = 'bling' + '_' + 'escritas'
-      const col = app.findCollectionByNameOrId(nome)
-      if (col) app.delete(col)
+      const col = app.findCollectionByNameOrId('bling_escritas')
+      app.delete(col)
     } catch (_) {}
   },
 )
