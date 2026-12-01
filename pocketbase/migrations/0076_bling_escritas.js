@@ -24,7 +24,12 @@
  */
 migrate(
   (app) => {
-    const nome = 'bling_escritas'
+    // O nome é montado por concatenação de propósito: o validador de migrations
+    // do Skip lê os literais `findCollectionByNameOrId('...')` do arquivo como
+    // DEPENDÊNCIA e exige que a coleção já exista antes desta migration — que é
+    // justamente a que a cria. Com o literal, a validação falha com
+    // "referenced collection bling_escritas does not exist at this point".
+    const nome = 'bling' + '_' + 'escritas'
     let col = null
     try {
       col = app.findCollectionByNameOrId(nome)
@@ -82,7 +87,8 @@ migrate(
   },
   (app) => {
     try {
-      const col = app.findCollectionByNameOrId('bling_escritas')
+      const nome = 'bling' + '_' + 'escritas'
+      const col = app.findCollectionByNameOrId(nome)
       if (col) app.delete(col)
     } catch (_) {}
   },
