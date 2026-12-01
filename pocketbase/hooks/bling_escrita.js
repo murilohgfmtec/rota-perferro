@@ -710,7 +710,106 @@ routerAdd(
 )
 
 // ---------------------------------------------------------------------------
-// 4) HISTÓRICO DE ESCRITAS
+// 4) SONDA — O QUE A LISTA DE CONTATOS TRAZ E O QUE SÓ VEM NO DETALHE
+// ---------------------------------------------------------------------------
+/**
+ * Rota de diagnóstico criada em 01/12/2026, depois de uma suspeita concreta:
+ * a sincronização passou a ler `fantasia`, rodou em 1.559 contatos e NENHUM
+ * ficou com fantasia preenchida.
+ *
+ * Duas explicações possíveis, e é preciso saber qual:
+ *   (a) os contatos realmente não têm fantasia no Bling; ou
+ *   (b) a LISTA (`GET /contatos`) devolve um resumo e entrega `fantasia`
+ *       apenas no DETALHE (`GET /contatos/{id}`).
+ *
+ * Já vi exatamente esse padrão neste projeto com o pedido de venda: a lista
+ * não traz os itens. Presumir qualquer dos dois lados custa caro — em (b) eu
+ * teria que fazer 1 requisição por contato, o que muda o desenho da
+ * sincronização.
+ *
+ * Esta rota busca A MESMA referência dos dois jeitos e mostra o que cada um
+ * devolve. Nenhuma escrita, só leitura.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/contato-sonda',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') return e.forbiddenError('Apenas admin.')
+    const BASE_BLING = 'https://api.bling.com.br/Api/v3'
+
+    const chaveCripto = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    } catch (_) {}
+    let accessToken = ''
+    if (cfg && segredo) {
+      try {
+        const bruto = cfg.getString('access_token_cifrado') || ''
+        if (bruto) accessToken = $security.decrypt(bruto, chaveCripto)
+      } catch (_) {}
+    }
+    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!accessToken) return e.json(400, { error: 'Sem token do Bling.' })
+
+    const cab = { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' }
+    const q = e.request.url.query()
+    const id = String(q.get('id') || '').replace(/[^0-9]/g, '')
+    const saida = { id_consultado: id, lista: null, detalhe: null }
+
+    // (1) a lista, como a sincronização usa
+    try {
+      const r = $http.send({
+        url: BASE_BLING + '/contatos?limite=3&pagina=1',
+        method: 'GET',
+        headers: cab,
+        timeout: 25,
+      })
+      const corpo = r.json || {}
+      const primeira = (corpo.data || [])[0] || null
+      saida.lista = {
+        status: r.statusCode,
+        campos_do_primeiro_contato: primeira ? Object.keys(primeira) : [],
+        tem_fantasia: primeira ? primeira.fantasia !== undefined : false,
+        exemplo_fantasia: primeira ? String(primeira.fantasia || '') : '',
+        primeiro_id: primeira ? primeira.id : '',
+      }
+    } catch (erro) {
+      saida.lista = { erro: String(erro) }
+    }
+
+    // (2) o detalhe do mesmo contato
+    const alvo = id || String((saida.lista && saida.lista.primeiro_id) || '')
+    if (alvo) {
+      try {
+        const r = $http.send({
+          url: BASE_BLING + '/contatos/' + encodeURIComponent(alvo),
+          method: 'GET',
+          headers: cab,
+          timeout: 25,
+        })
+        const corpo = r.json || {}
+        const c = (corpo.data || {})[0] || corpo.data || {}
+        saida.detalhe = {
+          status: r.statusCode,
+          campos: Object.keys(c),
+          tem_fantasia: c.fantasia !== undefined,
+          fantasia: String(c.fantasia || ''),
+          nome: String(c.nome || ''),
+        }
+      } catch (erro) {
+        saida.detalhe = { erro: String(erro) }
+      }
+    }
+    return e.json(200, saida)
+  },
+  $apis.requireAuth(),
+)
+
+// ---------------------------------------------------------------------------
+// 5) HISTÓRICO DE ESCRITAS
 // ---------------------------------------------------------------------------
 routerAdd(
   'GET',
