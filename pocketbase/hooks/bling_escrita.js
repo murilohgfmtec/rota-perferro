@@ -79,6 +79,31 @@ routerAdd(
     }
     if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
 
+    // O corpo de erro do Bling chega como LISTA DE BYTES no JSVM (o mesmo
+    // `[123,34,101...` que aparece no log). Sem decodificar, o diagnóstico
+    // mostra números para o dono em vez de "invalid_token" — e foi assim que a
+    // primeira versão desta rota ficou ilegível.
+    const textoDe = function (corpo) {
+      try {
+        if (corpo === null || corpo === undefined) return ''
+        if (typeof corpo === 'string') return corpo
+        if (typeof corpo === 'number' || typeof corpo === 'boolean') return String(corpo)
+        let ehBytes = false
+        try {
+          ehBytes =
+            Array.isArray(corpo) || (corpo.length !== undefined && typeof corpo !== 'object')
+        } catch (_) {}
+        if (ehBytes) {
+          let s = ''
+          for (let i = 0; i < corpo.length; i++) s += String.fromCharCode(corpo[i])
+          return s
+        }
+        return JSON.stringify(corpo)
+      } catch (_) {
+        return ''
+      }
+    }
+
     const relatorio = {
       tem_token: !!accessToken,
       expira_em: (cfg && cfg.getString('expira_em')) || '',
@@ -114,31 +139,33 @@ routerAdd(
       const k = chaves[i]
       try {
         const r = $http.send({ url: ler[k], method: 'GET', headers: cab, timeout: 25 })
-        let corpo = ''
-        try {
-          corpo = typeof r.body === 'string' ? r.body : JSON.stringify(r.body || {})
-        } catch (_) {}
+        const corpo = textoDe(r.body)
         const ok = r.statusCode >= 200 && r.statusCode < 300
         relatorio.leituras[k] = {
           status: r.statusCode,
           ok: ok,
-          amostra: ok ? String(corpo).slice(0, 120) : String(corpo).slice(0, 300),
+          amostra: ok ? corpo.slice(0, 120) : corpo.slice(0, 300),
+        }
+        // Uma mensagem por CAUSA, não por leitura: o token morto aparece 3x
+        // (produtos, depósitos, situações) e repetir não informa nada.
+        const jaTem = function (frase) {
+          return relatorio.o_que_falta.indexOf(frase) >= 0
         }
         if (r.statusCode === 401) {
-          relatorio.o_que_falta.push(
-            'O Bling recusou o token (401 invalid_token). Nenhuma escrita funciona até reautorizar.',
-          )
+          const frase =
+            'O Bling recusou o token (401 invalid_token). Nenhuma escrita funciona até reautorizar.'
+          if (!jaTem(frase)) relatorio.o_que_falta.push(frase)
         } else if (r.statusCode === 403) {
-          relatorio.o_que_falta.push(
+          const frase =
             'O token não tem escopo para ' +
-              k +
-              (k === 'produtos'
-                ? ' (Produtos)'
-                : k === 'depositos'
-                  ? ' (Estoques/Depósitos)'
-                  : ' (Situações)') +
-              '. Ative o escopo no aplicativo do Bling.',
-          )
+            k +
+            (k === 'produtos'
+              ? ' (Produtos)'
+              : k === 'depositos'
+                ? ' (Estoques/Depósitos)'
+                : ' (Situações)') +
+            '. Ative o escopo no aplicativo do Bling.'
+          if (!jaTem(frase)) relatorio.o_que_falta.push(frase)
         }
       } catch (erro) {
         relatorio.leituras[k] = { status: 0, ok: false, amostra: String(erro) }
