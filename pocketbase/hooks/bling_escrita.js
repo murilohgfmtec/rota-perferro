@@ -798,6 +798,27 @@ routerAdd(
           tem_fantasia: c.fantasia !== undefined,
           fantasia: String(c.fantasia || ''),
           nome: String(c.nome || ''),
+          /**
+           * CONTATO COMPLETO — acrescentado em 01/12/2026.
+           *
+           * Pedido do dono: "pesquise o cliente no Bling e cadastre no
+           * sistema". Para cadastrar o cliente no Rota com endereço de
+           * verdade, é preciso ver o que o Bling tem. Sem isso eu cadastraria
+           * pela metade e o técnico chegaria sem endereço no dia da visita.
+           */
+          contato: {
+            id: String(c.id || ''),
+            nome: String(c.nome || ''),
+            fantasia: String(c.fantasia || ''),
+            documento: String(c.numeroDocumento || ''),
+            tipo: String(c.tipo || ''),
+            email: String(c.email || ''),
+            telefone: String(c.telefone || ''),
+            celular: String(c.celular || ''),
+            ie: String(c.ie || ''),
+            endereco: c.endereco || null,
+            tiposContato: c.tiposContato || [],
+          },
         }
       } catch (erro) {
         saida.detalhe = { erro: String(erro) }
