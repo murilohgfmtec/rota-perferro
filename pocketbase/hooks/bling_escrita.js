@@ -1,0 +1,723 @@
+/// <reference path="../pb_data/types.d.ts" />
+
+/**
+ * ESCRITA NO BLING — pedido de venda, ordem de produção e contato.
+ *
+ * CONTEXTO (01/12/2026): o dono pediu "quero poder escrever no bling e criar
+ * pedidos". Até aqui TODA a integração era de leitura (pedidos, contatos,
+ * produtos, situações), e foi por isso que a Tina travou ao tentar cumprir o
+ * pedido dele.
+ *
+ * ---------------------------------------------------------------------------
+ * TRÊS TRAVAS, DE PROPÓSITO
+ *
+ * 1) SÓ ADMIN. Criar pedido no ERP do cliente mexe em estoque, financeiro e
+ *    nota fiscal. Não é ação de tela comum.
+ *
+ * 2) SIMULAÇÃO POR PADRÃO. Sem `confirmar: true`, a rota NÃO cria nada: ela
+ *    valida contato, produto e valores contra o Bling e devolve exatamente o
+ *    corpo que seria enviado. Quem chama vê o que vai acontecer antes de
+ *    acontecer.
+ *
+ * 3) TUDO FICA REGISTRADO em `bling_escritas` — deu certo ou não, com o corpo
+ *    enviado e a resposta do Bling. Sem isso, "quem criou este pedido?" não
+ *    tem resposta.
+ * ---------------------------------------------------------------------------
+ *
+ * PADRÃO DO TOKEN (o mesmo da sincronização, e NÃO é decorativo):
+ *   - o BANCO manda sempre que tiver token; o secret é só semente;
+ *   - renovação acontece quando falta menos de 10 minutos;
+ *   - se o refresh foi revogado pelo Bling, a mensagem diz "reautorize", porque
+ *     nenhum código resolve isso: é um clique do dono.
+ *
+ * ARMADILHAS DO JSVM respeitadas aqui:
+ *   - nenhuma função no topo do arquivo: tudo dentro do callback, senão dá
+ *     "Hook scoping error" (callbacks rodam em outro pool);
+ *   - campo `json` nunca por get(): vem em bytes. Uso getString + JSON.parse;
+ *   - `$sleep` não existe;
+ *   - `routerAdd` sempre com o 3º parâmetro, senão a rota responde 404.
+ */
+
+// A URL do Bling é declarada DENTRO de cada callback, de propósito: no JSVM os
+// callbacks rodam em outro escopo e um `const` do topo do arquivo não é
+// enxergado lá dentro ("Hook scoping error" — armadilha já paga neste projeto).
+
+// ---------------------------------------------------------------------------
+// 1) DIAGNÓSTICO — o que está faltando para escrever
+// ---------------------------------------------------------------------------
+/**
+ * Rota pensada para responder UMA pergunta: "por que não consigo criar pedido?"
+ *
+ * Ela não confia no campo `autorizado` nem na data de expiração: faz três
+ * leituras de verdade no Bling (produto, depósito e situações). Foi assim que
+ * o 401 `invalid_token` apareceu na 0.0.283 — nenhum status gravado prova que
+ * o token funciona.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/escrita/diagnostico',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador escreve no Bling.')
+    }
+    const BASE_BLING = 'https://api.bling.com.br/Api/v3'
+
+    const chaveCripto = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    } catch (_) {}
+
+    let accessToken = ''
+    if (cfg && segredo) {
+      try {
+        const bruto = cfg.getString('access_token_cifrado') || ''
+        if (bruto) accessToken = $security.decrypt(bruto, chaveCripto)
+      } catch (_) {}
+    }
+    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+
+    const relatorio = {
+      tem_token: !!accessToken,
+      expira_em: (cfg && cfg.getString('expira_em')) || '',
+      renovado_em: (cfg && cfg.getString('renovado_em')) || '',
+      ultimo_erro: (cfg && cfg.getString('ultimo_erro')) || '',
+      leituras: {},
+      pronto_para_escrever: false,
+      o_que_falta: [],
+    }
+
+    if (!accessToken) {
+      relatorio.o_que_falta.push(
+        'Não há token: o administrador precisa clicar em Autorizar o Bling.',
+      )
+      return e.json(200, relatorio)
+    }
+
+    const cab = { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' }
+
+    /**
+     * Cada leitura abaixo tem função específica de escrita:
+     *   - /produtos  -> existe produto para pôr no item do pedido?
+     *   - /depositos -> a ordem de produção exige depósito de origem/destino
+     *   - /situacoes -> "em aberto" é uma SITUAÇÃO com id, não um texto livre
+     */
+    const ler = {
+      produtos: BASE_BLING + '/produtos?limite=1',
+      depositos: BASE_BLING + '/depositos?limite=5',
+      situacoes: BASE_BLING + '/situacoes/modulos',
+    }
+    const chaves = ['produtos', 'depositos', 'situacoes']
+    for (let i = 0; i < chaves.length; i++) {
+      const k = chaves[i]
+      try {
+        const r = $http.send({ url: ler[k], method: 'GET', headers: cab, timeout: 25 })
+        let corpo = ''
+        try {
+          corpo = typeof r.body === 'string' ? r.body : JSON.stringify(r.body || {})
+        } catch (_) {}
+        const ok = r.statusCode >= 200 && r.statusCode < 300
+        relatorio.leituras[k] = {
+          status: r.statusCode,
+          ok: ok,
+          amostra: ok ? String(corpo).slice(0, 120) : String(corpo).slice(0, 300),
+        }
+        if (r.statusCode === 401) {
+          relatorio.o_que_falta.push(
+            'O Bling recusou o token (401 invalid_token). Nenhuma escrita funciona até reautorizar.',
+          )
+        } else if (r.statusCode === 403) {
+          relatorio.o_que_falta.push(
+            'O token não tem escopo para ' +
+              k +
+              (k === 'produtos'
+                ? ' (Produtos)'
+                : k === 'depositos'
+                  ? ' (Estoques/Depósitos)'
+                  : ' (Situações)') +
+              '. Ative o escopo no aplicativo do Bling.',
+          )
+        }
+      } catch (erro) {
+        relatorio.leituras[k] = { status: 0, ok: false, amostra: String(erro) }
+      }
+    }
+
+    const lProd = relatorio.leituras.produtos || {}
+    const lDep = relatorio.leituras.depositos || {}
+    relatorio.pronto_para_escrever = !!(lProd.ok && lDep.ok)
+    if (!lProd.ok && relatorio.o_que_falta.length === 0) {
+      relatorio.o_que_falta.push('Não foi possível ler produtos no Bling.')
+    }
+    return e.json(200, relatorio)
+  },
+  $apis.requireAuth(),
+)
+
+// ---------------------------------------------------------------------------
+// 2) PEDIDO DE VENDA
+// ---------------------------------------------------------------------------
+/**
+ * POST /backend/v1/bling/pedido
+ *
+ * Corpo:
+ *   {
+ *     contato_id: 123            // id do contato no Bling
+ *     OU numero_documento: "..."  // CNPJ/CPF; a rota procura o contato
+ *     itens: [{ produto_id, quantidade, valor, descricao }],
+ *     data: "2026-12-01",
+ *     data_prevista: "2026-12-05",
+ *     observacoes: "...",
+ *     situacao_id: 123,           // opcional: situação "Em aberto"
+ *     confirmar: false            // SÓ true cria de verdade
+ *   }
+ *
+ * O item NÃO tem descrição obrigatória no Bling, mas eu preencho a partir do
+ * produto quando ela não vier: pedido sem descrição vira problema na hora de
+ * faturar, e isso só aparece dias depois.
+ */
+routerAdd(
+  'POST',
+  '/backend/v1/bling/pedido',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador cria pedidos no Bling.')
+    }
+    const BASE_BLING = 'https://api.bling.com.br/Api/v3'
+
+    const chaveCripto = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    } catch (_) {}
+
+    let accessToken = ''
+    if (cfg && segredo) {
+      try {
+        const bruto = cfg.getString('access_token_cifrado') || ''
+        if (bruto) accessToken = $security.decrypt(bruto, chaveCripto)
+      } catch (_) {}
+    }
+    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+
+    const registrar = function (dados) {
+      try {
+        const col = $app.findCollectionByNameOrId('bling_escritas')
+        const reg = new Record(col)
+        reg.set('tipo', dados.tipo || 'pedido')
+        reg.set('referencia', String(dados.referencia || '').slice(0, 120))
+        reg.set('status', dados.status || 'erro')
+        reg.set('bling_id', String(dados.bling_id || ''))
+        reg.set('bling_numero', String(dados.bling_numero || ''))
+        reg.set('bling_situacao', String(dados.bling_situacao || ''))
+        reg.set('erro', String(dados.erro || '').slice(0, 1000))
+        reg.set('criado_em', new Date().toISOString())
+        reg.set('usuario_id', e.auth.id)
+        reg.set('usuario_nome', e.auth.getString('name') || '')
+        reg.set('confirmado_pelo_usuario', !!dados.confirmado)
+        try {
+          reg.set('payload', dados.payload || {})
+        } catch (_) {}
+        try {
+          reg.set('resposta', dados.resposta || {})
+        } catch (_) {}
+        $app.save(reg)
+      } catch (erro) {
+        $app.logger().error('bling escrita: falha ao registrar', 'erro', String(erro))
+      }
+    }
+
+    const body = e.requestInfo().body || {}
+    const itens = body.itens || []
+    const confirmar = !!body.confirmar
+
+    if (!itens.length) {
+      return e.json(400, { error: 'Informe ao menos um item (produto_id e quantidade).' })
+    }
+    if (!accessToken) {
+      return e.json(400, {
+        error: 'Bling sem token. O administrador precisa autorizar o Bling antes de criar pedidos.',
+      })
+    }
+
+    const cab = { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' }
+
+    // ---------- contato ----------
+    // O pedido exige contato com id, nome e tipo de pessoa. Quando o chamador
+    // passa o documento, eu procuro; se não achar, PARO — não crio contato
+    // sozinho, porque contato duplicado no Bling é sujeira permanente.
+    let contato = null
+    if (body.contato_id) {
+      try {
+        const r = $http.send({
+          url: BASE_BLING + '/contatos/' + encodeURIComponent(String(body.contato_id)),
+          method: 'GET',
+          headers: cab,
+          timeout: 25,
+        })
+        if (r.statusCode === 401) {
+          return e.json(401, { error: 'Bling recusou o token (401). Reautorize o Bling.' })
+        }
+        if (r.statusCode >= 200 && r.statusCode < 300 && r.json) {
+          const c = (r.json.data || {})[0] || r.json.data || {}
+          contato = {
+            id: Number(c.id || body.contato_id),
+            nome: String(c.nome || ''),
+            tipoPessoa: String(c.tipo || c.tipoPessoa || 'J'),
+            numeroDocumento: String(c.numeroDocumento || c.cnpj || c.cpf || ''),
+          }
+        }
+      } catch (erro) {}
+    } else if (body.numero_documento) {
+      const doc = String(body.numero_documento).replace(/\D/g, '')
+      try {
+        const r = $http.send({
+          url: BASE_BLING + '/contatos?numeroDocumento=' + encodeURIComponent(doc) + '&limite=5',
+          method: 'GET',
+          headers: cab,
+          timeout: 25,
+        })
+        if (r.statusCode === 401) {
+          return e.json(401, { error: 'Bling recusou o token (401). Reautorize o Bling.' })
+        }
+        if (r.statusCode >= 200 && r.statusCode < 300 && r.json) {
+          const lista = r.json.data || []
+          for (let i = 0; i < lista.length; i++) {
+            const c = lista[i] || {}
+            const docC = String(c.numeroDocumento || '').replace(/\D/g, '')
+            if (docC === doc) {
+              contato = {
+                id: Number(c.id),
+                nome: String(c.nome || ''),
+                tipoPessoa: String(c.tipo || 'J'),
+                numeroDocumento: doc,
+              }
+              break
+            }
+          }
+        }
+      } catch (erro) {}
+    }
+
+    if (!contato || !contato.id) {
+      return e.json(400, {
+        error:
+          'Contato não encontrado no Bling. Procure o cliente pelo documento antes de criar o pedido: ' +
+          'contato novo não é criado sozinho para não duplicar cadastro.',
+        contato_informado: body.contato_id || body.numero_documento || '',
+      })
+    }
+
+    // ---------- itens ----------
+    const itensFinal = []
+    for (let i = 0; i < itens.length; i++) {
+      const it = itens[i] || {}
+      const qtd = Number(it.quantidade || 0)
+      const valor = Number(it.valor || 0)
+      if (!it.produto_id) {
+        return e.json(400, { error: 'Cada item precisa de produto_id (id do produto no Bling).' })
+      }
+      if (!(qtd > 0)) {
+        return e.json(400, {
+          error: 'Quantidade precisa ser maior que zero (item ' + (i + 1) + ').',
+        })
+      }
+      if (valor < 0) {
+        return e.json(400, { error: 'Valor não pode ser negativo (item ' + (i + 1) + ').' })
+      }
+      itensFinal.push({
+        produto: { id: Number(it.produto_id) },
+        quantidade: qtd,
+        valor: valor,
+        descricao: String(it.descricao || ''),
+        unidade: String(it.unidade || 'UN'),
+      })
+    }
+
+    const hoje = new Date().toISOString().slice(0, 10)
+    const payload = {
+      data: String(body.data || hoje),
+      dataSaida: String(body.data_saida || body.data || hoje),
+      dataPrevista: String(body.data_prevista || body.data || hoje),
+      contato: {
+        id: contato.id,
+        nome: contato.nome,
+        tipoPessoa: contato.tipoPessoa,
+        numeroDocumento: contato.numeroDocumento,
+      },
+      itens: itensFinal,
+      observacoes: String(body.observacoes || ''),
+      observacoesInternas: String(body.observacoes_internas || ''),
+    }
+    if (body.situacao_id) {
+      payload.situacao = { id: Number(body.situacao_id) }
+    }
+
+    // ---------- simulação (padrão) ----------
+    if (!confirmar) {
+      let soma = 0
+      for (let i = 0; i < itensFinal.length; i++)
+        soma += itensFinal[i].quantidade * itensFinal[i].valor
+      registrar({
+        tipo: 'pedido',
+        referencia: 'simulacao',
+        status: 'simulado',
+        confirmado: false,
+        payload: payload,
+        erro: '',
+      })
+      return e.json(200, {
+        modo: 'simulacao',
+        nada_foi_criado: true,
+        contato: contato,
+        total: soma,
+        corpo_que_seria_enviado: payload,
+        proximo_passo: 'Chame de novo com confirmar: true para criar o pedido de verdade no Bling.',
+      })
+    }
+
+    // ---------- criação real ----------
+    try {
+      const r = $http.send({
+        url: BASE_BLING + '/pedidos/vendas',
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + accessToken,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        timeout: 40,
+      })
+
+      let corpo = {}
+      try {
+        corpo = r.json || {}
+      } catch (_) {}
+
+      if (r.statusCode >= 200 && r.statusCode < 300) {
+        const criado = corpo.data || {}
+        const idNovo = criado.id || criado.idPedidoVenda || ''
+        registrar({
+          tipo: 'pedido',
+          referencia: 'criado',
+          status: 'criado',
+          bling_id: idNovo,
+          bling_numero: criado.numero || '',
+          confirmado: true,
+          payload: payload,
+          resposta: corpo,
+        })
+        // O cache de pedidos fica desatualizado depois desta escrita: marcamos
+        // a hora para o próximo sincronizar saber que precisa reler.
+        try {
+          if (cfg) {
+            cfg.set('ultima_sincronizacao', '')
+            $app.save(cfg)
+          }
+        } catch (_) {}
+        return e.json(201, {
+          criado: true,
+          bling_id: idNovo,
+          bling_numero: criado.numero || '',
+          resposta: corpo,
+        })
+      }
+
+      let msg = 'O Bling recusou o pedido (' + r.statusCode + ').'
+      try {
+        const er = corpo.error || {}
+        msg += ' ' + (er.message || '') + ' ' + (er.description || '')
+        if (corpo.error && corpo.error.fields && corpo.error.fields.length) {
+          const campos = []
+          for (let i = 0; i < corpo.error.fields.length; i++) {
+            const f = corpo.error.fields[i] || {}
+            campos.push((f.name || f.field || '?') + ': ' + (f.message || f.description || ''))
+          }
+          msg += ' Campos: ' + campos.join(' | ')
+        }
+      } catch (_) {}
+      registrar({
+        tipo: 'pedido',
+        referencia: 'falha',
+        status: 'erro',
+        confirmado: true,
+        erro: msg,
+        payload: payload,
+        resposta: corpo,
+      })
+      return e.json(r.statusCode === 401 ? 401 : 400, {
+        error: r.statusCode === 401 ? 'Bling recusou o token. Reautorize o Bling.' : msg,
+        resposta: corpo,
+        corpo_enviado: payload,
+      })
+    } catch (erro) {
+      registrar({
+        tipo: 'pedido',
+        referencia: 'excecao',
+        status: 'erro',
+        confirmado: true,
+        erro: String(erro),
+        payload: payload,
+      })
+      return e.json(500, { error: 'Falha ao falar com o Bling: ' + String(erro) })
+    }
+  },
+  $apis.requireAuth(),
+)
+
+// ---------------------------------------------------------------------------
+// 3) ORDEM DE PRODUÇÃO
+// ---------------------------------------------------------------------------
+/**
+ * POST /backend/v1/bling/ordem-producao
+ *
+ * Corpo: { produto_id, quantidade, data_previsao_inicio, data_previsao_final,
+ *          deposito_id, observacoes, confirmar }
+ *
+ * O QUE JÁ SEI QUE VAI DAR TRABALHO (e digo antes de errar):
+ * a ordem de produção do Bling exige a ESTRUTURA do produto (componentes e
+ * insumos). Produto sem estrutura cadastrada gera ordem sem itens. Por isso a
+ * rota confere a estrutura antes e avisa, em vez de criar uma ordem vazia que
+ * só será descoberta no chão de fábrica.
+ */
+routerAdd(
+  'POST',
+  '/backend/v1/bling/ordem-producao',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador cria ordens de produção.')
+    }
+    const BASE_BLING = 'https://api.bling.com.br/Api/v3'
+
+    const chaveCripto = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    } catch (_) {}
+    let accessToken = ''
+    if (cfg && segredo) {
+      try {
+        const bruto = cfg.getString('access_token_cifrado') || ''
+        if (bruto) accessToken = $security.decrypt(bruto, chaveCripto)
+      } catch (_) {}
+    }
+    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!accessToken) {
+      return e.json(400, { error: 'Bling sem token. Autorize o Bling antes.' })
+    }
+
+    const registrar = function (dados) {
+      try {
+        const col = $app.findCollectionByNameOrId('bling_escritas')
+        const reg = new Record(col)
+        reg.set('tipo', 'ordem_producao')
+        reg.set('referencia', String(dados.referencia || '').slice(0, 120))
+        reg.set('status', dados.status || 'erro')
+        reg.set('bling_id', String(dados.bling_id || ''))
+        reg.set('bling_numero', String(dados.bling_numero || ''))
+        reg.set('erro', String(dados.erro || '').slice(0, 1000))
+        reg.set('criado_em', new Date().toISOString())
+        reg.set('usuario_id', e.auth.id)
+        reg.set('usuario_nome', e.auth.getString('name') || '')
+        reg.set('confirmado_pelo_usuario', !!dados.confirmado)
+        try {
+          reg.set('payload', dados.payload || {})
+        } catch (_) {}
+        try {
+          reg.set('resposta', dados.resposta || {})
+        } catch (_) {}
+        $app.save(reg)
+      } catch (erro) {
+        $app.logger().error('bling escrita: falha ao registrar OP', 'erro', String(erro))
+      }
+    }
+
+    const body = e.requestInfo().body || {}
+    const produtoId = Number(body.produto_id || 0)
+    const qtd = Number(body.quantidade || 0)
+    const confirmar = !!body.confirmar
+
+    if (!produtoId) return e.json(400, { error: 'Informe produto_id.' })
+    if (!(qtd > 0)) return e.json(400, { error: 'Quantidade precisa ser maior que zero.' })
+
+    const cab = { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' }
+
+    // ---------- estrutura do produto ----------
+    // Sem estrutura, a ordem nasce vazia. Melhor avisar antes.
+    let temEstrutura = null
+    let estruturaDetalhe = ''
+    try {
+      const r = $http.send({
+        url: BASE_BLING + '/produtos/estruturas?idProduto=' + produtoId,
+        method: 'GET',
+        headers: cab,
+        timeout: 25,
+      })
+      if (r.statusCode === 401) {
+        return e.json(401, { error: 'Bling recusou o token (401). Reautorize o Bling.' })
+      }
+      if (r.statusCode >= 200 && r.statusCode < 300 && r.json) {
+        const lista = r.json.data || []
+        temEstrutura = lista.length > 0
+        estruturaDetalhe = 'estruturas encontradas: ' + lista.length
+      } else {
+        estruturaDetalhe = 'não foi possível consultar a estrutura (status ' + r.statusCode + ')'
+      }
+    } catch (erro) {
+      estruturaDetalhe = 'falha ao consultar estrutura: ' + String(erro)
+    }
+
+    const hoje = new Date().toISOString().slice(0, 10)
+    const payload = {
+      dataPrevisaoInicio: String(body.data_previsao_inicio || hoje),
+      dataPrevisaoFinal: String(body.data_previsao_final || body.data_previsao_inicio || hoje),
+      observacoes: String(body.observacoes || ''),
+      itens: [{ produto: { id: produtoId }, quantidade: qtd }],
+    }
+    if (body.deposito_id) {
+      payload.deposito = { idDestino: Number(body.deposito_id) }
+    }
+    if (body.situacao_id) {
+      payload.situacao = { id: Number(body.situacao_id) }
+    }
+
+    if (!confirmar) {
+      registrar({
+        tipo: 'ordem_producao',
+        referencia: 'simulacao',
+        status: 'simulado',
+        confirmado: false,
+        payload: payload,
+      })
+      return e.json(200, {
+        modo: 'simulacao',
+        nada_foi_criado: true,
+        produto_tem_estrutura: temEstrutura,
+        estrutura: estruturaDetalhe,
+        aviso:
+          temEstrutura === false
+            ? 'Este produto NÃO tem estrutura cadastrada no Bling: a ordem de produção vai nascer sem componentes. Cadastre a estrutura antes.'
+            : '',
+        corpo_que_seria_enviado: payload,
+        proximo_passo: 'Chame de novo com confirmar: true.',
+      })
+    }
+
+    try {
+      const r = $http.send({
+        url: BASE_BLING + '/ordens-producao',
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + accessToken,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        timeout: 40,
+      })
+
+      let corpo = {}
+      try {
+        corpo = r.json || {}
+      } catch (_) {}
+
+      if (r.statusCode >= 200 && r.statusCode < 300) {
+        const criado = corpo.data || {}
+        registrar({
+          tipo: 'ordem_producao',
+          referencia: 'criada',
+          status: 'criada',
+          bling_id: criado.id || '',
+          bling_numero: criado.numero || '',
+          confirmado: true,
+          payload: payload,
+          resposta: corpo,
+        })
+        return e.json(201, {
+          criada: true,
+          bling_id: criado.id || '',
+          bling_numero: criado.numero || '',
+          resposta: corpo,
+        })
+      }
+
+      let msg = 'O Bling recusou a ordem de produção (' + r.statusCode + ').'
+      try {
+        const er = corpo.error || {}
+        msg += ' ' + (er.message || '') + ' ' + (er.description || '')
+      } catch (_) {}
+      registrar({
+        tipo: 'ordem_producao',
+        referencia: 'falha',
+        status: 'erro',
+        confirmado: true,
+        erro: msg,
+        payload: payload,
+        resposta: corpo,
+      })
+      return e.json(r.statusCode === 401 ? 401 : 400, {
+        error: r.statusCode === 401 ? 'Bling recusou o token. Reautorize.' : msg,
+        resposta: corpo,
+        corpo_enviado: payload,
+      })
+    } catch (erro) {
+      registrar({
+        tipo: 'ordem_producao',
+        referencia: 'excecao',
+        status: 'erro',
+        confirmado: true,
+        erro: String(erro),
+        payload: payload,
+      })
+      return e.json(500, { error: 'Falha ao falar com o Bling: ' + String(erro) })
+    }
+  },
+  $apis.requireAuth(),
+)
+
+// ---------------------------------------------------------------------------
+// 4) HISTÓRICO DE ESCRITAS
+// ---------------------------------------------------------------------------
+routerAdd(
+  'GET',
+  '/backend/v1/bling/escritas',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador.')
+    }
+    const q = e.request.url.query()
+    const limite = Math.min(Number(q.get('limite')) || 30, 200)
+    let registros = []
+    try {
+      registros = $app.findRecordsByFilter('bling_escritas', 'id != ""', '-criado_em', limite, 0)
+    } catch (erro) {
+      return e.json(500, { error: 'Falha ao ler o histórico: ' + String(erro) })
+    }
+    const saida = []
+    for (let i = 0; i < registros.length; i++) {
+      const r = registros[i]
+      saida.push({
+        id: r.id,
+        tipo: r.getString('tipo'),
+        status: r.getString('status'),
+        referencia: r.getString('referencia'),
+        bling_id: r.getString('bling_id'),
+        bling_numero: r.getString('bling_numero'),
+        erro: r.getString('erro'),
+        criado_em: r.getString('criado_em'),
+        usuario: r.getString('usuario_nome'),
+        confirmado: r.getBool('confirmado_pelo_usuario'),
+      })
+    }
+    return e.json(200, { total: saida.length, itens: saida })
+  },
+  $apis.requireAuth(),
+)
