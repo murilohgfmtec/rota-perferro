@@ -54,7 +54,6 @@ migrate(
         } catch (_) {}
       }
     }
-    $app.logger().info('0078: nome_busca preenchido', 'registros', String(preenchidos))
   },
   (app) => {
     // Reversão: limpar o campo normalizado. Os registros continuam íntegros;
