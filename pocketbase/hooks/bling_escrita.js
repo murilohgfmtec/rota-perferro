@@ -512,6 +512,72 @@ routerAdd(
  * rota confere a estrutura antes e avisa, em vez de criar uma ordem vazia que
  * só será descoberta no chão de fábrica.
  */
+/**
+ * GET /backend/v1/bling/depositos — lista os depósitos do Bling.
+ *
+ * POR QUE EXISTE (02/12/2026): a ordem de produção exige depósito de ORIGEM e
+ * de DESTINO; sem eles o Bling recusa com "O depósito de destino é inválido ou
+ * não foi informado". O diagnóstico mostrava só os primeiros 100 caracteres da
+ * amostra, o que não dava para escolher id nenhum — então a tela e eu
+ * ficávamos sem saber o número do depósito.
+ *
+ * Devolve id, descrição e se é o padrão. Quem cria a OP escolhe daqui.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/depositos',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+
+    const chave = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    } catch (_) {}
+    let token = ''
+    if (cfg && segredo) {
+      try {
+        const bruto = cfg.getString('access_token_cifrado') || ''
+        if (bruto) token = $security.decrypt(bruto, chave)
+      } catch (_) {}
+    }
+    if (!token) token = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!token) return e.json(400, { error: 'Bling sem token. Autorize o Bling antes.' })
+
+    const r = $http.send({
+      url: 'https://api.bling.com.br/Api/v3/depositos?limite=100',
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+      timeout: 30,
+    })
+
+    if (r.statusCode === 401) return e.json(401, { error: 'Bling recusou o token. Reautorize.' })
+    if (r.statusCode === 403) {
+      return e.json(403, {
+        error:
+          'O token não tem o escopo de Estoques/Depósitos. Ative no aplicativo do Bling e autorize de novo.',
+      })
+    }
+
+    const corpo = r.json || {}
+    const lista = corpo.data || []
+    const saida = []
+    for (let i = 0; i < lista.length; i++) {
+      const d = lista[i] || {}
+      saida.push({
+        id: d.id,
+        nome: d.descricao || d.nome || '',
+        padrao: d.padrao === true,
+        desconsiderar_saldo: d.desconsiderarSaldo === true,
+      })
+    }
+
+    return e.json(200, { total: saida.length, depositos: saida })
+  },
+  $apis.requireAuth(),
+)
+
 routerAdd(
   'POST',
   '/backend/v1/bling/ordem-producao',
@@ -608,8 +674,25 @@ routerAdd(
       observacoes: String(body.observacoes || ''),
       itens: [{ produto: { id: produtoId }, quantidade: qtd }],
     }
-    if (body.deposito_id) {
-      payload.deposito = { idDestino: Number(body.deposito_id) }
+    /**
+     * DEPÓSITO DE ORIGEM **E** DE DESTINO (02/12/2026).
+     *
+     * O código mandava só `idDestino`, e o Bling recusou a ordem de produção:
+     * "O depósito de origem é inválido ou não foi informado." Os dois são
+     * obrigatórios: a produção TIRA os componentes de um depósito e PÕE o
+     * produto acabado em outro.
+     *
+     * Agora aceita `deposito_origem_id` (padrão: o mesmo do destino) e
+     * `deposito_id` (destino). Um só número basta para o caso comum de fabricar
+     * e guardar no mesmo lugar.
+     */
+    const depositoDestino = body.deposito_id || body.deposito_destino_id || ''
+    const depositoOrigem = body.deposito_origem_id || depositoDestino
+    if (depositoDestino) {
+      payload.deposito = {
+        idOrigem: Number(depositoOrigem),
+        idDestino: Number(depositoDestino),
+      }
     }
     if (body.situacao_id) {
       payload.situacao = { id: Number(body.situacao_id) }
