@@ -1076,8 +1076,17 @@ export default function ExecuteService() {
             </Button>
           )}
 
-          {/* Botão Pausar: visível quando Executando */}
-          {order.status === 'in_progress' && (
+          {/*
+            PAUSAR / RETOMAR — corrigido em 02/12/2026.
+            Antes este botão só aparecia em `in_progress`. Quando a OS virava
+            `delayed` (o dia passou com ela aberta), o técnico ficava SEM botão
+            de retomar E sem botão de finalizar: a tela só oferecia "Salvar
+            Rascunho". Relato do dono: "o Adriano iniciou, pausou, a OS apareceu
+            como atrasada e só apareceu a opção de salvar rascunho".
+          */}
+          {(order.status === 'in_progress' ||
+            order.status === 'paused' ||
+            order.status === 'delayed') && (
             <Button
               type="button"
               variant="outline"
@@ -1086,7 +1095,7 @@ export default function ExecuteService() {
               className="border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs h-9"
             >
               <PauseCircle className="w-4 h-4 mr-1.5" />
-              Pausar
+              {order.status === 'in_progress' ? 'Pausar' : 'Retomar'}
             </Button>
           )}
 
@@ -1115,8 +1124,28 @@ export default function ExecuteService() {
             Salvar Rascunho
           </Button>
 
-          {/* Finalizar serviço: permitido quando em andamento ou pausado (ou para admin em qualquer momento não finalizado) */}
-          {(order.status === 'in_progress' || order.status === 'paused' || isAdmin) && (
+          {/*
+            FINALIZAR — a condição escondia o botão de quem mais precisa dele.
+
+            BUG (relatado pelo dono em 02/12/2026): o técnico iniciou a OS,
+            pausou, o dia passou e ela virou `delayed` (atrasada). A regra abaixo
+            só liberava `in_progress` ou `paused` — `delayed` ficava de fora, e
+            para o técnico sobrava apenas "Salvar Rascunho". Ele não conseguia
+            fechar o serviço que já tinha executado e fotografado.
+
+            POR QUE `delayed` PRECISA ENTRAR: atraso é RÓTULO DE DATA, não de
+            trabalho. A OS foi iniciada ontem e continua em execução; esconder
+            o botão não atrasa menos, só impede o técnico de concluir.
+
+            E a regra do sistema não impede: finalizar uma OS atrasada é o
+            caminho normal para encerrá-la. Quem está finalizado continua
+            travado (`finishedLocked`), e as validações de questionário/fotos
+            seguem valendo dentro de `handleFinalizeReport`.
+          */}
+          {(order.status === 'in_progress' ||
+            order.status === 'paused' ||
+            order.status === 'delayed' ||
+            isAdmin) && (
             <Button
               type="button"
               onClick={() => handleFinalizeReport(true)}
@@ -1651,7 +1680,9 @@ export default function ExecuteService() {
             </Button>
           )}
 
-          {order.status === 'paused' && (
+          {/* `delayed` também retoma: o técnico precisa poder voltar a executar
+              uma OS que virou atrasada sem sair da tela (02/12/2026). */}
+          {(order.status === 'paused' || order.status === 'delayed') && (
             <Button
               type="button"
               variant="outline"
@@ -1675,7 +1706,10 @@ export default function ExecuteService() {
             Salvar Rascunho
           </Button>
 
-          {(order.status === 'in_progress' || order.status === 'paused' || isAdmin) && (
+          {(order.status === 'in_progress' ||
+            order.status === 'paused' ||
+            order.status === 'delayed' ||
+            isAdmin) && (
             <Button
               type="button"
               onClick={() => handleFinalizeReport(true)}
