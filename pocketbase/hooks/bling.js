@@ -1577,7 +1577,19 @@ routerAdd('GET', '/backend/v1/bling/contatos', (e) => {
   let filtro = 'id != ""'
   const params = {}
 
-  if (documento) {
+  /**
+   * `pronto=1` NÃO CAI AQUI — corrigido em 02/12/2026.
+   *
+   * BUG: o bloco que responde `?pronto=1` foi escrito DEPOIS deste, e este
+   * termina com `return`. Resultado: com documento + pronto=1 a rota devolvia
+   * a busca no cache (vazia) e nunca chegava na busca ao vivo no Bling. A
+   * chamada respondia 200 com zero resultados, o que parece "cliente não
+   * existe" — o pior tipo de erro, porque mente sem avisar.
+   *
+   * Deixando este bloco de fora quando `pronto=1`, a execução segue para a
+   * busca ao vivo, que é a que resolve a tarefa.
+   */
+  if (documento && String(q.get('pronto') || '') !== '1') {
     /**
      * CPF/CNPJ NÃO SE FILTRA NO BANCO aqui.
      *
