@@ -299,8 +299,24 @@ export interface OsAgendada {
   link: string
 }
 
-async function comAuth(url: string): Promise<Response> {
-  return fetch(url, { headers: { Authorization: pb.authStore.token } })
+/**
+ * Chamada autenticada ao backend.
+ *
+ * BUG (relatado pelo dono em 02/12/2026: "tentei apagar um PDF e não consegui"):
+ * esta função aceitava SÓ a URL. Quem precisasse de outro método — o DELETE do
+ * histórico — não tinha como passar `method`, e o `fetch` da exclusão saía como
+ * GET. A rota de DELETE existe e responde corretamente; a requisição nunca
+ * chegava nela. `GET /backend/v1/crm/propostas/{id}` sem rota registrada devolve
+ * 404 e a tela mostrava "não foi possível apagar", sem dizer por quê.
+ *
+ * Agora a função repassa as opções do `fetch`, mantendo o Authorization: assim
+ * qualquer método (DELETE, POST, PATCH) usa o mesmo caminho de autenticação.
+ */
+async function comAuth(url: string, init?: RequestInit): Promise<Response> {
+  return fetch(url, {
+    ...(init || {}),
+    headers: { ...((init && init.headers) || {}), Authorization: pb.authStore.token },
+  })
 }
 
 export const crmService = {
@@ -386,8 +402,16 @@ export const crmService = {
       method: 'DELETE',
     })
     if (!res.ok) {
+      /**
+       * Mensagem com o STATUS.
+       *
+       * "Não foi possível apagar esta versão" não ajudou em nada quando a
+       * exclusão falhou: não dava para saber se era permissão, sessão vencida
+       * ou rota ausente. O status resolve isso em um olhar.
+       */
       const corpo = await res.json().catch(() => ({}))
-      throw new Error(corpo.error || 'Não foi possível apagar esta versão.')
+      const motivo = corpo && corpo.error ? corpo.error : 'erro ' + res.status
+      throw new Error(`Não foi possível apagar (${res.status}): ${motivo}`)
     }
   },
 
