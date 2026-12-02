@@ -51,6 +51,46 @@ export const serviceOrdersService = {
     }
   },
 
+  /**
+   * Consulta se o técnico já tem OS no mesmo dia/horário (02/12/2026).
+   *
+   * O dono liberou mais de uma OS no mesmo horário do mesmo técnico, mas quer
+   * VER a mensagem. Recusar com 400 não serve (recusar = não salvar), então a
+   * checagem virou consulta: a tela pergunta antes e a pessoa decide.
+   *
+   * Falha de rede NUNCA impede de salvar: devolve sem conflito.
+   */
+  async checarConflito(params: {
+    technicianId?: string
+    date?: string
+    time?: string
+    ignorarId?: string
+  }): Promise<{ conflito: boolean; mensagem: string; quantidade: number }> {
+    try {
+      if (!params.technicianId || !params.date || !params.time) {
+        return { conflito: false, mensagem: '', quantidade: 0 }
+      }
+      const q = new URLSearchParams({
+        technician_id: params.technicianId,
+        date: params.date,
+        time: params.time,
+      })
+      if (params.ignorarId) q.set('id', params.ignorarId)
+      const resp = await fetch(`${pb.baseURL}/backend/v1/os/conflito?${q.toString()}`, {
+        headers: { Authorization: pb.authStore.token },
+      })
+      if (!resp.ok) return { conflito: false, mensagem: '', quantidade: 0 }
+      const data = await resp.json()
+      return {
+        conflito: !!data?.conflito,
+        mensagem: String(data?.mensagem || ''),
+        quantidade: Number(data?.quantidade || 0),
+      }
+    } catch {
+      return { conflito: false, mensagem: '', quantidade: 0 }
+    }
+  },
+
   async generateOrderNumber(): Promise<string> {
     const year = new Date().getFullYear()
     // Tenta gerar um código aleatório no padrão OS-YYYY-XXXX garantindo que não colida

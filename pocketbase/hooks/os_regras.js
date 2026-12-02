@@ -140,17 +140,38 @@ onRecordCreateRequest((e) => {
       conflitos = []
     }
     if (conflitos.length) {
-      // Mensagem em português, com o número da OS que já está lá: quem estiver
-      // na tela ou conversando com o agente precisa saber qual é o choque.
-      throw new BadRequestError(
-        'O técnico já tem a OS ' +
-          conflitos[0].getString('order_number') +
-          ' em ' +
-          data +
-          ' às ' +
-          hora +
-          '. Mude o horário, escolha outro técnico, ou marque ignorar_conflito para agendar assim mesmo.',
-      )
+      /**
+       * AVISA, NÃO BLOQUEIA (02/12/2026).
+       *
+       * O dono liberou mais de uma OS no mesmo dia/horário do mesmo técnico:
+       * "deixei liberado para adicionar mais de uma OS no mesmo dia, só mostre
+       * a mensagem do conflito".
+       *
+       * AQUI ELE QUER UMA COISA QUE O SERVIDOR NÃO CONSEGUE ENTREGAR SOZINHO:
+       * "só mostre a mensagem" e "deixe salvar" são incompatíveis no mesmo
+       * passo — um 400 é resposta de recusa, e recusar é não salvar.
+       *
+       * Por isso a checagem continua existindo, mas em outra forma: a rota
+       * pública `GET /backend/v1/os/conflito` responde a mesma mensagem ANTES
+       * de salvar, a tela mostra o aviso e a pessoa decide. O que morre aqui é
+       * só o bloqueio.
+       *
+       * O LOG fica: quando alguém agenda duas OS no mesmo horário, isso precisa
+       * ser rastreável (foi decisão consciente ou descuido?).
+       */
+      $app
+        .logger()
+        .warn(
+          'OS agendada em horario ja ocupado do tecnico (permitido)',
+          'os_nova',
+          os.getString('order_number'),
+          'conflito_com',
+          conflitos[0].getString('order_number'),
+          'data',
+          data,
+          'hora',
+          hora,
+        )
     }
   }
 

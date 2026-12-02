@@ -335,10 +335,14 @@ export default function NewServiceOrder() {
       toast.error('Selecione um cliente.')
       return
     }
-    if (selectedEquipmentIds.length === 0) {
-      toast.error('Selecione pelo menos um equipamento para criar a OS.')
-      return
-    }
+    /**
+     * EQUIPAMENTO AGORA É OPCIONAL (02/12/2026).
+     *
+     * Pedido do dono: "deixe poder criar uma OS sem selecionar equipamentos".
+     * O caso existe de verdade: visita técnica em que o aparelho ainda não está
+     * cadastrado, serviço no prédio todo, retorno sem aparelho definido. Antes,
+     * o botão Criar ficava desabilitado e a pessoa não entendia por quê.
+     */
     if (selectedEquipmentIds.length > MAX_SELECT) {
       toast.error(`Uma OS aceita no máximo ${MAX_SELECT} equipamentos.`)
       return
@@ -377,6 +381,31 @@ export default function NewServiceOrder() {
       // Primary equipment_id for backwards compatibility + equipment_ids array
       const primaryEquipmentId =
         selectedEquipmentIds.length > 0 ? selectedEquipmentIds[0] : undefined
+
+      /**
+       * CONFLITO DE AGENDA: AVISA ANTES DE SALVAR (02/12/2026).
+       *
+       * O dono liberou mais de uma OS no mesmo dia/horário do mesmo técnico e
+       * pediu só a mensagem. Como um 400 é recusa (recusa = não salva), a
+       * checagem acontece aqui, como consulta: mostra o aviso com o número da
+       * OS que já está no horário e salva assim mesmo.
+       *
+       * FALHA NA CHECAGEM NÃO IMPEDE DE SALVAR: se a rota não responder, a OS
+       * é criada igual. Perder uma OS por causa de um aviso seria pior que
+       * não avisar.
+       */
+      try {
+        const conf = await serviceOrdersService.checarConflito({
+          technicianId: technicianId || undefined,
+          date: scheduledDate,
+          time: scheduledTime,
+        })
+        if (conf.conflito && conf.mensagem) {
+          toast.warning(conf.mensagem, { duration: 9000 })
+        }
+      } catch {
+        // sem aviso é aceitável; bloquear não é
+      }
 
       const parsedValue = totalValueInput ? parseCurrencyInput(totalValueInput) : undefined
 
@@ -892,20 +921,19 @@ export default function NewServiceOrder() {
             >
               Cancelar
             </Button>
+            {/* Equipamento virou OPCIONAL em 02/12/2026: o botão não depende
+                mais da seleção. Fica só o aviso, em tom de informação. */}
             <Button
               type="submit"
-              disabled={submitting || selectedEquipmentIds.length === 0}
-              title={
-                selectedEquipmentIds.length === 0
-                  ? 'Selecione pelo menos um equipamento para criar a OS'
-                  : undefined
-              }
+              disabled={submitting}
               className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 px-6 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Criar Ordem de Serviço'}
             </Button>
             {selectedEquipmentIds.length === 0 && (
-              <span className="text-[11px] text-amber-400">Selecione ao menos um equipamento</span>
+              <span className="text-[11px] text-slate-400">
+                Sem equipamento — a OS pode ser vinculada depois
+              </span>
             )}
           </div>
         </form>

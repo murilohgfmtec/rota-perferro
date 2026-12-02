@@ -118,9 +118,15 @@ export default function ServiceDetail() {
    * Por isso a leitura vai para uma função com `function` (essa sobe) e é
    * chamada no render, quando `order` já existe.
    */
+  /**
+   * TRAVA DE INICIAR OS FUTURA — REMOVIDA EM 02/12/2026.
+   *
+   * O dono revogou a regra de 26/11: agora o técnico pode iniciar uma OS
+   * futura. A função continua existindo (sempre false) porque o aviso azul da
+   * tela ainda precisa saber que a OS é de outro dia — só não bloqueia mais.
+   */
   function osEstaNoFuturo(): boolean {
-    if (!order || !order.scheduled_date) return false
-    return order.scheduled_date > hojeISO
+    return false
   }
   // A CHAMADA fica depois de `const [order, setOrder]`, mais abaixo.
   // Chamar aqui executava a função antes de `order` existir e derrubava o
@@ -521,12 +527,9 @@ export default function ServiceDetail() {
     // não passa. A tela esconde, esta função recusa e o servidor também
     // recusa (hook os_nao_iniciar_futuro) — três camadas porque link direto,
     // histórico do navegador e o assistente existem.
-    if (osNoFuturo) {
-      toast.error(
-        `Esta OS está agendada para ${order.scheduled_date.split('-').reverse().join('/')}. Só é possível iniciar no dia do serviço.`,
-      )
-      return
-    }
+    // (02/12/2026) A recusa por data futura saiu junto com a regra de 26/11.
+    // O dono liberou iniciar adiantado; o servidor não recusa mais (`hook
+    // os_nao_iniciar_futuro` virou só comentário).
     setPrepOpening(true)
     try {
       // 1. Resolve o questionário de Preparação cadastrado (target='preparation')
@@ -791,27 +794,25 @@ export default function ServiceDetail() {
                 acompanha o andamento e lê o relatório, mas não mexe na execução.
                 A trava é de TELA; a regra de servidor continua valendo por cima. */}
             {/* INICIAR: escondido quando a OS é de um dia futuro. */}
-            {podeExecutar &&
-              !osNoFuturo &&
-              (order.status === 'open' || order.status === 'delayed') && (
-                <Button
-                  onClick={handleStartWithPreparation}
-                  disabled={saving || finishedLocked || prepOpening}
-                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-9 shadow-md"
-                >
-                  {prepOpening ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                      Abrindo preparação...
-                    </>
-                  ) : (
-                    <>
-                      <PlayCircle className="w-3.5 h-3.5 mr-1.5" />
-                      Iniciar
-                    </>
-                  )}
-                </Button>
-              )}
+            {podeExecutar && (order.status === 'open' || order.status === 'delayed') && (
+              <Button
+                onClick={handleStartWithPreparation}
+                disabled={saving || finishedLocked || prepOpening}
+                className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-9 shadow-md"
+              >
+                {prepOpening ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                    Abrindo preparação...
+                  </>
+                ) : (
+                  <>
+                    <PlayCircle className="w-3.5 h-3.5 mr-1.5" />
+                    Iniciar
+                  </>
+                )}
+              </Button>
+            )}
 
             {podeExecutar && order.status === 'in_progress' && (
               <Button
@@ -859,14 +860,15 @@ export default function ServiceDetail() {
               </span>
             )}
 
-            {/* Aviso de OS futura: sem isto o técnico procura o botão Iniciar,
-                não acha e conclui que o sistema está com defeito. */}
+            {/* Aviso INFORMATIVO de OS de outro dia — não bloqueia mais
+                (02/12/2026). Serve para o técnico saber que está adiantando. */}
             {podeExecutar &&
-              osNoFuturo &&
+              order.scheduled_date &&
+              order.scheduled_date > hojeISO &&
               (order.status === 'open' || order.status === 'delayed') && (
                 <span className="text-[11px] text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-2.5 py-1.5">
                   Agendada para {order.scheduled_date.split('-').reverse().join('/')} — pode ser
-                  iniciada no dia.
+                  iniciada antes do dia.
                 </span>
               )}
 
