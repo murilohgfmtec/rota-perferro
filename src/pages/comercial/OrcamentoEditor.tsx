@@ -84,7 +84,9 @@ const TIPO_ROTULO: Record<string, string> = {
 interface ItemCatalogo {
   id: string
   name: string
-  /** Descrição comercial do cadastro — é ela que o item do orçamento mostra. */
+  /** Modelo do produto — é o TÍTULO do item no orçamento ("CP1500"). */
+  model: string
+  /** Descrição comercial — vai como texto de apoio, não como título. */
   description: string
   code: string
   type: string
@@ -496,6 +498,7 @@ export default function OrcamentoEditor() {
       .getFullList<{
         id: string
         name: string
+        model: string
         description: string
         code: string
         type: string
@@ -508,6 +511,7 @@ export default function OrcamentoEditor() {
           lista.map((c) => ({
             id: c.id,
             name: c.name,
+            model: c.model || c.name,
             description: c.description || '',
             code: c.code,
             type: c.type,
@@ -674,7 +678,10 @@ export default function OrcamentoEditor() {
           ? {
               ...it,
               catalog_item_id: catalogoId,
-              descricao: c ? c.description || c.name : it.descricao,
+              // O TÍTULO do item é o MODELO ("CP1500"). A descrição comercial
+              // do cadastro entra como texto de apoio e é buscada pelo servidor
+              // na hora de montar o documento — o vendedor não digita de novo.
+              descricao: c ? c.model || c.name : it.descricao,
               valor_unitario: c && c.price ? c.price : it.valor_unitario,
             }
           : it,

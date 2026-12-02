@@ -190,9 +190,14 @@ routerAdd(
        */
       const catId = it.catalog_item_id || ''
       let fotosModelo = []
+      /** Modelo do produto no cadastro — é o título do item no documento. */
+      let ciModelo = ''
       if (catId) {
         try {
           const ci = $app.findRecordById('catalog_items', catId)
+          // `model` é o campo novo (migration 0081). Cadastro antigo sem ele
+          // cai no `name`, que também é o modelo ("CP1500").
+          ciModelo = ci.getString('model') || ci.getString('name')
           // Campo `file` não sai em getString: precisa de getStringSlice, que
           // devolve a lista de nomes de arquivo.
           let nomes = []
@@ -230,12 +235,29 @@ routerAdd(
        * Item livre (sem catálogo) usa o texto digitado — é o caso do serviço
        * avulso, que não tem cadastro para copiar.
        */
-      const ehDoCatalogo = !!catId
-      const descricaoFinal =
-        ehDoCatalogo && descricao ? descricao : it.descricao || descricao || it.nome || 'Item'
+      /**
+       * TÍTULO DO ITEM = MODELO. DESCRIÇÃO = TEXTO DE APOIO.
+       *
+       * CORREÇÃO DO DONO (02/12/2026): "o item deve ser apenas o modelo do
+       * equipamento, nesse caso CP1500. O restante das informações que devem
+       * ser colocadas no campo de descrição do item".
+       *
+       * Eu havia feito o inverso: enfiei a descrição comercial inteira na
+       * coluna DESCRIÇÃO da tabela, e especificação e descrição passaram a
+       * repetir os mesmos dados (vazão, medidas, peso apareciam duas vezes no
+       * mesmo item). A tabela ficou ilegível.
+       *
+       * ESTRUTURA CORRETA no documento:
+       *   DESCRIÇÃO (coluna)  -> só o modelo: "CP1500"
+       *   descrição do item   -> o texto do cadastro (o que o produto é)
+       *   especificações      -> a ficha técnica (linha a linha)
+       */
+      const modeloTitulo = it.modelo || (ciModelo ? ciModelo : '') || it.descricao || 'Item'
 
       itensFinais.push({
-        descricao: descricaoFinal,
+        descricao: modeloTitulo,
+        // O texto comercial do cadastro, separado do título.
+        descricao_completa: descricao || '',
         quantidade: Number(it.quantidade || 1),
         valor_unitario: Number(it.valor_unitario || it.valor || 0),
         total: Number(it.quantidade || 1) * Number(it.valor_unitario || it.valor || 0),

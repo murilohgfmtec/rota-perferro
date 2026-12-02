@@ -190,8 +190,11 @@ export function gerarHtmlOrcamento(d: DadosOrcamento & { emitente?: DadosEmitent
       return `<tr style="${fundo}">
         <td style="padding:7px 6px;text-align:center;color:${CINZA};font-size:8.5pt;vertical-align:top">${i + 1}</td>
         <td style="padding:7px 6px;vertical-align:top">
-          <div style="font-size:9.5pt;font-weight:600;color:#1a2233">${esc(it.descricao)}</div>
-          ${it.especificacoes ? `<div style="font-size:8pt;color:${CINZA};margin-top:2px;line-height:1.35">${esc(it.especificacoes)}</div>` : ''}
+          <!-- MODELO em destaque: é o que o cliente confere contra a nota. -->
+          <div style="font-size:10pt;font-weight:700;color:#1a2233">${esc(it.descricao)}</div>
+          ${/* Descrição comercial do cadastro, como texto de apoio — pedido do dono. */ ''}
+          ${it.descricao_completa ? `<div style="font-size:8pt;color:${AZUL_CLARO};margin-top:2px;line-height:1.4">${esc(it.descricao_completa)}</div>` : ''}
+          ${it.especificacoes ? `<div style="font-size:7.8pt;color:${CINZA};margin-top:3px;line-height:1.4;white-space:pre-line">${esc(it.especificacoes)}</div>` : ''}
           ${it.observacao ? `<div style="font-size:8pt;color:${AZUL_CLARO};margin-top:2px;font-style:italic">${esc(it.observacao)}</div>` : ''}
         </td>
         <td style="padding:7px 6px;text-align:center;font-size:9.5pt;vertical-align:top">${it.quantidade}</td>
@@ -241,8 +244,9 @@ export function gerarHtmlOrcamento(d: DadosOrcamento & { emitente?: DadosEmitent
                 .join('')}
             </div>
             <div style="padding:8px 10px;border-top:1px solid ${CINZA_LINHA}">
-              <div style="font-size:10pt;font-weight:700;color:${AZUL};line-height:1.25">${esc(it.descricao)}</div>
-              ${it.especificacoes ? `<div style="font-size:7.8pt;color:${CINZA};margin-top:3px;line-height:1.4">${esc(it.especificacoes)}</div>` : ''}
+              <div style="font-size:10.5pt;font-weight:700;color:${AZUL};line-height:1.25">${esc(it.descricao)}</div>
+              ${it.descricao_completa ? `<div style="font-size:8pt;color:${AZUL_CLARO};margin-top:3px;line-height:1.4">${esc(it.descricao_completa)}</div>` : ''}
+              ${it.especificacoes ? `<div style="font-size:7.8pt;color:${CINZA};margin-top:4px;line-height:1.4;white-space:pre-line">${esc(it.especificacoes)}</div>` : ''}
             </div>
           </div>`
         })
