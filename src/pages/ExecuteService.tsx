@@ -20,7 +20,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { SignaturePad } from '@/components/SignaturePad'
-import { SeletorPecaEstoque } from '@/components/SeletorPecaEstoque'
+import { SeletorPecaEstoque, SeletorMaoDeObra } from '@/components/SeletorPecaEstoque'
 import { questionnaireService } from '@/services/questionnaire'
 import { equipmentsService } from '@/services/equipments'
 import { getServiceTypeLabel, getServiceStatusLabel, equipmentKindNoun } from '@/lib/labels'
@@ -108,6 +108,10 @@ export default function ExecuteService() {
   const [orderEquipments, setOrderEquipments] = useState<Equipment[]>([])
   const [existingReport, setExistingReport] = useState<ServiceReport | null>(null)
   const [techStock, setTechStock] = useState<StockItem[]>([])
+  /** Serviços do catálogo (mão de obra): não têm estoque, são escolhidos à parte. */
+  const [servicosCatalogo, setServicosCatalogo] = useState<
+    { id: string; name: string; price?: number; unit?: string }[]
+  >([])
   const [loading, setLoading] = useState(true)
   // true quando os dados vieram da cópia guardada no aparelho (sem internet)
   const [modoOffline, setModoOffline] = useState(false)
@@ -354,6 +358,24 @@ export default function ExecuteService() {
           setTechStock(items)
         }
 
+        /**
+         * SERVIÇOS DO CATÁLOGO (mão de obra) — 02/12/2026.
+         *
+         * Carregados à parte do estoque: serviço não tem saldo, não fica no
+         * veículo e nunca deu para escolher no relatório por isso. Falha aqui
+         * não pode impedir de abrir a OS.
+         */
+        try {
+          const todos = await catalogService.getAll()
+          setServicosCatalogo(
+            todos
+              .filter((c) => c.type === 'service' && c.active !== false)
+              .map((c) => ({ id: c.id, name: c.name, price: c.price, unit: c.unit })),
+          )
+        } catch {
+          setServicosCatalogo([])
+        }
+
         // Abriu a OS com rede: aproveita para enviar o que ficou pendente
         // de outra visita (fila por OS, sem duplicar).
         offlineSync.enviarPendentes().catch(() => {})
@@ -529,6 +551,28 @@ export default function ExecuteService() {
 
   const handleAddEquipmentItem = (item: UsedItem) => {
     setUsedItems((prev) => [...prev, item])
+  }
+
+  /**
+   * MÃO DE OBRA: entra no relatório como item de serviço (02/12/2026).
+   *
+   * `quantity: 1` porque a tela e o PDF calculam preço × quantidade — o dono
+   * pediu sem campo de quantidade na interface. `deductedFromStock: false` é o
+   * que impede a baixa: `applyStockDeltas` nem chega a considerar serviço
+   * (type 'service' é filtrado em stockMovements), mas o campo deixa a
+   * intenção registrada no JSON do relatório.
+   */
+  const handleAddMaoDeObra = (servico: { id: string; name: string; price?: number }) => {
+    const novo: UsedItem = {
+      catalogItemId: servico.id,
+      name: servico.name,
+      quantity: 1,
+      unit: 'serviço',
+      price: servico.price || 0,
+      deductedFromStock: false,
+    }
+    setUsedItems((prev) => [...prev, novo])
+    toast.success(`${servico.name} adicionado como mão de obra.`)
   }
 
   // Remoção no formulário é apenas local: o estoque é ajustado pelo DELTA
@@ -1405,6 +1449,7 @@ export default function ExecuteService() {
                   index={eqIdx}
                   totalEquipments={orderEquipments.length}
                   techStock={techStock}
+                  servicosCatalogo={servicosCatalogo}
                   itemsUsed={usedItems}
                   onAddItem={handleAddEquipmentItem}
                   onRemoveItem={handleRemoveUsedItem}
@@ -1458,11 +1503,29 @@ export default function ExecuteService() {
             <PackageCheck className="w-5 h-5 text-[#81C64D]" />
           </div>
 
+          {/* MÃO DE OBRA — bloco próprio, ANTES das peças (02/12/2026).
+              Fica num cartão separado porque a natureza é outra: serviço não
+              tem saldo, não baixa estoque e não pede quantidade. Misturar na
+              mesma lista confundiria a leitura de quem fecha a OS. */}
+          <div className="bg-emerald-500/5 border border-emerald-600/30 rounded-xl p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <Label className="text-xs font-bold uppercase tracking-wider text-emerald-300 flex items-center gap-2">
+                <Wrench className="w-3.5 h-3.5" />
+                Mão de obra / serviços
+              </Label>
+              <span className="text-[10px] text-slate-400">Não baixa estoque</span>
+            </div>
+            <SeletorMaoDeObra
+              servicos={servicosCatalogo}
+              onAdicionar={handleAddMaoDeObra}
+              desabilitado={order.status === 'finished' && !isAdmin}
+            />
+          </div>
+
           <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row items-end gap-3">
             <div className="flex-1 w-full space-y-1">
-              {/* BUSCA por nome em vez da barra rolante do select nativo
-                  (pedido do dono, 02/12/2026). Com estoque cheio, rolar a
-                  lista em pé e no sol é procura no escuro. */}
+              {/* BUSCA + LISTA COMPLETA do estoque (pedido do dono, 02/12/2026).
+                  A busca sozinha escondia o que o técnico tem no veículo. */}
               <SeletorPecaEstoque
                 itens={techStock as any}
                 valor={selectedStockId}

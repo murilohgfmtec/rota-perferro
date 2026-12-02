@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import type { Equipment, StockItem, UsedItem, ServiceReport, ChecklistItem } from '@/types/database'
 import type { ProcessedImage } from '@/lib/imageCompressor'
 import { serviceReportsService } from '@/services/serviceReports'
-import { SeletorPecaEstoque } from '@/components/SeletorPecaEstoque'
+import { SeletorPecaEstoque, SeletorMaoDeObra } from '@/components/SeletorPecaEstoque'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -29,6 +29,8 @@ interface EquipmentExecutionCardProps {
   totalEquipments: number
   techStock: StockItem[]
   itemsUsed: UsedItem[]
+  /** Serviços do catálogo (mão de obra) — sem estoque, sem quantidade. */
+  servicosCatalogo?: { id: string; name: string; price?: number; unit?: string }[]
   onAddItem: (item: UsedItem) => void
   onRemoveItem: (index: number) => void
   onUpdateItemPrice?: (index: number, newPrice: number) => void
@@ -61,6 +63,7 @@ export function EquipmentExecutionCard({
   totalEquipments,
   techStock,
   itemsUsed,
+  servicosCatalogo = [],
   onAddItem,
   onRemoveItem,
   onUpdateItemPrice,
@@ -95,6 +98,33 @@ export function EquipmentExecutionCard({
       ({ item }) =>
         item.equipment_id === equipment.id || (!item.equipment_id && totalEquipments === 1),
     )
+
+  /**
+   * MÃO DE OBRA NO CARTÃO DO EQUIPAMENTO (02/12/2026).
+   *
+   * O dono pediu: "ao realizar a troca de alguma peça, o técnico também precisa
+   * inserir o valor da mão de obra dessa troca". A troca acontece NO aparelho,
+   * então a mão de obra precisa entrar vinculada a ele — senão o PDF mostra a
+   * peça no climatizador X e a mão de obra solta, sem dono.
+   *
+   * `quantity: 1` porque serviço não tem quantidade; `deductedFromStock: false`
+   * porque serviço não baixa estoque.
+   */
+  const handleAddMaoDeObra = (servico: { id: string; name: string; price?: number }) => {
+    const novo: UsedItem = {
+      catalogItemId: servico.id,
+      name: servico.name,
+      quantity: 1,
+      unit: 'serviço',
+      price: servico.price || 0,
+      deductedFromStock: false,
+      equipment_id: equipment.id,
+      equipment_name: equipment.name,
+      equipment_code: equipment.code,
+    }
+    onAddItem(novo)
+    toast.success(`${servico.name} vinculado ao equipamento ${equipment.code || equipment.name}.`)
+  }
 
   const handleAddStock = () => {
     if (!selectedStockId || disabled) return
@@ -395,6 +425,18 @@ export function EquipmentExecutionCard({
             </Label>
             <span className="text-[11px] text-slate-400">Baixa direta no estoque do técnico</span>
           </div>
+
+          {/* MÃO DE OBRA deste aparelho — antes das peças (02/12/2026).
+              A troca é no equipamento, então a mão de obra vai vinculada a ele. */}
+          {!disabled && (
+            <div className="bg-emerald-500/5 border border-emerald-600/30 rounded-xl p-3 space-y-2">
+              <SeletorMaoDeObra
+                servicos={servicosCatalogo}
+                onAdicionar={handleAddMaoDeObra}
+                desabilitado={disabled}
+              />
+            </div>
+          )}
 
           {/* Seletor de peça do estoque do técnico */}
           {!disabled && (
