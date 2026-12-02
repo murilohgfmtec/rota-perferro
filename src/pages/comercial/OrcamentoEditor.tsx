@@ -3,11 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
 import { crmService, type Revendedor, type DadosOrcamento } from '@/services/crm'
 import { abrirOrcamentoPdf } from '@/lib/orcamentoPdf'
-import {
-  CONDICAO_PADRAO,
-  CONDICAO_PADRAO_RESUMO,
-  ehCondicaoPadrao,
-} from '@/lib/condicoesComerciais'
+import { condicaoPadrao, CONDICAO_PADRAO_RESUMO, ehCondicaoPadrao } from '@/lib/condicoesComerciais'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -262,10 +258,15 @@ export default function OrcamentoEditor() {
   const [itens, setItens] = useState<ItemForm[]>([novoItem()])
   const [revendedorId, setRevendedorId] = useState('')
   const [validade, setValidade] = useState(hojeMais(15))
-  // Nasce com a CONDIÇÃO PADRÃO da empresa (30% na entrega + 5x sem juros no
-  // boleto, definida pelo dono em 19/11/2026). O vendedor só apaga se a venda
-  // tiver condição diferente — o caso comum já vem pronto.
-  const [condicoes, setCondicoes] = useState(CONDICAO_PADRAO)
+  // Nasce com a CONDIÇÃO PADRÃO da empresa, definida pelo dono em 19/11/2026 e
+  // detalhada com os VALORES de cada parcela em 02/12/2026. O vendedor só
+  // apaga se a venda tiver condição diferente — o caso comum já vem pronto.
+  //
+  // O texto depende do total, então ele é REGENERADO quando o total muda
+  // (ver `condicoesTocadas` abaixo). Quem edita à mão assume o texto: a partir
+  // daí a regeneração não mexe mais, para não apagar a condição negociada.
+  const [condicoes, setCondicoes] = useState(() => condicaoPadrao(0))
+  const [condicoesTocadas, setCondicoesTocadas] = useState(false)
   const [observacoes, setObservacoes] = useState('')
   const [repNome, setRepNome] = useState('')
   const [repTelefone, setRepTelefone] = useState('')
@@ -493,6 +494,22 @@ export default function OrcamentoEditor() {
   )
 
   /**
+   * CONDIÇÃO PADRÃO ACOMPANHA O TOTAL — 02/12/2026.
+   *
+   * O dono pediu que a condição padrão mostre "os valores de pagamento de cada
+   * parcela e da entrada". Como esses valores saem do total, o texto tem de ser
+   * reescrito quando o vendedor muda um item — senão o boleto impresso no PDF
+   * fecha num valor e o orçamento em outro.
+   *
+   * Só regenera enquanto o vendedor NÃO editou o campo à mão: quem negociou
+   * condição diferente não pode ter o texto trocado por baixo.
+   */
+  useEffect(() => {
+    if (condicoesTocadas) return
+    setCondicoes(condicaoPadrao(total))
+  }, [total, condicoesTocadas])
+
+  /**
    * REABRE um orçamento já salvo, para reenviar ou ajustar.
    *
    * Busca os dados daquela versão na rota `/crm/propostas/{id}/dados` — a mesma
@@ -518,7 +535,17 @@ export default function OrcamentoEditor() {
             }))
           : [novoItem()],
       )
-      setCondicoes(dados.proposta.condicoes || CONDICAO_PADRAO)
+      // Orçamento reaberto: respeita o texto que foi salvo (pode ter sido
+      // negociado) e marca como editado para a regeneração automática não
+      // sobrescrever o que o vendedor combinou com o cliente.
+      // Total do documento reaberto: soma os itens que vieram da versão salva,
+      // para o texto padrão nascer com os valores certos dessa versão.
+      const totalDaVersao = (dados.itens || []).reduce(
+        (s, it) => s + (Number(it.quantidade) || 0) * (Number(it.valor_unitario) || 0),
+        0,
+      )
+      setCondicoes(dados.proposta.condicoes || condicaoPadrao(totalDaVersao))
+      setCondicoesTocadas(Boolean(dados.proposta.condicoes))
       setObservacoes(dados.proposta.observacoes || '')
       setValidade(dados.proposta.validade || hojeMais(15))
       if (dados.representante?.nome) {
@@ -908,7 +935,12 @@ export default function OrcamentoEditor() {
                 {!ehCondicaoPadrao(condicoes) && (
                   <button
                     type="button"
-                    onClick={() => setCondicoes(CONDICAO_PADRAO)}
+                    onClick={() => {
+                      // Voltar ao padrão também destrava a regeneração: o texto
+                      // volta a acompanhar o total quando um item mudar.
+                      setCondicoesTocadas(false)
+                      setCondicoes(condicaoPadrao(total))
+                    }}
                     className="text-[10px] text-[#81C64D] hover:underline"
                   >
                     usar padrão
@@ -917,13 +949,18 @@ export default function OrcamentoEditor() {
               </div>
               <Textarea
                 value={condicoes}
-                onChange={(e) => setCondicoes(e.target.value)}
-                rows={3}
+                onChange={(e) => {
+                  // Editar à mão assume o texto: a partir daqui a regeneração
+                  // automática não sobrescreve mais o que foi negociado.
+                  setCondicoesTocadas(true)
+                  setCondicoes(e.target.value)
+                }}
+                rows={6}
                 className="bg-slate-900 border-slate-700 text-xs text-white resize-none"
               />
               <p className="text-[10px] text-slate-500">
                 {ehCondicaoPadrao(condicoes)
-                  ? `Padrão da empresa: ${CONDICAO_PADRAO_RESUMO}`
+                  ? `Padrão da empresa: ${CONDICAO_PADRAO_RESUMO} — os valores das parcelas são recalculados quando o total muda.`
                   : 'Condição personalizada — vai sair assim no PDF.'}
               </p>
             </div>
