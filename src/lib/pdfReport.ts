@@ -593,9 +593,36 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
    */
   const todosItens = Array.isArray(report?.items_used) ? report!.items_used! : []
   const idsDosEquipamentos = new Set(allEquipments.map((e) => e.id))
-  const itensForaDeBloco = allEquipments.length
-    ? todosItens.filter((it) => !it.equipment_id || !idsDosEquipamentos.has(it.equipment_id))
-    : todosItens
+  /**
+   * QUEM APARECE NESTA SEÇÃO — sem duplicar (corrigido 02/12/2026).
+   *
+   * O bloco de cada equipamento mostra: itens com `equipment_id` daquele
+   * equipamento E, quando a OS tem UM só equipamento, também os itens SEM
+   * `equipment_id` (regra que já existia, para OS antigas).
+   *
+   * Minha primeira versão desta seção pegava todo item sem `equipment_id`. Numa
+   * OS de um equipamento só, o mesmo item sairia DUAS vezes no PDF do cliente —
+   * uma no bloco e outra aqui. Duplicar linha em documento que vai assinado é
+   * pior que omitir: parece cobrança em dobro.
+   *
+   * Regra agora: esta seção recebe o COMPLEMENTO exato do que o bloco mostra.
+   */
+  let itensForaDeBloco: any[]
+  if (allEquipments.length === 0) {
+    // OS sem equipamento: não existe bloco, então todos vêm para cá.
+    itensForaDeBloco = todosItens
+  } else if (allEquipments.length === 1) {
+    // O bloco já absorve os itens sem vínculo: aqui só restam os órfãos
+    // (apontando para equipamento que não está mais na OS).
+    itensForaDeBloco = todosItens.filter(
+      (it) => it.equipment_id && !idsDosEquipamentos.has(it.equipment_id),
+    )
+  } else {
+    // Vários equipamentos: o bloco só mostra o que tem vínculo com o dele.
+    itensForaDeBloco = todosItens.filter(
+      (it) => !it.equipment_id || !idsDosEquipamentos.has(it.equipment_id),
+    )
+  }
 
   // `ehServico` é declarada uma única vez, no bloco financeiro acima.
   const linhasItensGerais = itensForaDeBloco
