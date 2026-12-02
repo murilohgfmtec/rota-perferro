@@ -2179,6 +2179,9 @@ cronAdd('bling_token_automatico', '0 9,21 * * *', () => {
             (motivo || 'sem detalhe') +
             '. É preciso REAUTORIZAR o Bling.',
         )
+        // Libera a trava do cron: sem isto, uma falha deixaria o registro preso
+        // em "renovando" e nenhuma rotina tentaria de novo.
+        cfgToken.set('renovando_desde', '')
         $app.save(cfgToken)
         $app
           .logger()
@@ -2394,7 +2397,57 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
       return false
     }
   })()
-  if (vencendo || temRefresh) {
+
+  /**
+   * ════════════════════════════════════════════════════════════════════════
+   * TRAVA CONTRA RENOVAÇÃO SIMULTÂNEA — causa do "preciso reautorizar todo dia"
+   * ════════════════════════════════════════════════════════════════════════
+   *
+   * O QUE ACONTECIA (relato do dono, 02/12/2026: "não posso ficar entrando todo
+   * dia para atualizar o token"):
+   *
+   * O Bling usa refresh token que ROTACIONA — cada uso devolve um novo e o
+   * anterior morre na hora. E havia TRÊS rotinas que renovavam sem combinar
+   * entre si:
+   *   1) o cron `bling_pedidos_sync`, a cada 15 minutos;
+   *   2) o cron `bling_token_automatico`, 9h e 21h;
+   *   3) `POST /bing/sincronizar`, chamado pela tela e pelo assistente.
+   *
+   * Como cada uma lia o refresh do banco ANTES de renovar, duas delas podiam
+   * pegar o MESMO refresh token. A primeira girava e gravava o novo; a segunda
+   * usava o antigo — já morto — e o Bling respondia "Invalid refresh token".
+   * Pior: a resposta de erro NÃO devolve refresh novo, então o banco ficava
+   * com o token que já tinha sido consumido. O sistema só voltava com
+   * autorização manual. Todo dia. Isso é corrida, não expiração.
+   *
+   * SOLUÇÃO — REIVINDICAÇÃO ATÔMICA ANTES DE RENOVAR:
+   * grava `renovando_desde` com a hora. Quem escrever primeiro leva a vez.
+   * A segunda rotina vê a marca fresca (menos de 2 minutos) e NÃO renova:
+   * segue com o access token novo que a primeira acabou de gravar.
+   * Marca velha (processo caiu no meio) é ignorada, para não travar para sempre.
+   *
+   * POR QUE 2 MINUTOS: o `$http.send` tem timeout de 25s. Dois minutos cobrem
+   * com folga uma renovação lenta sem bloquear a próxima tentativa real.
+   */
+  let possoRenovar = true
+  try {
+    const travado = cfgToken.getString('renovando_desde') || ''
+    if (travado) {
+      const desde = new Date(travado).getTime()
+      if (!isNaN(desde) && Date.now() - desde < 2 * 60 * 1000) {
+        possoRenovar = false
+      }
+    }
+    if (possoRenovar) {
+      cfgToken.set('renovando_desde', new Date().toISOString())
+      $app.save(cfgToken)
+    }
+  } catch (_) {
+    // Sem a coleção, não trava: melhor tentar renovar do que parar de funcionar.
+    possoRenovar = true
+  }
+
+  if ((vencendo || temRefresh) && possoRenovar) {
     let refresh = ''
     try {
       const brutoR = cfgToken.getString('refresh_token_cifrado') || ''
@@ -2428,6 +2481,8 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
           new Date(Date.now() + (d.expires_in || 3600) * 1000).toISOString(),
         )
         cfgToken.set('renovado_em', new Date().toISOString())
+        // LIBERA A TRAVA: a renovação terminou com sucesso.
+        cfgToken.set('renovando_desde', '')
         $app.save(cfgToken)
       } else {
         // Falha de renovação precisa ser VISÍVEL. Antes ela era silenciosa:
@@ -2437,6 +2492,11 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
         try {
           const corpo = ren.json || {}
           motivo = (corpo.error && corpo.error.description) || corpo.error || ''
+        } catch (_) {}
+        // LIBERA A TRAVA mesmo no erro: travar impediria a próxima rotina de
+        // tentar, e aí uma falha passageira viraria parada permanente.
+        try {
+          cfgToken.set('renovando_desde', '')
         } catch (_) {}
         cfgToken.set(
           'ultimo_erro',
