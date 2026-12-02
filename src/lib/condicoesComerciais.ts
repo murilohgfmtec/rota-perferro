@@ -85,6 +85,60 @@ export function condicaoPadrao(total: number): string {
 export const CONDICAO_PADRAO_RESUMO = '30% de entrada + 5x sem juros no boleto'
 
 /**
+ * DUTO PADRÃO — regra do dono (02/12/2026).
+ *
+ * "o duto é padrão para os equipamentos de teto e não parede: sai no orçamento
+ * os dutos, salvo quando o usuário pedir para alterar."
+ *
+ * CONSEQUÊNCIA PRÁTICA: equipamento de TETO (posição "Teto") sai no orçamento
+ * com duto já descrito nas observações, sem ninguém digitar. Equipamento de
+ * PAREDE não leva duto; e em nenhum dos dois o duto entra na DESCRIÇÃO do item
+ * — descrição é do produto (modelo, vazão), duto é condição da instalação.
+ *
+ * POR QUE AQUI E NÃO NO ITEM: o duto é o mesmo para todo equipamento de teto
+ * vendido. Escrever à mão em cada orçamento garante que um deles saia sem.
+ *
+ * COMO SOBRESCREVER: quem vende pode trocar o texto nas observações do
+ * orçamento. A função só fornece o PADRÃO; o campo editado manda.
+ */
+export const DUTO_TETO_PADRAO =
+  'Dutos inclusos para equipamento de teto (medidas conforme o local da instalação).'
+
+/**
+ * O equipamento é de teto?
+ *
+ * O Rota guarda a posição em texto livre e o cadastro tem variações reais
+ * ("Teto", "teto", "TETO", "No teto"). Comparação sem acento e sem caixa evita
+ * o falso negativo — e falso negativo aqui significa orçamento de teto saindo
+ * sem duto, que é erro comercial, não de tela.
+ */
+export function ehEquipamentoDeTeto(posicao: string | null | undefined): boolean {
+  if (!posicao) return false
+  const p = String(posicao)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+  return p.indexOf('teto') >= 0
+}
+
+/**
+ * Linha de duto que deve entrar nas observações, ou string vazia.
+ *
+ * `pedidoDoUsuario` vazio = usa o padrão; preenchido = o que o vendedor disse
+ * (inclusive "sem duto"), porque a regra do dono é explícita: o padrão vale
+ * "salvo quando o usuário pedir para alterar".
+ */
+export function linhaDutoParaObservacoes(
+  posicao: string | null | undefined,
+  pedidoDoUsuario?: string | null,
+): string {
+  const pedido = String(pedidoDoUsuario || '').trim()
+  if (pedido) return pedido
+  return ehEquipamentoDeTeto(posicao) ? DUTO_TETO_PADRAO : ''
+}
+
+/**
  * Texto legado, sem valores.
  *
  * Mantido apenas para não quebrar import antigo. Código novo usa

@@ -1648,6 +1648,174 @@ routerAdd('GET', '/backend/v1/bling/contatos', (e) => {
    * fantasia, CPF/CNPJ, e-mail e código. É o único jeito de responder "existe
    * esse cliente lá?" com segurança.
    */
+  /**
+   * BUSCA DE CLIENTE PRONTA PARA CADASTRO — `?pronto=1`
+   *
+   * PROBLEMA REAL (02/12/2026): o dono reclamou que "não encontrou corretamente
+   * os dados do cliente no Bling para cadastrar no Rota". A Tina cadastrou a
+   * Rede Cico com dados da Receita Federal e o Bling NUNCA foi consultado de
+   * verdade, porque a busca dela falhou e ninguém voltou a tentar.
+   *
+   * CAUSA: a rota só sabia buscar por NOME. Quem tem o CNPJ em mão — que é o
+   * dado mais confiável para achar cliente — não tinha por onde procurar.
+   *
+   * Esta rota resolve a tarefa inteira numa chamada: recebe nome OU documento,
+   * tenta as DUAS formas no Bling ao vivo, e devolve o contato JÁ COMPLETO
+   * (endereço, telefone, e-mail, IE, fantasia) pronto para virar cliente no
+   * Rota. Nada de cadastrar pela metade e completar depois.
+   */
+  if (String(q.get('pronto') || '') === '1' && (busca || String(q.get('documento') || ''))) {
+    const chaveP = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredoP = $secrets.get('BLING_CLIENT_SECRET') || ''
+    let tokenP = ''
+    try {
+      const cfgP = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+      if (cfgP && segredoP) {
+        const brutoP = cfgP.getString('access_token_cifrado') || ''
+        if (brutoP) tokenP = $security.decrypt(brutoP, chaveP)
+      }
+    } catch (_) {}
+    if (!tokenP) tokenP = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!tokenP) {
+      return e.json(401, {
+        error:
+          'Bling sem token válido. Reautorize o Bling antes de buscar cliente: dado de cadastro ' +
+          'não se inventa, e sem token a busca falha em silêncio.',
+      })
+    }
+
+    const cabP = { Authorization: 'Bearer ' + tokenP, Accept: 'application/json' }
+    const docBruto = String(q.get('documento') || '').replace(/[^0-9]/g, '')
+    const termoNome = String(busca || '').trim()
+
+    /**
+     * TENTATIVAS EM ORDEM DE CONFIABILIDADE.
+     * Documento primeiro: é o único campo que não erra (nome tem acento, "LTDA",
+     * nome fantasia, abreviação). Depois o nome, e por último o nome sem acento,
+     * porque o `pesquisa` do Bling é sensível a acento ("BRACO FORTE" = 0 e
+     * "BRAÇO FORTE" = 1, comprovado em 01/12/2026).
+     */
+    const tentativas = []
+    if (docBruto)
+      tentativas.push({
+        tipo: 'documento',
+        url: '/contatos?numeroDocumento=' + docBruto + '&limite=10',
+      })
+    if (termoNome) {
+      tentativas.push({
+        tipo: 'nome',
+        url: '/contatos?pesquisa=' + encodeURIComponent(termoNome) + '&limite=10',
+      })
+      const semAcento = termoNome
+        .toLowerCase()
+        .replace(/[áàâãä]/g, 'a')
+        .replace(/[éèêë]/g, 'e')
+        .replace(/[íìîï]/g, 'i')
+        .replace(/[óòôõö]/g, 'o')
+        .replace(/[úùûü]/g, 'u')
+        .replace(/ç/g, 'c')
+      if (semAcento !== termoNome.toLowerCase()) {
+        tentativas.push({
+          tipo: 'nome_sem_acento',
+          url: '/contatos?pesquisa=' + encodeURIComponent(semAcento) + '&limite=10',
+        })
+      }
+    }
+
+    const log = []
+    let achado = null
+    for (let t = 0; t < tentativas.length && !achado; t++) {
+      try {
+        const r = $http.send({
+          url: 'https://api.bling.com.br/Api/v3' + tentativas[t].url,
+          method: 'GET',
+          headers: cabP,
+          timeout: 30,
+        })
+        let corpo = r.json || {}
+        const lista = corpo.data || []
+        log.push(
+          tentativas[t].tipo + ': status ' + r.statusCode + ', ' + lista.length + ' resultado(s)',
+        )
+        if (r.statusCode === 401) {
+          return e.json(401, { error: 'Bling recusou o token (401). Reautorize o Bling.' })
+        }
+        // Confere o documento quando foi informado — evita pegar homônimo.
+        for (let i = 0; i < lista.length; i++) {
+          const c = lista[i] || {}
+          if (docBruto) {
+            const docC = String(c.numeroDocumento || '').replace(/[^0-9]/g, '')
+            if (docC === docBruto) {
+              achado = c
+              break
+            }
+          } else if (c.id) {
+            achado = c
+            break
+          }
+        }
+      } catch (erro) {
+        log.push(tentativas[t].tipo + ': erro ' + String(erro))
+      }
+    }
+
+    if (!achado) {
+      return e.json(200, {
+        encontrado: false,
+        tentativas: log,
+        mensagem:
+          'Não encontrei no Bling. Isso NÃO autoriza cadastrar pela metade: peça o CNPJ ao ' +
+          'vendedor e rode de novo com ?documento=; se continuar vazio, o cliente não está no ' +
+          'Bling e o cadastro precisa ser criado lá primeiro.',
+      })
+    }
+
+    // Detalhe completo — a lista não traz endereço nem fantasia (provado em 01/12).
+    let detalhe = achado
+    try {
+      const rd = $http.send({
+        url: 'https://api.bling.com.br/Api/v3/contatos/' + encodeURIComponent(String(achado.id)),
+        method: 'GET',
+        headers: cabP,
+        timeout: 30,
+      })
+      if (rd.statusCode >= 200 && rd.statusCode < 300 && rd.json) {
+        const c2 = (rd.json.data || {})[0] || rd.json.data || {}
+        if (c2 && c2.id) detalhe = c2
+      }
+    } catch (_) {}
+
+    const en = detalhe.endereco || {}
+    const geral = (en && en.geral) || en || {}
+    return e.json(200, {
+      encontrado: true,
+      tentativas: log,
+      bling_id: String(detalhe.id || ''),
+      cliente_pronto_para_cadastro: {
+        name: String(detalhe.nome || ''),
+        company_name: String(detalhe.fantasia || detalhe.nome || ''),
+        document: String(detalhe.numeroDocumento || ''),
+        phone: String(detalhe.telefone || detalhe.celular || ''),
+        email: String(detalhe.email || ''),
+        address: String(geral.endereco || '') + (geral.numero ? ', ' + geral.numero : ''),
+        neighborhood: String(geral.bairro || ''),
+        city: String(geral.municipio || ''),
+        state: String(geral.uf || ''),
+        postal_code: String(geral.cep || ''),
+      },
+      dados_brutos: {
+        fantasia: String(detalhe.fantasia || ''),
+        ie: String(detalhe.ie || ''),
+        tipo: String(detalhe.tipo || ''),
+        email: String(detalhe.email || ''),
+        telefone: String(detalhe.telefone || ''),
+        celular: String(detalhe.celular || ''),
+        endereco: geral,
+        tiposContato: detalhe.tiposContato || [],
+      },
+    })
+  }
+
   if (String(q.get('ao_vivo') || '') === '1' && busca) {
     // Esta rota trabalha com o cache e não carregava token: carrega aqui, do
     // mesmo lugar que as outras (banco cifrado, com o secret só como semente).

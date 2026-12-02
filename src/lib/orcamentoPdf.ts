@@ -113,9 +113,75 @@ function tituloSecao(texto: string): string {
   </div>`
 }
 
-export function gerarHtmlOrcamento(d: DadosOrcamento): string {
+/**
+ * DADOS DA EMITENTE — 02/12/2026.
+ *
+ * PROBLEMA: o PDF imprimia só a logo. O cliente recebia um orçamento sem o
+ * CNPJ da Perferro, sem endereço e sem telefone — e a Tina, para resolver isso,
+ * montou um PDF por fora com os dados digitados à mão. O dono proibiu esse
+ * contorno: o documento tem de sair do sistema.
+ *
+ * Agora estes dados vêm da coleção `empresa` (migration 0079). O campo é
+ * opcional no tipo para não quebrar chamada antiga: sem ele, o cabeçalho segue
+ * como antes, só com a logo. Com ele, sai completo.
+ */
+export type DadosEmitente = {
+  razao_social?: string
+  nome_fantasia?: string
+  cnpj?: string
+  inscricao_estadual?: string
+  endereco?: string
+  numero?: string
+  complemento?: string
+  bairro?: string
+  cidade?: string
+  uf?: string
+  cep?: string
+  telefone?: string
+  whatsapp?: string
+  email?: string
+  site?: string
+  logo?: string
+  rodape_orcamento?: string
+}
+
+export function gerarHtmlOrcamento(d: DadosOrcamento & { emitente?: DadosEmitente }): string {
   const rev = d.proposta.modo === 'revendedor' && d.revendedor ? d.revendedor : null
   const geradoEm = new Date().toLocaleDateString('pt-BR')
+  const emp = d.emitente || {}
+
+  /**
+   * Linha de identificação da emitente, montada só com o que existe.
+   *
+   * Regra do próprio documento (está no topo deste arquivo): o que não existe
+   * não aparece. Então nada de "CNPJ: —" quando o campo estiver vazio; a peça
+   * some e o resto fica alinhado.
+   */
+  const pedacosEmitente: string[] = []
+  if (emp.cnpj) pedacosEmitente.push('CNPJ ' + emp.cnpj)
+  const linhaEndereco = [emp.endereco, emp.numero, emp.complemento]
+    .filter(function (x) {
+      return x && String(x).trim()
+    })
+    .join(', ')
+  const cidadeUf = [emp.cidade, emp.uf].filter(Boolean).join('/')
+  const cepTxt = emp.cep ? 'CEP ' + emp.cep : ''
+  const enderecoCompleto = [
+    linhaEndereco,
+    emp.bairro,
+    [cidadeUf, cepTxt].filter(Boolean).join(' - '),
+  ]
+    .filter(function (x) {
+      return x && String(x).trim()
+    })
+    .join(' · ')
+  if (enderecoCompleto) pedacosEmitente.push(enderecoCompleto)
+  const contatoEmitente = [emp.telefone, emp.whatsapp, emp.email, emp.site]
+    .filter(function (x) {
+      return x && String(x).trim()
+    })
+    .join(' · ')
+  if (contatoEmitente) pedacosEmitente.push(contatoEmitente)
 
   // ---------------------------------------------------------------- itens
   const linhasItens = d.itens
@@ -282,6 +348,28 @@ export function gerarHtmlOrcamento(d: DadosOrcamento): string {
     <div style="font-size:7.5pt;color:${CINZA}">Emitido em ${esc(geradoEm)}</div>
   </div>
 </div>
+
+${
+  /**
+   * IDENTIFICAÇÃO COMPLETA DA EMITENTE — 02/12/2026.
+   *
+   * Antes saía só a logo. O cliente recebia um orçamento sem CNPJ da Perferro:
+   * documento comercial sem emitente identificado não serve para o comprador
+   * abrir ordem de compra, e foi por isso que o bloco existe.
+   *
+   * Só aparece quando há dado: orçamento gerado sem a coleção preenchida sai
+   * exatamente como antes, sem linha vazia.
+   */
+  pedacosEmitente.length
+    ? `<div style="margin-top:7px;padding-bottom:8px;border-bottom:1px solid ${CINZA_LINHA};font-size:7.8pt;color:${CINZA};line-height:1.45">
+      <span style="color:${AZUL};font-weight:700">${esc(emp.razao_social || emp.nome_fantasia || '')}</span>
+      ${emp.razao_social && emp.nome_fantasia ? ` · ${esc(emp.nome_fantasia)}` : ''}
+      <br/>
+      ${pedacosEmitente.map((p) => esc(p)).join(' &nbsp;·&nbsp; ')}
+      ${emp.inscricao_estadual ? ` &nbsp;·&nbsp; IE ${esc(emp.inscricao_estadual)}` : ''}
+    </div>`
+    : ''
+}
 
 <!-- ==================== CLIENTE E CONDIÇÕES DO DOCUMENTO ==================== -->
 <div style="display:flex;gap:10px;margin-top:12px">
