@@ -1084,9 +1084,10 @@ export default function ExecuteService() {
             Rascunho". Relato do dono: "o Adriano iniciou, pausou, a OS apareceu
             como atrasada e só apareceu a opção de salvar rascunho".
           */}
-          {(order.status === 'in_progress' ||
-            order.status === 'paused' ||
-            order.status === 'delayed') && (
+          {/* Aqui só o PAUSAR: retomar tem o seu próprio bloco abaixo. Deixar
+    os dois aparecerem para o mesmo status punha dois botões iguais
+    na tela (aconteceu nesta correção e foi pego na revisão). */}
+          {order.status === 'in_progress' && (
             <Button
               type="button"
               variant="outline"
@@ -1095,7 +1096,7 @@ export default function ExecuteService() {
               className="border-amber-500/40 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 text-xs h-9"
             >
               <PauseCircle className="w-4 h-4 mr-1.5" />
-              {order.status === 'in_progress' ? 'Pausar' : 'Retomar'}
+              Pausar
             </Button>
           )}
 
@@ -1655,7 +1656,16 @@ export default function ExecuteService() {
         </Button>
 
         <div className="flex items-center gap-3">
-          {(order.status === 'open' || order.status === 'delayed') && (
+          {/*
+            "INICIAR OS" — tirar `delayed` daqui (02/12/2026).
+
+            Pela regra do dono, OS que ninguém abriu continua `open`; só vira
+            `delayed` a que foi INICIADA e cujo dia passou (`os_atrasadas.js`).
+            Logo, uma OS atrasada nunca está "por começar": oferecer "Iniciar"
+            nela mandava o técnico refazer a preparação de um serviço que ele já
+            tinha começado. O caminho certo é "Retomar", que é o botão abaixo.
+          */}
+          {order.status === 'open' && (
             <Button
               type="button"
               onClick={openPreparation}
