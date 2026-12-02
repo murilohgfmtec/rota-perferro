@@ -1158,20 +1158,72 @@ export default function ServiceDetail() {
             </div>
 
             <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <strong className="text-slate-300 block">Peças Utilizadas do Estoque:</strong>
-                {report.items_used && report.items_used.length > 0 && (
-                  <span className="text-[11px] font-mono text-[#81C64D] font-bold">
-                    Total: R${' '}
-                    {report.items_used
-                      .reduce((acc, it) => acc + (it.price || 0) * (it.quantity || 0), 0)
-                      .toLocaleString('pt-BR', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      })}
-                  </span>
-                )}
-              </div>
+              {/*
+                SEPARAÇÃO MÃO DE OBRA x PEÇA (dono, 02/12/2026): "sai errado,
+                com a mão de obra constando junto com as peças, mas precisa
+                estar vinculada junto com o valor da OS".
+
+                Aqui a lista vira dois grupos com totais próprios. Serviço é
+                TRABALHO: soma com o valor da OS. Peça é MATERIAL: tem o seu.
+                Misturados, a tela dizia que a OS tinha R$ 470 de peça quando a
+                peça custou R$ 320.
+              */}
+              {(() => {
+                const ehServ = (it: any) => {
+                  const tipo = String(it?.type || '').toLowerCase()
+                  if (tipo === 'service') return true
+                  if (tipo === 'part' || tipo === 'product') return false
+                  if (
+                    String(it?.unit || '')
+                      .toLowerCase()
+                      .indexOf('servi') >= 0
+                  )
+                    return true
+                  const nome = String(it?.name || '')
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .toUpperCase()
+                  return /^(MAO DE OBRA|SERVICO|INSTALACAO|RELOCACAO|ESTRUTURA|VISITA|LAUDO)/.test(
+                    nome,
+                  )
+                }
+                const todos = report.items_used || []
+                const servs = todos.filter(ehServ)
+                const pecas = todos.filter((i) => !ehServ(i))
+                const soma = (l: any[]) =>
+                  l
+                    .reduce((a, i) => a + (i.price || 0) * (i.quantity || 0), 0)
+                    .toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                return (
+                  <>
+                    {servs.length > 0 && (
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <strong className="text-emerald-300 block">
+                            Mão de obra / serviços:
+                          </strong>
+                          <span className="text-[11px] font-mono text-emerald-400 font-bold">
+                            R$ {soma(servs)}
+                          </span>
+                        </div>
+                        <div className="mt-1 rounded-lg bg-emerald-500/5 border border-emerald-600/30 px-2 py-1">
+                          <span className="text-[10px] text-slate-400">
+                            Soma com o valor da OS — serviço não tem quantidade.
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between">
+                      <strong className="text-slate-300 block">Peças utilizadas do estoque:</strong>
+                      {pecas.length > 0 && (
+                        <span className="text-[11px] font-mono text-[#81C64D] font-bold">
+                          Total: R$ {soma(pecas)}
+                        </span>
+                      )}
+                    </div>
+                  </>
+                )
+              })()}
               {report.items_used && report.items_used.length > 0 ? (
                 <div className="space-y-1.5">
                   {report.items_used.map((item, idx) => {

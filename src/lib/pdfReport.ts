@@ -72,10 +72,48 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
 
   const logoPerferro = logoPerferroAsset
 
-  const totalItemsCost = (report?.items_used || []).reduce(
-    (acc, it) => acc + (it.price ? it.price * it.quantity : 0),
-    0,
-  )
+  /**
+   * SEPARAÇÃO PEÇA x MÃO DE OBRA (pedido do dono, 02/12/2026):
+   * "sai errado, com a mão de obra constando junto com as peças, mas precisa
+   * estar vinculada junto com o valor da OS".
+   *
+   * O QUE ESTAVA ERRADO: todo item do relatório entrava no mesmo balde. A mão
+   * de obra aparecia como "Peças/Serviços" e inflava o valor de peças, então o
+   * cliente lia "Peças: R$ 470" numa OS em que a peça custou R$ 320.
+   *
+   * REGRA CERTA:
+   *  - PEÇA/PRODUTO  -> soma em Peças.
+   *  - SERVIÇO/MÃO DE OBRA -> soma no SERVIÇO, junto com o valor fechado da OS
+   *    (`order.total_value`). É a mesma natureza: trabalho, não material.
+   *
+   * COMO CLASSIFICAR: o item do relatório é JSON e nem sempre guarda o tipo do
+   * catálogo (relatórios antigos não guardam). Por isso três pistas, na ordem:
+   * `type`, `unit = 'serviço'` e o próprio nome.
+   */
+  const ehServico = (it: any) => {
+    const tipo = String(it?.type || '').toLowerCase()
+    if (tipo === 'service') return true
+    if (tipo === 'part' || tipo === 'product') return false
+    const unidade = String(it?.unit || '').toLowerCase()
+    if (unidade.indexOf('servi') >= 0) return true
+    const semAcento = String(it?.name || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toUpperCase()
+    return /^(MAO DE OBRA|SERVICO|INSTALACAO|RELOCACAO|ESTRUTURA|VISITA|LAUDO)/.test(semAcento)
+  }
+
+  const todosItensRelatorio: any[] = Array.isArray(report?.items_used) ? report!.items_used! : []
+  const itensServico = todosItensRelatorio.filter((it) => ehServico(it))
+  const itensPeca = todosItensRelatorio.filter((it) => !ehServico(it))
+
+  const somaItens = (lista: any[]) =>
+    lista.reduce((acc, it) => acc + (Number(it.price) || 0) * (Number(it.quantity) || 0), 0)
+
+  const totalItemsCost = somaItens(todosItensRelatorio)
+  const maoDeObraCost = somaItens(itensServico)
+  const pecasCost = somaItens(itensPeca)
+  const totalPecasUnidades = itensPeca.reduce((a, b) => a + (Number(b.quantity) || 0), 0)
 
   // Map de fotos do relatório
   const photosList: string[] = report?.photos
@@ -559,21 +597,7 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
     ? todosItens.filter((it) => !it.equipment_id || !idsDosEquipamentos.has(it.equipment_id))
     : todosItens
 
-  const ehServico = (it: any) => {
-    const porTipo = String(it?.type || '').toLowerCase() === 'service'
-    const porPreco =
-      String(it?.unit || '')
-        .toLowerCase()
-        .indexOf('servi') >= 0
-    const porNome =
-      /^(MAO DE OBRA|MÃO DE OBRA|SERVICO|SERVIÇO|INSTALACAO|INSTALAÇÃO|RELOCACAO|RELOCAÇÃO|ESTRUTURA)/i.test(
-        String(it?.name || '')
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, ''),
-      )
-    return porTipo || porPreco || porNome
-  }
-
+  // `ehServico` é declarada uma única vez, no bloco financeiro acima.
   const linhasItensGerais = itensForaDeBloco
     .map((it) => {
       const uPrice = Number(it.price) || 0
@@ -637,26 +661,46 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
   // "Valor Definido da OS" e "Total Peças/Serviços") e o total não existia — o cliente
   // tinha de somar de cabeça. total_value pode ser null/'' na base: conta como 0.
   const serviceValue = Number(order.total_value) || 0
-  const itemsCost = Number(totalItemsCost) || 0
-  const serviceTotalValue = serviceValue + itemsCost
+
+  /**
+   * MÃO DE OBRA VAI JUNTO COM O VALOR DA OS (dono, 02/12/2026).
+   *
+   * "precisa estar vinculada junto com o valor da OS".
+   *
+   * Os dois são a mesma coisa para o cliente: TRABALHO. Somam na linha
+   * "Serviço". Peça é MATERIAL e fica na sua própria linha. Antes tudo caía em
+   * "Peças/Serviços" e o papel dizia que a OS tinha R$ 470 de peça quando a
+   * peça custou R$ 320 — a mão de obra ia embutida no lugar errado.
+   */
+  const maoDeObra = Number(maoDeObraCost) || 0
+  const pecas = Number(pecasCost) || 0
+  const servicoComMaoDeObra = serviceValue + maoDeObra
+  const serviceTotalValue = servicoComMaoDeObra + pecas
+
   const money = (value: number) =>
     (Number(value) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
-  const formattedServiceValue = money(serviceValue)
-  const formattedItemsCost = money(itemsCost)
+  const fmtServico = money(servicoComMaoDeObra)
+  const fmtMaoObra = money(maoDeObra)
+  const fmtPecas = money(pecas)
   const formattedServiceTotal = money(serviceTotalValue)
 
-  // Detalhamento discreto (só quando existe o que detalhar) + total em destaque
+  // Detalhamento: Serviço (OS + mão de obra) e Peças, separados. Quando há mão
+  // de obra, ela aparece aberta dentro de "Serviço" para o cliente conferir.
   const summaryBreakdownHtml =
-    serviceValue > 0 || itemsCost > 0
+    servicoComMaoDeObra > 0 || pecas > 0
       ? `<div style="display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed #cbd5e1; font-size: 11px; color: #64748b;">
           ${
-            serviceValue > 0
-              ? `<span>Serviço: <strong style="color: #475569;">${formattedServiceValue}</strong></span>`
+            servicoComMaoDeObra > 0
+              ? `<span>Serviço: <strong style="color: #475569;">${fmtServico}</strong>${
+                  maoDeObra > 0
+                    ? `<span style="color: #94a3b8;"> (OS ${money(serviceValue)} + mão de obra ${fmtMaoObra})</span>`
+                    : ''
+                }</span>`
               : ''
           }
           ${
-            itemsCost > 0
-              ? `<span>Peças/Serviços: <strong style="color: #475569;">${formattedItemsCost}</strong></span>`
+            pecas > 0
+              ? `<span>Peças: <strong style="color: #475569;">${fmtPecas}</strong></span>`
               : ''
           }
         </div>`
@@ -685,7 +729,7 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
       </div>
       <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; font-size: 12px; color: #475569;">
         <div><strong>Equipamentos Atendidos:</strong> ${allEquipments.length}</div>
-        <div><strong>Total de Peças/Insumos:</strong> ${(report?.items_used || []).reduce((a, b) => a + b.quantity, 0)} un</div>
+        <div><strong>Total de Peças/Insumos:</strong> ${totalPecasUnidades} un</div>
         <div><strong>Fotos Anexadas:</strong> ${photosList.length}</div>
       </div>
       ${summaryTotalHtml}
