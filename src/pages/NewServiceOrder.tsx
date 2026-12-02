@@ -408,8 +408,39 @@ export default function NewServiceOrder() {
       )
       navigate(`/servicos/${newOrder.id}`)
     } catch (err) {
+      /**
+       * O ERRO DO SERVIDOR PRECISA CHEGAR NA TELA (02/12/2026).
+       *
+       * A MARIA EDUARDA relatou "não consigo criar OS". A causa era real e
+       * explicável: o técnico já tinha outra OS no mesmo dia e horário, e o
+       * servidor respondeu 400 com a mensagem certa —
+       * "O técnico já tem a OS OS-2026-1203 em 02/12/2026 às 09:00. Mude o
+       * horário, escolha outro técnico..."
+       *
+       * A tela jogava isso no console e mostrava um "Erro ao salvar" genérico.
+       * Para quem está usando, "erro ao salvar" é o mesmo que "não funciona", e
+       * a pessoa tenta de novo do mesmo jeito. Mensagem de erro sem motivo é
+       * pior que nenhuma: faz perder tempo procurando defeito onde não há.
+       */
       console.error(err)
-      toast.error('Erro ao salvar a nova ordem de serviço.')
+      const bruto: any = err
+      const doServidor =
+        (bruto && bruto.response && bruto.response.message) ||
+        (bruto && bruto.message) ||
+        (bruto && bruto.data && bruto.data.message) ||
+        ''
+      const detalhe = Array.isArray(bruto?.response?.data)
+        ? bruto.response.data
+            .map((d: any) => d?.message)
+            .filter(Boolean)
+            .join(' ')
+        : ''
+      const texto =
+        doServidor && doServidor !== 'Failed to create record.'
+          ? doServidor
+          : detalhe ||
+            'Erro ao salvar a nova ordem de serviço. Se o problema continuar, avise o administrador.'
+      toast.error(texto, { duration: 8000 })
     } finally {
       setSubmitting(false)
     }
