@@ -535,6 +535,102 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
     `
   }
 
+  /**
+   * PEÇAS E MÃO DE OBRA — SEÇÃO PRÓPRIA DO RELATÓRIO (02/12/2026).
+   *
+   * BUG RELATADO PELO DONO: "no relatório, não apareceu no PDF qual serviço e
+   * qual peça foi adicionado na OS, apenas o valor".
+   *
+   * CAUSA: a lista de itens vivia DENTRO do bloco de cada equipamento
+   * (`eqItems`, filtrado por `equipment_id`). Quando a OS não tem equipamento —
+   * ou quando o item é lançado na seção geral da tela, que não carrega
+   * `equipment_id` — não existe bloco onde ele caiba. O valor entrava no total
+   * (`totalItemsCost`) e o item sumia da vista. O cliente recebia um papel
+   * dizendo "R$ 470,00" sem dizer do quê.
+   *
+   * REGRA NOVA: TODO item do relatório aparece. Os itens que já saem dentro do
+   * bloco do equipamento continuam lá (com subtotal); aqui entram os ÓRFÃOS (sem
+   * equipamento) e, se a OS não tiver nenhum bloco de equipamento, entram todos.
+   * A marcação evita contar duas vezes o mesmo item.
+   */
+  const todosItens = Array.isArray(report?.items_used) ? report!.items_used! : []
+  const idsDosEquipamentos = new Set(allEquipments.map((e) => e.id))
+  const itensForaDeBloco = allEquipments.length
+    ? todosItens.filter((it) => !it.equipment_id || !idsDosEquipamentos.has(it.equipment_id))
+    : todosItens
+
+  const ehServico = (it: any) => {
+    const porTipo = String(it?.type || '').toLowerCase() === 'service'
+    const porPreco =
+      String(it?.unit || '')
+        .toLowerCase()
+        .indexOf('servi') >= 0
+    const porNome =
+      /^(MAO DE OBRA|MÃO DE OBRA|SERVICO|SERVIÇO|INSTALACAO|INSTALAÇÃO|RELOCACAO|RELOCAÇÃO|ESTRUTURA)/i.test(
+        String(it?.name || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, ''),
+      )
+    return porTipo || porPreco || porNome
+  }
+
+  const linhasItensGerais = itensForaDeBloco
+    .map((it) => {
+      const uPrice = Number(it.price) || 0
+      const qtd = Number(it.quantity) || 1
+      const servico = ehServico(it)
+      const tot = uPrice * qtd
+      return `
+        <tr style="border-bottom: 1px solid #e2e8f0;">
+          <td style="padding: 7px 10px; color: #1e293b; font-weight: 500;">
+            ${esc(it.name)}
+            ${
+              servico
+                ? '<span style="display: inline-block; margin-left: 6px; padding: 1px 6px; background: #dcfce7; color: #166534; border-radius: 4px; font-size: 9px; font-weight: 700; text-transform: uppercase;">Mão de obra</span>'
+                : ''
+            }
+            ${
+              it.equipment_code
+                ? '<span style="display: block; font-size: 10px; color: #94a3b8; font-weight: 400;">Equipamento ' +
+                  esc(it.equipment_code) +
+                  '</span>'
+                : ''
+            }
+          </td>
+          <td style="padding: 7px 10px; text-align: center; color: #64748b;">${
+            servico ? '—' : qtd + ' ' + esc(it.unit || 'un')
+          }</td>
+          <td style="padding: 7px 10px; text-align: right; color: #64748b; font-size: 11px;">R$ ${uPrice.toFixed(2)}</td>
+          <td style="padding: 7px 10px; text-align: right; color: #1e293b; font-weight: 600;">R$ ${tot.toFixed(2)}</td>
+        </tr>
+      `
+    })
+    .join('')
+
+  const itensGeraisHtml = itensForaDeBloco.length
+    ? `
+      <div class="box" style="page-break-inside: avoid;">
+        <div class="section-title">Peças e Mão de Obra Aplicadas</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Descrição do Item</th>
+              <th style="width: 100px; text-align: center;">Quantidade</th>
+              <th style="width: 100px; text-align: right;">Valor Unit.</th>
+              <th style="width: 110px; text-align: right;">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${linhasItensGerais}
+          </tbody>
+        </table>
+        <div style="margin-top: 8px; font-size: 9px; color: #94a3b8;">
+          Serviços não têm quantidade: são cobrados por serviço, não por unidade.
+        </div>
+      </div>
+    `
+    : ''
+
   // Resumo Financeiro Geral da OS.
   // Um único total fecha o bloco: valor do serviço (order.total_value) + peças/insumos
   // lançados no relatório. Antes o mesmo valor aparecia até três vezes ("Valor da OS",
@@ -772,6 +868,11 @@ export function buildReportDocumentHtml(data: ServiceReportData): string {
 
       <!-- 2. Detalhamento Separado POR EQUIPAMENTO -->
       ${equipmentsBlocksHtml}
+
+      <!-- 2b. Peças e mão de obra que não pertencem a um bloco de equipamento.
+           Sem esta seção, OS sem equipamento (ou item lançado na parte geral da
+           tela) mostrava só o valor no resumo, sem dizer do quê (02/12/2026). -->
+      ${itensGeraisHtml}
 
       <!-- Fotos que não pertencem a nenhum equipamento -->
       ${fotosSemVinculoHtml}
