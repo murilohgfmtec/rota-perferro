@@ -205,8 +205,11 @@ export interface DadosOrcamento {
     valor_unitario: number
     total: number
     foto: string
+    /** Todas as fotos do cadastro do catálogo (o dono pediu as três). */
+    fotos?: string[]
     especificacoes: string
     observacao: string
+    catalog_item_id?: string
   }>
   anexos: Array<{ nome: string; url: string }>
 }

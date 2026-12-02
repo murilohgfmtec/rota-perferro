@@ -169,7 +169,27 @@ routerAdd(
       let especificacoes = it.especificacoes || ''
       let descricao = it.descricao || ''
 
+      /**
+       * ITEM ESCOLHIDO NO CATÁLOGO — tudo vem do cadastro (02/12/2026).
+       *
+       * ERRO APONTADO PELO DONO: "o orçamento continua escrevendo o modelo na
+       * descrição e não adicionando o item". A causa: a tela preenchia o campo
+       * editável com `c.name` — só o MODELO ("CP1500") — e mandava essa string
+       * como descrição. O cadastro tinha uma descrição comercial completa, mas
+       * ninguém a usava. O vendedor podia editar por cima e aí o item deixava
+       * de refletir o produto cadastrado.
+       *
+       * AGORA: quando o item veio do catálogo, descrição, especificações e
+       * FOTOS saem do cadastro e a tela não deixa editar. Quem quiser texto
+       * diferente cancela o vínculo e escreve à mão — assim fica claro que é
+       * texto livre, e não o produto.
+       *
+       * FOTOS: o dono pediu as TRÊS (as mesmas que estão no cadastro), não só a
+       * primeira. Antes este bloco pegava nomes[0] e descartava o resto — o PDF
+       * imprimia uma foto enquanto o cadastro tinha três.
+       */
       const catId = it.catalog_item_id || ''
+      let fotosModelo = []
       if (catId) {
         try {
           const ci = $app.findRecordById('catalog_items', catId)
@@ -184,31 +204,47 @@ routerAdd(
             const brutoArquivo = ci.getString('fotos')
             if (brutoArquivo) nomes = String(brutoArquivo).split(',')
           }
-          if (!foto && nomes.length) {
-            const primeiro = String(nomes[0]).trim()
-            if (primeiro) {
-              foto =
-                '/api/files/' +
-                ci.collection().id +
-                '/' +
-                ci.id +
-                '/' +
-                encodeURIComponent(primeiro)
-            }
+          for (let n = 0; n < nomes.length; n++) {
+            const nomeArq = String(nomes[n]).trim()
+            if (!nomeArq) continue
+            fotosModelo.push(
+              '/api/files/' + ci.collection().id + '/' + ci.id + '/' + encodeURIComponent(nomeArq),
+            )
           }
+          if (!foto && fotosModelo.length) foto = fotosModelo[0]
           if (!especificacoes) especificacoes = ci.getString('especificacoes')
+          // Descrição COMERCIAL do cadastro, não o nome do modelo. `description`
+          // é o nome do campo no banco; o rótulo na tela é "Descrição".
           if (!descricao) descricao = ci.getString('description')
         } catch (_) {}
       }
 
+      /**
+       * QUAL DESCRIÇÃO MANDA (02/12/2026).
+       *
+       * Item vindo do catálogo usa a descrição DO CADASTRO, não a que veio no
+       * corpo da requisição: era exatamente aqui que o modelo ("CP1500")
+       * sobrescrevia a descrição comercial, e o orçamento saía descrevendo o
+       * item por um código de modelo.
+       *
+       * Item livre (sem catálogo) usa o texto digitado — é o caso do serviço
+       * avulso, que não tem cadastro para copiar.
+       */
+      const ehDoCatalogo = !!catId
+      const descricaoFinal =
+        ehDoCatalogo && descricao ? descricao : it.descricao || descricao || it.nome || 'Item'
+
       itensFinais.push({
-        descricao: it.descricao || descricao || it.nome || 'Item',
+        descricao: descricaoFinal,
         quantidade: Number(it.quantidade || 1),
         valor_unitario: Number(it.valor_unitario || it.valor || 0),
         total: Number(it.quantidade || 1) * Number(it.valor_unitario || it.valor || 0),
         foto: foto,
+        // Todas as fotos do cadastro: o dono pediu as três, não uma.
+        fotos: fotosModelo,
         especificacoes: especificacoes,
         observacao: it.observacao || '',
+        catalog_item_id: catId,
       })
     }
 

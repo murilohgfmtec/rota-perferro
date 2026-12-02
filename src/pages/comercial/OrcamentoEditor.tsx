@@ -79,6 +79,8 @@ const TIPO_ROTULO: Record<string, string> = {
 interface ItemCatalogo {
   id: string
   name: string
+  /** Descrição comercial do cadastro — é ela que o item do orçamento mostra. */
+  description: string
   code: string
   type: string
   price: number
@@ -451,6 +453,7 @@ export default function OrcamentoEditor() {
       .getFullList<{
         id: string
         name: string
+        description: string
         code: string
         type: string
         price: number
@@ -462,6 +465,7 @@ export default function OrcamentoEditor() {
           lista.map((c) => ({
             id: c.id,
             name: c.name,
+            description: c.description || '',
             code: c.code,
             type: c.type,
             price: c.price || 0,
@@ -527,7 +531,20 @@ export default function OrcamentoEditor() {
         (dados.itens || []).length
           ? dados.itens.map((it) => ({
               chave: Math.random().toString(36).slice(2),
-              catalog_item_id: '',
+              /*
+               * PRESERVAR O VÍNCULO COM O CATÁLOGO (02/12/2026).
+               *
+               * Aqui estava uma das causas de "o orçamento escreve o modelo e
+               * não o item": ao reabrir uma versão salva, o vínculo era zerado
+               * (`catalog_item_id: ''`). Na próxima gravação o item virava
+               * texto livre, perdia especificação, foto e vínculo com o
+               * produto — e ninguém percebia, porque a tela mostrava a
+               * descrição antiga.
+               *
+               * A rota `/dados` agora devolve `catalog_item_id` para a tela
+               * poder devolver o vínculo ao formulário.
+               */
+              catalog_item_id: it.catalog_item_id || '',
               descricao: it.descricao || '',
               quantidade: Number(it.quantidade) || 1,
               valor_unitario: Number(it.valor_unitario) || 0,
@@ -566,6 +583,23 @@ export default function OrcamentoEditor() {
     }
   }
 
+  /**
+   * ESCOLHER DO CATÁLOGO — traz o item completo, não só o modelo.
+   *
+   * ERRO APONTADO PELO DONO (02/12/2026): "o orçamento continua escrevendo o
+   * modelo na descrição e não adicionando o item". A tela preenchia o campo com
+   * `c.name` — o MODELO puro ("CP1500") — e o vendedor mandava isso como
+   * descrição do item. O cadastro tinha a descrição comercial completa e ela
+   * nunca aparecia.
+   *
+   * Agora a descrição vem de `description` (o campo Descrição do cadastro) e cai
+   * em `name` só quando o cadastro estiver sem descrição — melhor mostrar o
+   * modelo do que campo vazio.
+   *
+   * A tela também passa a TRAVAR o campo (ver `editavel`), porque item de
+   * catálogo tem de refletir o produto: se o vendedor escrever por cima, o
+   * orçamento e o cadastro divergem e ninguém sabe qual é o certo depois.
+   */
   const escolherDoCatalogo = (chave: string, catalogoId: string) => {
     const c = catalogo.find((x) => x.id === catalogoId)
     setItens((atual) =>
@@ -574,13 +608,43 @@ export default function OrcamentoEditor() {
           ? {
               ...it,
               catalog_item_id: catalogoId,
-              descricao: c ? c.name : it.descricao,
+              descricao: c ? c.description || c.name : it.descricao,
               valor_unitario: c && c.price ? c.price : it.valor_unitario,
             }
           : it,
       ),
     )
   }
+
+  /** Cancelar o vínculo devolve o campo para edição manual, sem apagar o texto. */
+  const desvincularDoCatalogo = (chave: string) => {
+    setItens((atual) =>
+      atual.map((it) => (it.chave === chave ? { ...it, catalog_item_id: '' } : it)),
+    )
+  }
+
+  /**
+   * REMOVE LINHAS DE REPRESENTANTE DAS OBSERVAÇÕES.
+   *
+   * Pedido do dono (02/12/2026): "não precisa escrever nas observações o
+   * representante e seus dados novamente, visto que estão inseridos na parte de
+   * parceiros". O PDF já imprime o quadro do parceiro — repetir no texto cria
+   * duas versões do mesmo dado, e quando o representante muda uma delas fica
+   * velha no papel.
+   *
+   * Remove a LINHA inteira que cita representante, e só ela: apagar o bloco de
+   * observações por conter a palavra seria destrutivo demais num campo livre
+   * onde também moram frete, prazo e DIFAL.
+   */
+  const removerLinhasDeRepresentante = (texto: string) =>
+    texto
+      .split('\n')
+      .filter((linha) => !/representante|juraaci|regis/i.test(linha))
+      // Limpa as linhas em branco que sobram da remoção, sem juntar parágrafos
+      // que existiam antes.
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
 
   const atualizar = (chave: string, campo: keyof ItemForm, valor: string | number) => {
     setItens((atual) => atual.map((it) => (it.chave === chave ? { ...it, [campo]: valor } : it)))
@@ -886,13 +950,44 @@ export default function OrcamentoEditor() {
 
                 <div className="grid grid-cols-12 gap-1.5">
                   <div className="col-span-6 space-y-1">
-                    <Label className="text-[10px] text-slate-400">Descrição</Label>
+                    <Label className="text-[10px] text-slate-400">
+                      Descrição
+                      {it.catalog_item_id ? (
+                        <span className="text-emerald-400/80"> — do cadastro</span>
+                      ) : null}
+                    </Label>
+                    {/*
+                      ITEM DO CATÁLOGO: descrição travada, vinda do cadastro.
+                      Pedido do dono (02/12/2026): o orçamento estava escrevendo
+                      o modelo ("CP1500") no lugar do produto. Deixar o campo
+                      livre é o que permitia isso acontecer de novo.
+                      O caminho para texto próprio é "Trocar para item avulso".
+                    */}
                     <Input
                       value={it.descricao}
                       onChange={(e) => atualizar(it.chave, 'descricao', e.target.value)}
+                      readOnly={!!it.catalog_item_id}
+                      title={
+                        it.catalog_item_id
+                          ? 'Vem do cadastro do catálogo. Para escrever outro texto, troque para item avulso.'
+                          : undefined
+                      }
                       placeholder="Ex.: Bomba submersa 2.700 L/h"
-                      className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+                      className={
+                        it.catalog_item_id
+                          ? 'bg-slate-800 border-slate-700 text-xs text-slate-300 h-8'
+                          : 'bg-slate-900 border-slate-700 text-xs text-white h-8'
+                      }
                     />
+                    {it.catalog_item_id ? (
+                      <button
+                        type="button"
+                        onClick={() => desvincularDoCatalogo(it.chave)}
+                        className="text-[10px] text-slate-400 underline hover:text-white"
+                      >
+                        Trocar para item avulso
+                      </button>
+                    ) : null}
                   </div>
                   <div className="col-span-2 space-y-1">
                     <Label className="text-[10px] text-slate-400">Qtd</Label>
@@ -969,10 +1064,36 @@ export default function OrcamentoEditor() {
               <Textarea
                 value={observacoes}
                 onChange={(e) => setObservacoes(e.target.value)}
-                rows={2}
-                placeholder="Ex.: inclui deslocamento até o local"
+                rows={4}
+                placeholder="Ex.: inclui frete, montagem e startup. Dutos inclusos para equipamento de teto."
                 className="bg-slate-900 border-slate-700 text-xs text-white resize-none"
               />
+              {/*
+                REPRESENTANTE NÃO VAI NAS OBSERVAÇÕES.
+                Pedido do dono (02/12/2026): "não precisa escrever nas
+                observações o representante e seus dados novamente, visto que
+                estão inseridos na parte de parceiros". O PDF já tem quadro
+                próprio do parceiro/representante; repetir no texto suja o
+                documento e ainda corre o risco de divergir do cadastro.
+                O aviso não bloqueia: quem já colou pode apagar com um clique.
+              */}
+              {/representante|juraaci|regis/i.test(observacoes) ? (
+                <div className="flex items-center justify-between gap-2 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1">
+                  <span className="text-[10px] text-amber-300">
+                    O representante já aparece no quadro de parceiros do PDF.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setObservacoes(removerLinhasDeRepresentante(observacoes))}
+                    className="whitespace-nowrap text-[10px] font-semibold text-amber-200 underline hover:text-white"
+                  >
+                    Remover
+                  </button>
+                </div>
+              ) : null}
+              <p className="text-[10px] text-slate-500">
+                Aqui vão frete, montagem, startup, duto, prazo e DIFAL. Não repita o representante.
+              </p>
             </div>
           </Card>
         </div>

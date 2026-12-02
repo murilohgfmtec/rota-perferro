@@ -201,28 +201,52 @@ export function gerarHtmlOrcamento(d: DadosOrcamento & { emitente?: DadosEmitent
     })
     .join('')
 
-  // ------------------------------------------------------- página de fotos
-  const itensComFoto = d.itens.filter((it) => it.foto)
+  /**
+   * PÁGINA DE FOTOS — agora com TODAS as fotos do cadastro.
+   *
+   * O dono apontou em 02/12/2026: "você adicionou apenas uma do duto e não do
+   * equipamento, a Tina adicionou três puxadas do site, gostaria que fosse as
+   * três". O cadastro do CP1500 já tinha as três; este bloco usava só a
+   * primeira e as outras duas nunca chegavam ao papel.
+   *
+   * LAYOUT: o primeiro aparelho ocupa a linha inteira com as suas fotos lado a
+   * lado (é o equipamento principal da proposta); os demais ficam em dois
+   * cartões por linha. Foto grande demais empurra especificação para a página
+   * seguinte e o cliente lê a ficha sem saber de que aparelho ela é.
+   */
+  const itensComFoto = d.itens.filter(function (it) {
+    return (it.fotos && it.fotos.length) || it.foto
+  })
+  const fotosDe = function (it: any) {
+    if (it.fotos && it.fotos.length) return it.fotos
+    return it.foto ? [it.foto] : []
+  }
   const galeria = itensComFoto.length
     ? `<div style="page-break-before:always">
       ${tituloSecao('Equipamentos deste orçamento')}
-      <div style="display:flex;flex-wrap:wrap;gap:10px">
-        ${itensComFoto
-          .map(
-            (
-              it,
-            ) => `<div style="width:48%;border:1px solid ${CINZA_LINHA};border-radius:8px;overflow:hidden;page-break-inside:avoid">
-            <div style="height:132px;background:${CINZA_FUNDO};display:flex;align-items:center;justify-content:center">
-              <img src="${absoluta(it.foto)}" style="max-width:100%;max-height:132px;object-fit:contain" />
+      ${itensComFoto
+        .map(function (it, indice) {
+          const lista = fotosDe(it)
+          const larguraFoto = lista.length > 1 ? Math.floor(100 / Math.min(lista.length, 3)) : 100
+          return `<div style="margin-bottom:12px;border:1px solid ${CINZA_LINHA};border-radius:8px;overflow:hidden;page-break-inside:avoid">
+            <div style="display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:${CINZA_FUNDO}">
+              ${lista
+                .map(function (url) {
+                  return `<div style="width:${larguraFoto}%;min-width:${larguraFoto}%;height:${
+                    indice === 0 ? 190 : 150
+                  }px;display:flex;align-items:center;justify-content:center;background:#ffffff;border:1px solid ${CINZA_LINHA};border-radius:6px">
+                    <img src="${absoluta(url)}" style="max-width:100%;max-height:100%;object-fit:contain" />
+                  </div>`
+                })
+                .join('')}
             </div>
             <div style="padding:8px 10px;border-top:1px solid ${CINZA_LINHA}">
-              <div style="font-size:9pt;font-weight:700;color:${AZUL};line-height:1.25">${esc(it.descricao)}</div>
-              ${it.especificacoes ? `<div style="font-size:7.5pt;color:${CINZA};margin-top:3px;line-height:1.35">${esc(it.especificacoes)}</div>` : ''}
+              <div style="font-size:10pt;font-weight:700;color:${AZUL};line-height:1.25">${esc(it.descricao)}</div>
+              ${it.especificacoes ? `<div style="font-size:7.8pt;color:${CINZA};margin-top:3px;line-height:1.4">${esc(it.especificacoes)}</div>` : ''}
             </div>
-          </div>`,
-          )
-          .join('')}
-      </div>
+          </div>`
+        })
+        .join('')}
     </div>`
     : ''
 
