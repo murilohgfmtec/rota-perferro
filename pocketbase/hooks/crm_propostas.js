@@ -216,6 +216,15 @@ routerAdd(
               '/api/files/' + ci.collection().id + '/' + ci.id + '/' + encodeURIComponent(nomeArq),
             )
           }
+          /**
+           * A FOTO ESCOLHIDA NO ITEM VENCE O CADASTRO — corrigido em 02/12/2026.
+           *
+           * Mesma regra que já valia para `especificacoes`: só cai no cadastro
+           * quando o item não traz o seu. Aqui a condição era `!foto`, mas
+           * `foto` já vinha preenchida com o primeiro arquivo do catálogo mais
+           * abaixo, então a foto do item era descartada em silêncio — o
+           * vendedor trocava a imagem e o PDF saía com a antiga.
+           */
           if (!foto && fotosModelo.length) foto = fotosModelo[0]
           if (!especificacoes) especificacoes = ci.getString('especificacoes')
           /**
@@ -273,8 +282,18 @@ routerAdd(
         valor_unitario: Number(it.valor_unitario || it.valor || 0),
         total: Number(it.quantidade || 1) * Number(it.valor_unitario || it.valor || 0),
         foto: foto,
-        // Todas as fotos do cadastro: o dono pediu as três, não uma.
-        fotos: fotosModelo,
+        /**
+         * FOTO DO ITEM VENCE A DO CADASTRO — corrigido em 02/12/2026.
+         *
+         * O PDF monta a galeria a partir de `fotos`, e essa lista vinha SEMPRE
+         * do catálogo. Resultado: o vendedor informava a foto daquele
+         * orçamento (campo `foto_url` do item), ela aparecia em `foto`, e a
+         * galeria imprimia a do cadastro — a troca não tinha efeito nenhum.
+         *
+         * Agora: se o item trouxe a sua foto, a galeria usa SÓ ela; sem foto no
+         * item, continua valendo o catálogo (todas as que houver).
+         */
+        fotos: it.foto_url ? [it.foto_url] : fotosModelo,
         especificacoes: especificacoes,
         observacao: it.observacao || '',
         catalog_item_id: catId,
