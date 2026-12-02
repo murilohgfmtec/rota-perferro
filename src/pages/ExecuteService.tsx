@@ -1064,7 +1064,9 @@ export default function ExecuteService() {
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Botão Iniciar: visível quando Aberto (ou atrasado) -> Abre modal obrigatório de Preparação */}
-          {(order.status === 'open' || order.status === 'delayed') && (
+          {/* OS atrasada já foi INICIADA (é a regra do status), então não
+              oferece "Iniciar OS": o caminho dela é Retomar + Finalizar. */}
+          {order.status === 'open' && (
             <Button
               type="button"
               onClick={openPreparation}
