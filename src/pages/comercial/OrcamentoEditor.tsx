@@ -763,8 +763,17 @@ export default function OrcamentoEditor() {
     setExcluindoId(id)
     try {
       await crmService.excluirOrcamento(id)
+      /**
+       * TIRA DA LISTA NA HORA, ANTES DE RECARREGAR.
+       *
+       * O recarregamento sozinho não bastava: a lista vinha do servidor mas o
+       * contador "N versões" continuava com o número antigo, e por um instante
+       * a linha apagada ainda aparecia. Remover primeiro deixa a tela coerente
+       * com o que o servidor acabou de confirmar — e o recarregamento em
+       * seguida corrige qualquer diferença.
+       */
+      setHistorico((atual) => atual.filter((h) => h.id !== id))
       toast.success('Versão apagada do histórico.')
-      // Recarrega do servidor: a lista da tela tem de refletir o banco.
       await carregarHistorico()
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Não foi possível apagar.'
