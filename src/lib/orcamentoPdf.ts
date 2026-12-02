@@ -238,7 +238,7 @@ export function gerarHtmlOrcamento(d: DadosOrcamento & { emitente?: DadosEmitent
    * o navegador quebra sozinho, sem folha em branco.
    */
   const galeria = itensComFoto.length
-    ? `<div style="margin-top:14px">
+    ? `<div style="margin-top:14px;page-break-inside:avoid">
       ${tituloSecao('Equipamento deste orçamento')}
       ${itensComFoto
         .map(function (it, indice) {
