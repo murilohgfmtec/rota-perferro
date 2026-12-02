@@ -224,9 +224,22 @@ export function gerarHtmlOrcamento(d: DadosOrcamento & { emitente?: DadosEmitent
     if (it.fotos && it.fotos.length) return it.fotos
     return it.foto ? [it.foto] : []
   }
+  /**
+   * FOTO + FICHA JUNTO DO REPRESENTANTE — pedido do dono em 02/12/2026:
+   * "coloque a terceira página que é a foto e especificação do aparelho na
+   * segunda página logo após os dados do representante".
+   *
+   * ANTES: a galeria abria sempre numa página nova (`page-break-before:always`)
+   * e, num orçamento curto, sobrava uma folha só com a foto — o cliente
+   * recebia o documento com uma página quase vazia no meio.
+   *
+   * AGORA: sem quebra forçada. Ela entra logo abaixo do fecho (onde ficam os
+   * dados de quem atende) e flui na mesma página quando cabe. Se não couber,
+   * o navegador quebra sozinho, sem folha em branco.
+   */
   const galeria = itensComFoto.length
-    ? `<div style="page-break-before:always">
-      ${tituloSecao('Equipamentos deste orçamento')}
+    ? `<div style="margin-top:14px">
+      ${tituloSecao('Equipamento deste orçamento')}
       ${itensComFoto
         .map(function (it, indice) {
           const lista = fotosDe(it)
@@ -509,9 +522,10 @@ ${
     : ''
 }
 
+${galeria}
+
 ${secaoParceiro}
 
-${galeria}
 ${paginaAnexos}
 
 <!-- ========================== RODAPÉ ==========================
