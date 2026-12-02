@@ -50,7 +50,7 @@ export function condicaoPadrao(total: number): string {
   const t = Number(total) || 0
   if (t <= 0) {
     return (
-      'Pagamento: entrada de 30% no ato da assinatura, em boleto bancário; ' +
+      'Pagamento: entrada de 30% na montagem do equipamento, em boleto bancário; ' +
       'e o restante em 5 parcelas sem juros, em boleto bancário.'
     )
   }
@@ -62,7 +62,14 @@ export function condicaoPadrao(total: number): string {
   // exatamente no total. Sem isso o cliente soma e falta (ou sobra) 1 centavo.
   const ultima = Math.round((restante - parcela * (PARCELAS_PADRAO - 1)) * 100) / 100
 
-  const linhas = [`Entrada: ${brl(entrada)} (30%) no ato da assinatura, em boleto bancário.`]
+  /**
+   * VENCIMENTO DA ENTRADA — corrigido em 02/12/2026.
+   *
+   * O dono corrigiu: "a entrada não é no ato da assinatura e sim na montagem
+   * do equipamento". A versão anterior dizia "no ato da assinatura", o que
+   * cobrava o cliente antes de qualquer serviço prestado.
+   */
+  const linhas = [`Entrada: ${brl(entrada)} (30%) na montagem do equipamento, em boleto bancário.`]
   if (PARCELAS_PADRAO > 1) {
     linhas.push(
       `${PARCELAS_PADRAO} parcelas de ${brl(parcela)} sem juros, em boleto bancário` +
