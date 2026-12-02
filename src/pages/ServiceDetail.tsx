@@ -769,19 +769,69 @@ export default function ServiceDetail() {
                   </span>
                 </div>
               )}
-              {/* Custo total calculado de peças do relatório, se houver */}
+              {/*
+                MÃO DE OBRA JUNTO COM O VALOR DA OS (dono, 02/12/2026):
+                "sai errado, com a mão de obra constando junto com as peças, mas
+                precisa estar vinculada junto com o valor da OS".
+
+                Aqui o selo antigo "Peças/Serviços: R$ 470" somava tudo num
+                número só. Agora são dois: SERVIÇO (valor da OS + mão de obra,
+                que é trabalho) e PEÇAS (material). Fica igual ao PDF — antes a
+                tela e o papel diziam coisas diferentes.
+              */}
               {report?.items_used && report.items_used.length > 0 && (
-                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 whitespace-nowrap shrink-0">
-                  <span className="text-[10px] text-slate-400">Peças/Serviços:</span>
-                  <span className="font-mono text-xs font-semibold text-slate-200">
-                    {formatCurrency(
-                      report.items_used.reduce(
-                        (acc, it) => acc + (it.price || 0) * (it.quantity || 0),
-                        0,
-                      ),
-                    )}
-                  </span>
-                </div>
+                <>
+                  {(() => {
+                    const ehServ = (it: any) => {
+                      const tipo = String(it?.type || '').toLowerCase()
+                      if (tipo === 'service') return true
+                      if (tipo === 'part' || tipo === 'product') return false
+                      if (
+                        String(it?.unit || '')
+                          .toLowerCase()
+                          .indexOf('servi') >= 0
+                      )
+                        return true
+                      const nome = String(it?.name || '')
+                        .normalize('NFD')
+                        .replace(/[\u0300-\u036f]/g, '')
+                        .toUpperCase()
+                      return /^(MAO DE OBRA|SERVICO|INSTALACAO|RELOCACAO|ESTRUTURA|VISITA|LAUDO)/.test(
+                        nome,
+                      )
+                    }
+                    const todos = report.items_used || []
+                    const servs = todos.filter(ehServ)
+                    const pecas = todos.filter((i) => !ehServ(i))
+                    const soma = (l: any[]) =>
+                      l.reduce((a, i) => a + (i.price || 0) * (i.quantity || 0), 0)
+                    const maoDeObra = soma(servs)
+                    const valorPecas = soma(pecas)
+                    const servicoTotal = (Number(order.total_value) || 0) + maoDeObra
+                    return (
+                      <>
+                        {maoDeObra > 0 && (
+                          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/30 whitespace-nowrap shrink-0">
+                            <span className="text-[10px] text-emerald-200">
+                              Serviço c/ mão de obra:
+                            </span>
+                            <span className="font-mono text-xs font-bold text-emerald-300">
+                              {formatCurrency(servicoTotal)}
+                            </span>
+                          </div>
+                        )}
+                        {valorPecas > 0 && (
+                          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-800 border border-slate-700 whitespace-nowrap shrink-0">
+                            <span className="text-[10px] text-slate-400">Peças:</span>
+                            <span className="font-mono text-xs font-semibold text-slate-200">
+                              {formatCurrency(valorPecas)}
+                            </span>
+                          </div>
+                        )}
+                      </>
+                    )
+                  })()}
+                </>
               )}
             </div>
             <h1 className="text-lg sm:text-xl font-bold text-white break-words">{order.title}</h1>
