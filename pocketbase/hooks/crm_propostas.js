@@ -218,9 +218,20 @@ routerAdd(
           }
           if (!foto && fotosModelo.length) foto = fotosModelo[0]
           if (!especificacoes) especificacoes = ci.getString('especificacoes')
-          // Descrição COMERCIAL do cadastro, não o nome do modelo. `description`
-          // é o nome do campo no banco; o rótulo na tela é "Descrição".
-          if (!descricao) descricao = ci.getString('description')
+          /**
+           * DESCRIÇÃO COMERCIAL — sempre do cadastro (02/12/2026).
+           *
+           * BUG: aqui estava `if (!descricao)`, e `descricao` já vinha
+           * preenchida com o texto que o formulário mandou (no caso o modelo,
+           * "CP1500"). O teste nunca dava verdadeiro e a descrição do cadastro
+           * — o parágrafo inteiro — nunca era lida. O PDF saía com "CP1500" nos
+           * dois campos: título e texto de apoio iguais.
+           *
+           * Item de catálogo usa SEMPRE o texto do cadastro; o que o vendedor
+           * digitou só vale para item livre, que não tem cadastro de onde puxar.
+           */
+          const doCadastro = ci.getString('description')
+          if (doCadastro) descricao = doCadastro
         } catch (_) {}
       }
 
