@@ -373,6 +373,24 @@ export const crmService = {
     return corpo as DadosOrcamento
   },
 
+  /**
+   * APAGA uma versão do histórico do orçamento (02/12/2026).
+   *
+   * Passa pela ROTA, não direto na coleção: assim a regra de quem pode apagar
+   * fica num lugar só (admin ou quem criou o orçamento) e a exclusão é
+   * registrada em log. DELETE direto na coleção dependeria da RLS, e a RLS de
+   * `crm_propostas` hoje deixa o vendedor atualizar — apagar é outro assunto.
+   */
+  async excluirOrcamento(propostaId: string): Promise<void> {
+    const res = await comAuth(`${baseUrl}/backend/v1/crm/propostas/${propostaId}`, {
+      method: 'DELETE',
+    })
+    if (!res.ok) {
+      const corpo = await res.json().catch(() => ({}))
+      throw new Error(corpo.error || 'Não foi possível apagar esta versão.')
+    }
+  },
+
   async salvarOrcamento(dados: {
     negociacao_id: string
     /** Código digitado pelo vendedor. Vazio = gera automático. */

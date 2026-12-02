@@ -105,6 +105,52 @@ export const DUTO_TETO_PADRAO =
   'Dutos inclusos para equipamento de teto (medidas conforme o local da instalação).'
 
 /**
+ * SUPORTE E MOLDURA — regra do dono (02/12/2026).
+ *
+ * "Como o duto é regra para os modelos de teto, para os modelos de parede,
+ * coloque como regra no orçamento o suporte de instalação e moldura."
+ *
+ * ESPELHO DA REGRA DO TETO: instalação de teto pede duto; instalação de parede
+ * pede suporte de fixação e moldura de acabamento. Um sem o outro deixava o
+ * orçamento de parede sem o item que o instalador precisa levar.
+ *
+ * MESMO LUGAR DO DUTO: nas OBSERVAÇÕES do orçamento, nunca na descrição do
+ * item — descrição é do produto, o que a instalação exige é condição.
+ */
+export const SUPORTE_PAREDE_PADRAO =
+  'Instalação em equipamento de parede inclui: suporte de fixação e moldura de acabamento.'
+
+/**
+ * O aparelho é de PAREDE?
+ *
+ * Espelho de `ehEquipamentoDeTeto`. Casa com "parede", "de parede", "na parede"
+ * e variações com acento, porque o cadastro é texto livre e falso negativo aqui
+ * significa orçamento de parede saindo sem suporte.
+ */
+export function ehEquipamentoDeParede(posicao: string | null | undefined): boolean {
+  if (!posicao) return false
+  const p = String(posicao)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+  return p.indexOf('parede') >= 0
+}
+
+/**
+ * O que a INSTALAÇÃO exige, conforme a posição do aparelho.
+ *
+ * Devolve uma linha por exigência, no singular: quem chama junta com as demais
+ * observações. Aparelho sem posição declarada não recebe nenhuma das duas — não
+ * se inventa exigência de instalação para produto que não se sabe onde vai.
+ */
+export function linhasDeInstalacao(posicao: string | null | undefined): string[] {
+  if (ehEquipamentoDeTeto(posicao)) return [DUTO_TETO_PADRAO]
+  if (ehEquipamentoDeParede(posicao)) return [SUPORTE_PAREDE_PADRAO]
+  return []
+}
+
+/**
  * O equipamento é de teto?
  *
  * O Rota guarda a posição em texto livre e o cadastro tem variações reais

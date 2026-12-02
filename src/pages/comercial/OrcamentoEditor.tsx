@@ -8,6 +8,7 @@ import {
   CONDICAO_PADRAO_RESUMO,
   ehCondicaoPadrao,
   DUTO_TETO_PADRAO,
+  SUPORTE_PAREDE_PADRAO,
 } from '@/lib/condicoesComerciais'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -289,7 +290,9 @@ export default function OrcamentoEditor() {
    * ficasse (nunca na descrição do item).
    */
   const [incluirDuto, setIncluirDuto] = useState(false)
-  /** Trava: o duto só é preenchido sozinho UMA vez por orçamento. */
+  /** Parede: suporte de instalação e moldura. Espelho do duto (02/12/2026). */
+  const [incluirParede, setIncluirParede] = useState(false)
+  /** Trava: a exigência de instalação só é preenchida sozinha UMA vez. */
   const [dutoDecidido, setDutoDecidido] = useState(false)
 
   /**
@@ -307,11 +310,34 @@ export default function OrcamentoEditor() {
         .replace(/[\u0300-\u036f]/g, ''),
     )
 
+  /** Espelho para parede: o orçamento de parede leva suporte e moldura. */
+  const itemEhDeParede = (texto: string) =>
+    /parede/i.test(
+      String(texto || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, ''),
+    )
+
   /** Tira a linha do duto das observações, preservando o resto do texto. */
   const removerLinhaDoDuto = (texto: string) =>
     texto
       .split('\n')
       .filter((linha) => !/duto/i.test(linha))
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+
+  /**
+   * Tira a linha de suporte/moldura.
+   *
+   * Cuidado: NÃO pode casar com "suporte para o aparelho" do texto do duto —
+   * aquele suporte é do equipamento de teto e continua valendo. Por isso o
+   * filtro exige "moldura", que só existe na linha de parede.
+   */
+  const removerLinhaDeParede = (texto: string) =>
+    texto
+      .split('\n')
+      .filter((linha) => !/moldura/i.test(linha))
       .join('\n')
       .replace(/\n{3,}/g, '\n\n')
       .trim()
@@ -361,6 +387,8 @@ export default function OrcamentoEditor() {
   >([])
   const [carregandoHistorico, setCarregandoHistorico] = useState(true)
   const [reabrindoId, setReabrindoId] = useState('')
+  /** Versão sendo apagada do histórico — evita dois cliques na mesma linha. */
+  const [excluindoId, setExcluindoId] = useState('')
 
   /**
    * CARREGA OS VENDEDORES E JÁ PREENCHE O REPRESENTANTE COM QUEM ESTÁ CRIANDO.
@@ -573,14 +601,27 @@ export default function OrcamentoEditor() {
   useEffect(() => {
     if (dutoDecidido) return
     const temTeto = itens.some((it) => itemEhDeTeto(it.descricao))
-    if (!temTeto) return
-    setIncluirDuto(true)
+    const temParede = itens.some((it) => itemEhDeParede(it.descricao))
+    if (!temTeto && !temParede) return
     setDutoDecidido(true)
-    setObservacoes((atual) =>
-      atual.includes(DUTO_TETO_PADRAO)
-        ? atual
-        : (atual.trimEnd() ? atual.trimEnd() + '\n\n' : '') + DUTO_TETO_PADRAO,
-    )
+
+    /**
+     * TETO -> duto; PAREDE -> suporte e moldura (regra espelhada, 02/12/2026).
+     * Cada exigência é acrescentada UMA vez; se as duas posições aparecerem no
+     * mesmo orçamento, as duas entram — é o caso de instalar um aparelho de
+     * teto e outro de parede na mesma obra.
+     */
+    const acrescentar = (atual: string, linha: string) =>
+      atual.includes(linha) ? atual : (atual.trimEnd() ? atual.trimEnd() + '\n\n' : '') + linha
+
+    if (temTeto) {
+      setIncluirDuto(true)
+      setObservacoes((atual) => acrescentar(atual, DUTO_TETO_PADRAO))
+    }
+    if (temParede) {
+      setIncluirParede(true)
+      setObservacoes((atual) => acrescentar(atual, SUPORTE_PAREDE_PADRAO))
+    }
   }, [itens, dutoDecidido])
 
   /**
@@ -687,6 +728,50 @@ export default function OrcamentoEditor() {
           : it,
       ),
     )
+  }
+
+  /**
+   * APAGAR UMA VERSÃO DO HISTÓRICO — pedido do dono (02/12/2026).
+   *
+   * "Colocar a opção de apagar do histórico os PDFs de orçamentos criados nas
+   * negociações." O histórico guarda cada versão salva; sem exclusão, uma
+   * negociação com dez rascunhos vira uma lista em que ninguém acha o que
+   * importa — e a versão que o cliente recebeu fica escondida entre testes.
+   *
+   * TRÊS CUIDADOS:
+   *  1) CONFIRMAÇÃO em duas etapas (`pedirExclusao`) — excluir não tem
+   *     desfazer, e o PDF já pode estar na mão do cliente;
+   *  2) a mensagem diz o NÚMERO e a VERSÃO, não "este item": quem confirma
+   *     precisa saber o que está escolhendo;
+   *  3) depois de apagar, recarrega a lista do servidor — atualizar só na tela
+   *     mostraria sucesso quando o servidor tivesse recusado.
+   */
+  const pedirExclusao = (versao: { id: string; numero?: string; versao?: number }) => {
+    const rotulo = `${versao.numero || 'orçamento'} versão ${versao.versao ?? '?'}`
+    // Confirm nativo: o app não tem diálogo próprio para ação destrutiva e
+    // abrir um modal novo aqui seria mais tela para manter do que ganho.
+    const ok = window.confirm(
+      `Apagar ${rotulo} do histórico?\n\n` +
+        'Esta versão deixa de existir no sistema e o PDF dela não poderá ser gerado de novo. ' +
+        'As outras versões da negociação continuam.',
+    )
+    if (!ok) return
+    void excluirVersao(versao.id)
+  }
+
+  const excluirVersao = async (id: string) => {
+    setExcluindoId(id)
+    try {
+      await crmService.excluirOrcamento(id)
+      toast.success('Versão apagada do histórico.')
+      // Recarrega do servidor: a lista da tela tem de refletir o banco.
+      await carregarHistorico()
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Não foi possível apagar.'
+      toast.error(msg)
+    } finally {
+      setExcluindoId('')
+    }
   }
 
   /** Cancelar o vínculo devolve o campo para edição manual, sem apagar o texto. */
@@ -969,6 +1054,29 @@ export default function OrcamentoEditor() {
                 >
                   PDF
                 </Button>
+                {/*
+                  APAGAR DO HISTÓRICO — pedido do dono (02/12/2026): "colocar a
+                  opção de apagar do histórico os PDFs de orçamentos criados nas
+                  negociações".
+
+                  SEMPRE COM CONFIRMAÇÃO, e a confirmação diz o que se perde:
+                  apagar versão não tem desfazer, e a versão apagada é a que o
+                  cliente pode ter recebido. Um clique só, depois "tem certeza?".
+                */}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => pedirExclusao(h)}
+                  disabled={excluindoId === h.id}
+                  className="text-rose-300/70 hover:text-rose-300 text-[10px] h-7 px-1.5 shrink-0"
+                  title="Apagar esta versão do histórico"
+                >
+                  {excluindoId === h.id ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3 h-3" />
+                  )}
+                </Button>
               </div>
             ))}
           </div>
@@ -1195,6 +1303,31 @@ export default function OrcamentoEditor() {
                   <span className="font-semibold text-white">Incluir duto</span> — padrão para
                   equipamento de <span className="text-emerald-400">teto</span>; desmarque para
                   parede ou quando o cliente dispensar.
+                </span>
+              </label>
+
+              {/* PAREDE: suporte de instalação e moldura — regra espelhada. */}
+              <label className="flex items-start gap-2 rounded border border-slate-700 bg-slate-900/60 px-2 py-1.5">
+                <input
+                  type="checkbox"
+                  checked={incluirParede}
+                  onChange={(e) => {
+                    const marcar = e.target.checked
+                    setIncluirParede(marcar)
+                    setObservacoes((atual) =>
+                      marcar
+                        ? atual.includes(SUPORTE_PAREDE_PADRAO)
+                          ? atual
+                          : (atual ? atual.trimEnd() + '\n\n' : '') + SUPORTE_PAREDE_PADRAO
+                        : removerLinhaDeParede(atual),
+                    )
+                  }}
+                  className="mt-0.5 h-3.5 w-3.5 accent-emerald-500"
+                />
+                <span className="text-[10px] leading-snug text-slate-300">
+                  <span className="font-semibold text-white">Incluir suporte e moldura</span> —
+                  padrão para equipamento de <span className="text-sky-400">parede</span>; desmarque
+                  quando o cliente dispensar.
                 </span>
               </label>
             </div>

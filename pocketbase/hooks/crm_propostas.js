@@ -748,3 +748,81 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+
+/**
+ * APAGAR UMA VERSÃO DO HISTÓRICO — pedido do dono (02/12/2026).
+ *
+ * "Colocar a opção de apagar do histórico os PDFs de orçamentos criados nas
+ * negociações." O "PDF" aqui é a VERSÃO: o documento é gerado na hora a partir
+ * do registro, então apagar a versão é o que apaga o PDF de fato (e o número
+ * dela pode ser reaproveitado, porque histórico apagado não deve ocupar código).
+ *
+ * QUEM PODE APAGAR: admin, ou quem criou aquele orçamento. Vendedor não apaga
+ * orçamento alheio — é o registro do que foi oferecido ao cliente.
+ *
+ * O QUE NÃO FAZ: não apaga a negociação nem as outras versões. Cada linha do
+ * histórico é independente, e a versão que o cliente recebeu pode ser justamente
+ * a que fica.
+ *
+ * SEM `$apis.requireAuth()` A ROTA RESPONDE 404, não erro de build — armadilha
+ * já registrada no runbook. Por isso o terceiro parâmetro.
+ */
+routerAdd(
+  'DELETE',
+  '/backend/v1/crm/propostas/{id}',
+  (e) => {
+    const userId = e.auth?.id
+    if (!userId) return e.unauthorizedError('auth required')
+
+    const id = e.request.pathValue('id')
+    let prop = null
+    try {
+      prop = $app.findRecordById('crm_propostas', id)
+    } catch (_) {
+      return e.json(404, { error: 'Orçamento não encontrado.' })
+    }
+
+    let ehAdmin = false
+    try {
+      ehAdmin = e.auth.getString('role') === 'admin'
+    } catch (_) {
+      ehAdmin = false
+    }
+    let criadoPor = ''
+    try {
+      criadoPor = prop.getString('criado_por')
+    } catch (_) {
+      criadoPor = ''
+    }
+    // Registro antigo, de antes do campo `criado_por`, fica só para admin:
+    // sem autor conhecido, não se atribui a permissão a ninguém.
+    if (!ehAdmin && criadoPor !== userId) {
+      return e.json(403, {
+        error: 'Só o administrador ou quem criou este orçamento pode apagá-lo.',
+      })
+    }
+
+    const numero = prop.getString('numero')
+    const versao = prop.get('versao')
+
+    try {
+      $app.delete(prop)
+    } catch (erro) {
+      return e.json(500, { error: 'Não foi possível apagar: ' + String(erro) })
+    }
+
+    // Log: exclusão de documento comercial precisa deixar rastro de quem fez.
+    try {
+      $app
+        .logger()
+        .info(
+          'Versao de orcamento apagada',
+          'crm_propostas',
+          String(numero) + ' v' + String(versao) + ' por ' + String(userId),
+        )
+    } catch (_) {}
+
+    return e.json(200, { ok: true, numero: numero, versao: versao })
+  },
+  $apis.requireAuth(),
+)
