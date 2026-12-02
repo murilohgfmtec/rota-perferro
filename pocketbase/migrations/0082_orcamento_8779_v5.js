@@ -66,10 +66,20 @@ migrate(
     const descricaoCadastro = cat ? cat.getString('description') : ''
     const especificacoes = cat ? cat.getString('especificacoes') : ''
 
-    const itensBrutos = v4.get('itens')
+    /**
+     * ARMADILHA DO JSVM (custou duas tentativas em 02/12/2026): num campo
+     * `json`, `record.get()` devolve BYTES, não o valor. E `Array.isArray(bytes)`
+     * dá `true` — então a leitura "certa" virava uma lista de números, um por
+     * caractere. O laço abaixo criava centenas de itens vazios e o JSON
+     * estourava o limite de 200 KB da coleção ("maximum allowed JSON size").
+     *
+     * O único jeito seguro: `getString()` + `JSON.parse`.
+     */
     let itens = []
     try {
-      itens = Array.isArray(itensBrutos) ? itensBrutos : JSON.parse(String(itensBrutos || '[]'))
+      const textoItens = v4.getString('itens')
+      if (textoItens) itens = JSON.parse(textoItens)
+      if (!Array.isArray(itens)) itens = []
     } catch (_) {
       itens = []
     }
