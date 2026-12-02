@@ -3,7 +3,12 @@ import { useNavigate, useParams } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
 import { crmService, type Revendedor, type DadosOrcamento } from '@/services/crm'
 import { abrirOrcamentoPdf } from '@/lib/orcamentoPdf'
-import { condicaoPadrao, CONDICAO_PADRAO_RESUMO, ehCondicaoPadrao } from '@/lib/condicoesComerciais'
+import {
+  condicaoPadrao,
+  CONDICAO_PADRAO_RESUMO,
+  ehCondicaoPadrao,
+  DUTO_TETO_PADRAO,
+} from '@/lib/condicoesComerciais'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -270,6 +275,44 @@ export default function OrcamentoEditor() {
   const [condicoes, setCondicoes] = useState(() => condicaoPadrao(0))
   const [condicoesTocadas, setCondicoesTocadas] = useState(false)
   const [observacoes, setObservacoes] = useState('')
+
+  /**
+   * DUTO — regra do dono (02/12/2026): "o duto é padrão para os equipamento de
+   * teto e não parede: sair no orçamento os dutos, salvo quando o usuário pedir
+   * para alterar".
+   *
+   * `incluirDuto` começa marcado quando algum item do orçamento é de teto e vira
+   * desmarcado quando o vendedor desmarca — a escolha dele manda. Não é campo
+   * novo no banco: o duto é TEXTO nas observações, que é onde o dono pediu que
+   * ficasse (nunca na descrição do item).
+   */
+  const [incluirDuto, setIncluirDuto] = useState(false)
+  /** Trava: o duto só é preenchido sozinho UMA vez por orçamento. */
+  const [dutoDecidido, setDutoDecidido] = useState(false)
+
+  /**
+   * O item é de teto?
+   *
+   * Olha a DESCRIÇÃO e as especificações do item, que agora vêm do cadastro do
+   * produto — "Climatizador evaporativo de teto CP1500...". Não uso o campo
+   * `type` do equipamento porque o item do orçamento pode não ter equipamento
+   * vinculado (serviço avulso) e porque o texto do produto é o que o cliente lê.
+   */
+  const itemEhDeTeto = (texto: string) =>
+    /teto/i.test(
+      String(texto || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, ''),
+    )
+
+  /** Tira a linha do duto das observações, preservando o resto do texto. */
+  const removerLinhaDoDuto = (texto: string) =>
+    texto
+      .split('\n')
+      .filter((linha) => !/duto/i.test(linha))
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
   const [repNome, setRepNome] = useState('')
   const [repTelefone, setRepTelefone] = useState('')
   const [repEmail, setRepEmail] = useState('')
@@ -512,6 +555,29 @@ export default function OrcamentoEditor() {
     if (condicoesTocadas) return
     setCondicoes(condicaoPadrao(total))
   }, [total, condicoesTocadas])
+
+  /**
+   * MARCA O DUTO SOZINHO quando entra item de teto (02/12/2026).
+   *
+   * Regra do dono: duto é padrão para equipamento de TETO, não de parede, e sai
+   * no orçamento "salvo quando o usuário pedir para alterar".
+   *
+   * Só ACRESCENTA e só na primeira vez que aparece um item de teto: se o
+   * vendedor apagar a linha porque o cliente dispensou, o efeito não pode
+   * reescrever por cima a cada tecla. Por isso a trava `dutoDecidido`.
+   */
+  useEffect(() => {
+    if (dutoDecidido) return
+    const temTeto = itens.some((it) => itemEhDeTeto(it.descricao))
+    if (!temTeto) return
+    setIncluirDuto(true)
+    setDutoDecidido(true)
+    setObservacoes((atual) =>
+      atual.includes(DUTO_TETO_PADRAO)
+        ? atual
+        : (atual.trimEnd() ? atual.trimEnd() + '\n\n' : '') + DUTO_TETO_PADRAO,
+    )
+  }, [itens, dutoDecidido])
 
   /**
    * REABRE um orçamento já salvo, para reenviar ou ajustar.
@@ -1094,6 +1160,36 @@ export default function OrcamentoEditor() {
               <p className="text-[10px] text-slate-500">
                 Aqui vão frete, montagem, startup, duto, prazo e DIFAL. Não repita o representante.
               </p>
+              {/*
+              DUTO AUTOMÁTICO — regra do dono (02/12/2026): "o duto é padrão
+              para os equipamento de teto e não parede: sair no orçamento os
+              dutos, salvo quando o usuário pedir para alterar".
+              Vem marcado quando algum item do orçamento é de teto. O vendedor
+              desmarca (parede, ou cliente dispensou) e a escolha dele manda.
+            */}
+              <label className="flex items-start gap-2 rounded border border-slate-700 bg-slate-900/60 px-2 py-1.5">
+                <input
+                  type="checkbox"
+                  checked={incluirDuto}
+                  onChange={(e) => {
+                    const marcar = e.target.checked
+                    setIncluirDuto(marcar)
+                    setObservacoes((atual) =>
+                      marcar
+                        ? atual.includes(DUTO_TETO_PADRAO)
+                          ? atual
+                          : (atual ? atual.trimEnd() + '\n\n' : '') + DUTO_TETO_PADRAO
+                        : removerLinhaDoDuto(atual),
+                    )
+                  }}
+                  className="mt-0.5 h-3.5 w-3.5 accent-emerald-500"
+                />
+                <span className="text-[10px] leading-snug text-slate-300">
+                  <span className="font-semibold text-white">Incluir duto</span> — padrão para
+                  equipamento de <span className="text-emerald-400">teto</span>; desmarque para
+                  parede ou quando o cliente dispensar.
+                </span>
+              </label>
             </div>
           </Card>
         </div>
