@@ -513,6 +513,120 @@ routerAdd(
  * só será descoberta no chão de fábrica.
  */
 /**
+ * GET /backend/v1/bling/ordens-producao — lista as ordens de produção.
+ * DELETE /backend/v1/bling/ordem-producao/{id} — apaga uma.
+ *
+ * POR QUE EXISTE (02/12/2026): o teste de escopo criou uma ordem de produção
+ * real no Bling (id 27590543313) e ela precisa ser removida — sujeira de teste
+ * no ERP do cliente não fica. Não havia rota para apagar: a escrita só sabia
+ * criar. Sem isto, apagar exigiria entrar no Bling na mão.
+ *
+ * A listagem é necessária junto: apagar às cegas, por número decorado, é como
+ * se apaga o documento errado.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/ordens-producao',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador consulta ordens de produção.')
+    }
+
+    const chave = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    let token = ''
+    try {
+      const reg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+      const bruto = reg.getString('access_token_cifrado') || ''
+      if (bruto && segredo) token = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!token) token = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!token) return e.json(400, { error: 'Bling sem token. Autorize o Bling antes.' })
+
+    const r = $http.send({
+      url: 'https://api.bling.com.br/Api/v3/ordens-producao?limite=100',
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+      timeout: 30,
+    })
+    if (r.statusCode === 401) return e.json(401, { error: 'Bling recusou o token. Reautorize.' })
+    if (r.statusCode === 403) return e.json(403, { error: 'Falta o escopo de Ordem de Produção.' })
+
+    const corpo = r.json || {}
+    const lista = corpo.data || []
+    const saida = []
+    for (let i = 0; i < lista.length; i++) {
+      const o = lista[i] || {}
+      saida.push({
+        id: o.id,
+        numero: o.numero || '',
+        data: o.data || '',
+        data_previsao_final: o.dataPrevisaoFinal || '',
+        situacao: o.situacao && o.situacao.descricao ? o.situacao.descricao : '',
+        observacoes: o.observacoes || '',
+        total: o.total || 0,
+      })
+    }
+    return e.json(200, { total: saida.length, ordens: saida })
+  },
+  $apis.requireAuth(),
+)
+
+routerAdd(
+  'DELETE',
+  '/backend/v1/bling/ordem-producao/{id}',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador apaga ordens de produção.')
+    }
+
+    const id = e.request.pathValue('id')
+    if (!id) return e.json(400, { error: 'Informe o id da ordem de produção.' })
+
+    const chave = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    let token = ''
+    try {
+      const reg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+      const bruto = reg.getString('access_token_cifrado') || ''
+      if (bruto && segredo) token = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!token) token = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!token) return e.json(400, { error: 'Bling sem token. Autorize o Bling antes.' })
+
+    const r = $http.send({
+      url: 'https://api.bling.com.br/Api/v3/ordens-producao/' + encodeURIComponent(String(id)),
+      method: 'DELETE',
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+      timeout: 30,
+    })
+
+    if (r.statusCode === 401) return e.json(401, { error: 'Bling recusou o token. Reautorize.' })
+    if (r.statusCode === 403) return e.json(403, { error: 'Falta o escopo de Ordem de Produção.' })
+    if (r.statusCode === 404)
+      return e.json(404, { error: 'Ordem de produção não encontrada no Bling.' })
+    if (r.statusCode >= 200 && r.statusCode < 300) {
+      try {
+        $app.logger().info('OP apagada no Bling', 'ordens-producao', String(id))
+      } catch (_) {}
+      return e.json(200, { ok: true, apagada: String(id) })
+    }
+
+    let detalhe = ''
+    try {
+      const corpo = r.json || {}
+      detalhe = (corpo.error && (corpo.error.description || corpo.error.message)) || ''
+    } catch (_) {}
+    return e.json(r.statusCode, {
+      error: 'O Bling recusou a exclusão (' + r.statusCode + '): ' + (detalhe || 'sem detalhe'),
+    })
+  },
+  $apis.requireAuth(),
+)
+
+/**
  * GET /backend/v1/bling/depositos — lista os depósitos do Bling.
  *
  * POR QUE EXISTE (02/12/2026): a ordem de produção exige depósito de ORIGEM e
