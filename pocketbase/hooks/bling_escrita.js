@@ -604,7 +604,30 @@ routerAdd(
     })
 
     if (r.statusCode === 401) return e.json(401, { error: 'Bling recusou o token. Reautorize.' })
-    if (r.statusCode === 403) return e.json(403, { error: 'Falta o escopo de Ordem de Produção.' })
+    /**
+     * O 403 do Bling NÃO significa só "falta escopo" (02/12/2026).
+     *
+     * O escopo de Ordem de Produção está concedido — criar funciona (a ordem
+     * 27590543313 provou). A recusa aqui provavelmente é outra: a OP já está
+     * em andamento ou o Bling não aceita exclusão depois de movimentar
+     * estoque. Por isso a mensagem agora mostra a descrição que o Bling manda,
+     * em vez de eu supor a causa e mandar o dono mexer em escopo à toa.
+     */
+    if (r.statusCode === 403) {
+      let motivoBling = ''
+      try {
+        const corpo403 = r.json || {}
+        motivoBling =
+          (corpo403.error && (corpo403.error.description || corpo403.error.message)) || ''
+      } catch (_) {}
+      return e.json(403, {
+        error:
+          'O Bling recusou a exclusão (403). ' +
+          (motivoBling || 'Sem detalhe na resposta.') +
+          ' Se a ordem já movimentou estoque, o Bling pode não permitir apagar: nesse caso cancele pelo próprio Bling.',
+        resposta_bling: motivoBling,
+      })
+    }
     if (r.statusCode === 404)
       return e.json(404, { error: 'Ordem de produção não encontrada no Bling.' })
     if (r.statusCode >= 200 && r.statusCode < 300) {
