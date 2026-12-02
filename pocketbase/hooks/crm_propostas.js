@@ -240,6 +240,56 @@ routerAdd(
       return s + it.total
     }, 0)
 
+    /**
+     * EMITENTE — o elo que faltava (02/12/2026).
+     *
+     * O gerador de PDF já sabia desenhar a linha da emitente (CNPJ, endereço,
+     * telefone), mas esta rota NUNCA mandava o dado: `gerarHtmlOrcamento` só
+     * imprime o bloco quando recebe `emitente`, e ninguém preenchia. Resultado:
+     * a coleção `empresa` ficou populada e o PDF continuou saindo sem CNPJ —
+     * um recurso que existe e não funciona, que é pior do que não existir,
+     * porque todo mundo acha que está resolvido.
+     *
+     * Achado pela Tina em 02/12/2026 conferindo o bundle do preview.
+     *
+     * POR QUE AQUI E NÃO NO SERVIÇO: a rota `/dados` já é a fonte única do que
+     * o PDF precisa (proposta, cliente, revendedor, representante, itens). Se o
+     * front tivesse de buscar `empresa` numa segunda chamada, a tela e o PDF
+     * poderiam divergir — e um sairia com emitente e o outro sem.
+     *
+     * REGISTRO ÚNICO: pega o primeiro. Se um dia houver filial emitindo, será
+     * uma decisão com data e motivo, não um `findFirst` silencioso.
+     */
+    let emitente = null
+    try {
+      const listaEmp = $app.findRecordsByFilter('empresa', 'id != ""', 'id', 1, 0)
+      if (listaEmp && listaEmp.length) {
+        const emp = listaEmp[0]
+        emitente = {
+          razao_social: emp.getString('razao_social'),
+          nome_fantasia: emp.getString('nome_fantasia'),
+          cnpj: emp.getString('cnpj'),
+          inscricao_estadual: emp.getString('inscricao_estadual'),
+          endereco: emp.getString('endereco'),
+          numero: emp.getString('numero'),
+          complemento: emp.getString('complemento'),
+          bairro: emp.getString('bairro'),
+          cidade: emp.getString('cidade'),
+          uf: emp.getString('uf'),
+          cep: emp.getString('cep'),
+          telefone: emp.getString('telefone'),
+          whatsapp: emp.getString('whatsapp'),
+          email: emp.getString('email'),
+          site: emp.getString('site'),
+          logo: emp.getString('logo'),
+          rodape_orcamento: emp.getString('rodape_orcamento'),
+        }
+      }
+    } catch (_) {
+      // Sem a coleção o PDF sai como antes (só logo). Não derruba o orçamento
+      // por causa do cabeçalho.
+    }
+
     return e.json(200, {
       proposta: {
         id: prop.id,
@@ -255,6 +305,8 @@ routerAdd(
       cliente: cliente,
       revendedor: revendedor,
       representante: representante,
+      // Dados da Perferro para o cabeçalho do PDF (coleção `empresa`).
+      emitente: emitente,
       negociacao: {
         id: neg.id,
         titulo: neg.getString('titulo'),

@@ -170,6 +170,34 @@ export interface DadosOrcamento {
   }
   revendedor: Revendedor | null
   representante: { nome: string; telefone: string; email: string }
+  /**
+   * Emitente do documento — dados da Perferro (coleção `empresa`).
+   *
+   * Opcional porque orçamento salvo antes de 02/12/2026 não tem esse bloco; o
+   * gerador de PDF omite o cabeçalho da empresa quando ele falta, em vez de
+   * imprimir linha em branco. A rota `/crm/propostas/{id}/dados` passou a
+   * devolver o campo nesta data — antes ele existia só no desenho do PDF e
+   * ninguém preenchia, então o documento saía sem CNPJ.
+   */
+  emitente?: {
+    razao_social: string
+    nome_fantasia: string
+    cnpj: string
+    inscricao_estadual: string
+    endereco: string
+    numero: string
+    complemento: string
+    bairro: string
+    cidade: string
+    uf: string
+    cep: string
+    telefone: string
+    whatsapp: string
+    email: string
+    site: string
+    logo: string
+    rodape_orcamento: string
+  }
   negociacao: { id: string; titulo: string; tipo_servico: string }
   itens: Array<{
     descricao: string
