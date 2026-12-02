@@ -77,37 +77,80 @@ export default function ServicesList() {
     load()
   }, [])
 
-  const filtered = orders.filter((o) => {
-    // ISOLAMENTO SÓ DO TÉCNICO.
-    //
-    // BUG (relatado pelo dono em 26/11/2026): "na aba de ordens de serviço não
-    // aparece nenhuma OS, mas se eu criar uma OS na agenda ou no funil, eu
-    // consigo acessar". A condição era `!isAdmin` — ou seja, filtrava TODO
-    // mundo que não fosse admin, inclusive o vendedor. Como nenhuma OS é
-    // atribuída ao vendedor, a lista vinha vazia, enquanto o acesso direto
-    // pela agenda funcionava (a outra tela não aplica este filtro).
-    //
-    // Regra certa: o técnico vê as OS dele; o vendedor ACOMPANHA todas (ele
-    // precisa saber se o serviço foi feito para fechar a venda).
-    if (isTechnician && !isAdmin && user?.id && o.technician_id !== user.id) return false
-    if (statusFilter !== 'all' && o.status !== statusFilter) return false
-    if (isAdmin && techFilter !== 'all' && o.technician_id !== techFilter) return false
-    if (search.trim()) {
-      const q = search.toLowerCase()
-      const matchNumber = o.order_number?.toLowerCase().includes(q)
-      const matchTitle = o.title?.toLowerCase().includes(q)
-      const matchClient = o.expand?.client_id?.name?.toLowerCase().includes(q)
-      const matchEquip =
-        o.expand?.equipment_id?.name?.toLowerCase().includes(q) ||
-        o.expand?.equipment_id?.code?.toLowerCase().includes(q) ||
-        (Array.isArray(o.expand?.equipment_ids) &&
-          o.expand.equipment_ids.some(
-            (eq) => eq.name?.toLowerCase().includes(q) || eq.code?.toLowerCase().includes(q),
-          ))
-      if (!matchNumber && !matchTitle && !matchClient && !matchEquip) return false
-    }
-    return true
-  })
+  /**
+   * ORDEM DE LEITURA DA LISTA (dono, 02/12/2026): "listar as OS por data de
+   * execução, mostrando a do dia ou a próxima primeiro e a mais longe por
+   * último".
+   *
+   * REGRA: o que está MAIS PERTO DE AGORA vem antes. Ordenar por data crescente
+   * pura jogaria para o topo as OS de janeiro que o vendedor acabou de agendar,
+   * escondendo o serviço de hoje embaixo — e é o de hoje que o técnico abre.
+   *
+   * COMO: as de HOJE primeiro; depois as FUTURAS, da mais próxima para a mais
+   * distante; por último as PASSADAS, da mais recente para a mais antiga (a de
+   * ontem interessa mais que a de agosto).
+   *
+   * Texto ISO ('YYYY-MM-DD') ordena igual a data: não precisa converter.
+   */
+  const hojeISO = new Date().toISOString().slice(0, 10)
+
+  function chaveDeOrdem(o: { scheduled_date?: string }) {
+    const d = String(o.scheduled_date || '')
+    if (!d) return [3, '9999-99-99'] as const // sem data: vai para o fim
+    if (d === hojeISO) return [0, d] as const // hoje primeiro
+    if (d > hojeISO) return [1, d] as const // futuras: mais próxima antes
+    // passadas: a mais recente antes. Truque: inverte a data em texto.
+    const invertida = d
+      .split('-')
+      .map((p) => String(9999 - Number(p)).padStart(4, '0'))
+      .join('-')
+    return [2, invertida] as const
+  }
+
+  const filtered = orders
+    .slice()
+    .sort((a, b) => {
+      const ka = chaveDeOrdem(a)
+      const kb = chaveDeOrdem(b)
+      if (ka[0] !== kb[0]) return ka[0] - kb[0]
+      if (ka[1] < kb[1]) return -1
+      if (ka[1] > kb[1]) return 1
+      // Mesmo dia: hora manda. Sem hora, mantém a ordem do servidor.
+      const ha = String(a.scheduled_time || '99:99')
+      const hb = String(b.scheduled_time || '99:99')
+      return ha < hb ? -1 : ha > hb ? 1 : 0
+    })
+    .filter((o) => {
+      // ISOLAMENTO SÓ DO TÉCNICO.
+      //
+      // BUG (relatado pelo dono em 26/11/2026): "na aba de ordens de serviço não
+      // aparece nenhuma OS, mas se eu criar uma OS na agenda ou no funil, eu
+      // consigo acessar". A condição era `!isAdmin` — ou seja, filtrava TODO
+      // mundo que não fosse admin, inclusive o vendedor. Como nenhuma OS é
+      // atribuída ao vendedor, a lista vinha vazia, enquanto o acesso direto
+      // pela agenda funcionava (a outra tela não aplica este filtro).
+      //
+      // Regra certa: o técnico vê as OS dele; o vendedor ACOMPANHA todas (ele
+      // precisa saber se o serviço foi feito para fechar a venda).
+      if (isTechnician && !isAdmin && user?.id && o.technician_id !== user.id) return false
+      if (statusFilter !== 'all' && o.status !== statusFilter) return false
+      if (isAdmin && techFilter !== 'all' && o.technician_id !== techFilter) return false
+      if (search.trim()) {
+        const q = search.toLowerCase()
+        const matchNumber = o.order_number?.toLowerCase().includes(q)
+        const matchTitle = o.title?.toLowerCase().includes(q)
+        const matchClient = o.expand?.client_id?.name?.toLowerCase().includes(q)
+        const matchEquip =
+          o.expand?.equipment_id?.name?.toLowerCase().includes(q) ||
+          o.expand?.equipment_id?.code?.toLowerCase().includes(q) ||
+          (Array.isArray(o.expand?.equipment_ids) &&
+            o.expand.equipment_ids.some(
+              (eq) => eq.name?.toLowerCase().includes(q) || eq.code?.toLowerCase().includes(q),
+            ))
+        if (!matchNumber && !matchTitle && !matchClient && !matchEquip) return false
+      }
+      return true
+    })
 
   return (
     <div className="space-y-6">

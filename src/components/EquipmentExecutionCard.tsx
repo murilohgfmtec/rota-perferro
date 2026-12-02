@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import type { Equipment, StockItem, UsedItem, ServiceReport, ChecklistItem } from '@/types/database'
 import type { ProcessedImage } from '@/lib/imageCompressor'
 import { serviceReportsService } from '@/services/serviceReports'
+import { SeletorPecaEstoque } from '@/components/SeletorPecaEstoque'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -399,31 +400,23 @@ export function EquipmentExecutionCard({
           {!disabled && (
             <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row items-end gap-3">
               <div className="flex-1 w-full space-y-1">
-                <Label className="text-[11px] text-slate-400">Item no Veículo do Técnico</Label>
-                <select
-                  value={selectedStockId}
-                  onChange={(e) => {
-                    const nextId = e.target.value
-                    setSelectedStockId(nextId)
-                    if (nextId) {
-                      const itemFound = techStock.find((s) => s.id === nextId)
+                {/* Mesma busca do relatório principal — as duas telas usam o
+                    mesmo componente para não divergirem depois. */}
+                <SeletorPecaEstoque
+                  itens={techStock as any}
+                  valor={selectedStockId}
+                  rotulo="Item no Veículo do Técnico"
+                  onEscolher={(id) => {
+                    setSelectedStockId(id)
+                    if (id) {
+                      const itemFound = techStock.find((s) => s.id === id)
                       const defPrice = itemFound?.expand?.catalog_item_id?.price
                       setCustomPriceToAdd(defPrice !== undefined ? String(defPrice) : '0')
                     } else {
                       setCustomPriceToAdd('')
                     }
                   }}
-                  className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
-                >
-                  <option value="">Selecione uma peça para este equipamento...</option>
-                  {techStock.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.expand?.catalog_item_id?.name} — Saldo: {s.quantity}{' '}
-                      {s.expand?.catalog_item_id?.unit || 'un'} (Catálogo: R${' '}
-                      {(s.expand?.catalog_item_id?.price || 0).toFixed(2)})
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
 
               <div className="w-20 space-y-1">

@@ -20,6 +20,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { SignaturePad } from '@/components/SignaturePad'
+import { SeletorPecaEstoque } from '@/components/SeletorPecaEstoque'
 import { questionnaireService } from '@/services/questionnaire'
 import { equipmentsService } from '@/services/equipments'
 import { getServiceTypeLabel, getServiceStatusLabel, equipmentKindNoun } from '@/lib/labels'
@@ -1459,20 +1460,23 @@ export default function ExecuteService() {
 
           <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row items-end gap-3">
             <div className="flex-1 w-full space-y-1">
-              <Label className="text-xs text-slate-300">Item no Veículo do Técnico</Label>
-              <select
-                value={selectedStockId}
-                onChange={(e) => setSelectedStockId(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
-              >
-                <option value="">Selecione uma peça do seu estoque...</option>
-                {techStock.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.expand?.catalog_item_id?.name} — Saldo: {s.quantity}{' '}
-                    {s.expand?.catalog_item_id?.unit || 'un'}
-                  </option>
-                ))}
-              </select>
+              {/* BUSCA por nome em vez da barra rolante do select nativo
+                  (pedido do dono, 02/12/2026). Com estoque cheio, rolar a
+                  lista em pé e no sol é procura no escuro. */}
+              <SeletorPecaEstoque
+                itens={techStock as any}
+                valor={selectedStockId}
+                onEscolher={(id) => {
+                  setSelectedStockId(id)
+                  if (id) {
+                    const itemFound = techStock.find((s) => s.id === id)
+                    const defPrice = itemFound?.expand?.catalog_item_id?.price
+                    setCustomPriceToAdd(defPrice !== undefined ? String(defPrice) : '0')
+                  } else {
+                    setCustomPriceToAdd('')
+                  }
+                }}
+              />
             </div>
 
             <div className="w-24 space-y-1">
