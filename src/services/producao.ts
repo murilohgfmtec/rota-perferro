@@ -10,7 +10,7 @@
  * O espelho responde em milissegundos e continua funcionando com o Bling fora
  * do ar — que é justamente quando alguém quer olhar a produção.
  */
-import { pb } from '@/lib/pocketbase/client'
+import pb from '@/lib/pocketbase/client'
 
 const baseUrl = import.meta.env.VITE_POCKETBASE_URL || ''
 
