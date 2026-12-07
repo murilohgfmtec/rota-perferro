@@ -380,6 +380,13 @@ routerAdd(
       observacoes: String(body.observacoes || ''),
       observacoesInternas: String(body.observacoes_internas || ''),
     }
+    // O que efetivamente vai ao Bling, devolvido também na criação: sem isso o
+    // pedido criado fica sem rastro do texto enviado, e dois pedidos idênticos
+    // não podem ser distinguidos um do outro.
+    const marcaCriacao = String(body.marca || '').slice(0, 60)
+    if (marcaCriacao) {
+      payload.observacoesInternas = (payload.observacoesInternas + ' ' + marcaCriacao).trim()
+    }
     if (body.situacao_id) {
       payload.situacao = { id: Number(body.situacao_id) }
     }
