@@ -1088,3 +1088,187 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+
+// ---------------------------------------------------------------------------
+// 9) CANCELAR (MUDAR SITUAÇÃO DE) PEDIDO DE VENDA
+// ---------------------------------------------------------------------------
+/**
+ * PATCH /backend/v1/bling/pedido/{id}/situacao/{situacao}
+ *
+ * POR QUE EXISTE (07/12/2026): o dono pediu para abrir um pedido do orçamento
+ * ORC-2026-4370 no Bling. Depois de criado, apareceu um segundo pedido idêntico
+ * e ele pediu: "você criou 2, cancele 1 e deixe só 1". Não havia rota: a escrita
+ * só sabia CRIAR pedido, e apagar pedido não está no escopo liberado (403).
+ * A documentação do Bling resolve por aqui: PATCH
+ * /pedidos/vendas/{idPedidoVenda}/situacoes/{idSituacao} (204 = deu certo).
+ *
+ * REGRAS:
+ *  - só admin, como as demais escritas;
+ *  - a situação precisa existir no módulo de pedidos (id vem de /bling/situacoes),
+ *    para não gravar um número inventado;
+ *  - exige confirmar: true, igual à criação — erra-se ao cancelar o pedido errado;
+ *  - registra em bling_escritas, que é o histórico do que foi mexido no ERP.
+ */
+routerAdd(
+  'PATCH',
+  '/backend/v1/bling/pedido/{id}/situacao/{situacao}',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador altera situação de pedido no Bling.')
+    }
+    const BASE_BLING = 'https://api.bling.com.br/Api/v3'
+
+    const chaveCripto = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    } catch (_) {}
+
+    let accessToken = ''
+    if (cfg && segredo) {
+      try {
+        const bruto = cfg.getString('access_token_cifrado') || ''
+        if (bruto) accessToken = $security.decrypt(bruto, chaveCripto)
+      } catch (_) {}
+    }
+    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!accessToken) {
+      return e.json(400, {
+        error:
+          'Bling sem token. O administrador precisa autorizar o Bling antes de alterar pedidos.',
+      })
+    }
+
+    const registrar = function (dados) {
+      try {
+        const col = $app.findCollectionByNameOrId('bling_escritas')
+        const reg = new Record(col)
+        reg.set('tipo', dados.tipo || 'pedido_situacao')
+        reg.set('referencia', String(dados.referencia || '').slice(0, 120))
+        reg.set('status', dados.status || 'erro')
+        reg.set('bling_id', String(dados.bling_id || ''))
+        reg.set('bling_numero', String(dados.bling_numero || ''))
+        reg.set('bling_situacao', String(dados.bling_situacao || ''))
+        reg.set('erro', String(dados.erro || '').slice(0, 1000))
+        reg.set('criado_em', new Date().toISOString())
+        reg.set('usuario_id', e.auth.id)
+        reg.set('usuario_nome', e.auth.getString('name') || '')
+        reg.set('confirmado_pelo_usuario', !!dados.confirmado)
+        try {
+          reg.set('payload', dados.payload || {})
+        } catch (_) {}
+        try {
+          reg.set('resposta', dados.resposta || {})
+        } catch (_) {}
+        $app.save(reg)
+      } catch (erro) {
+        $app.logger().error('bling escrita: falha ao registrar situação', 'erro', String(erro))
+      }
+    }
+
+    const idPedido = String(e.request.pathValue('id') || '').replace(/[^0-9]/g, '')
+    const idSituacao = String(e.request.pathValue('situacao') || '').replace(/[^0-9]/g, '')
+    if (!idPedido || !idSituacao) {
+      return e.json(400, { error: 'Informe o id do pedido e o id da situação (números).' })
+    }
+
+    const body = e.requestInfo().body || {}
+    if (!body.confirmar) {
+      return e.json(200, {
+        modo: 'simulacao',
+        nada_foi_alterado: true,
+        pedido_id: idPedido,
+        situacao_id: idSituacao,
+        proximo_passo: 'Chame de novo com {"confirmar": true} para alterar a situação de verdade.',
+      })
+    }
+
+    const cab = {
+      Authorization: 'Bearer ' + accessToken,
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    }
+
+    try {
+      const r = $http.send({
+        url:
+          BASE_BLING +
+          '/pedidos/vendas/' +
+          encodeURIComponent(idPedido) +
+          '/situacoes/' +
+          encodeURIComponent(idSituacao),
+        method: 'PATCH',
+        headers: cab,
+        timeout: 40,
+      })
+
+      let corpo = {}
+      try {
+        corpo = r.json || {}
+      } catch (_) {}
+
+      if (r.statusCode >= 200 && r.statusCode < 300) {
+        registrar({
+          tipo: 'pedido_situacao',
+          referencia: 'situacao alterada',
+          status: 'ok',
+          bling_id: idPedido,
+          bling_situacao: idSituacao,
+          confirmado: true,
+          payload: { pedido_id: idPedido, situacao_id: idSituacao },
+          resposta: corpo,
+        })
+        // O cache guarda a situação antiga: força a próxima sincronização.
+        try {
+          if (cfg) {
+            cfg.set('ultima_sincronizacao', '')
+            $app.save(cfg)
+          }
+        } catch (_) {}
+        return e.json(200, {
+          ok: true,
+          pedido_id: idPedido,
+          situacao_id: idSituacao,
+          status_http: r.statusCode,
+          resposta: corpo,
+        })
+      }
+
+      let msg = 'O Bling recusou a mudança de situação (' + r.statusCode + ').'
+      try {
+        const er = corpo.error || corpo || {}
+        if (er.message) msg += ' ' + er.message
+        if (er.description) msg += ' ' + er.description
+      } catch (_) {}
+      registrar({
+        tipo: 'pedido_situacao',
+        referencia: 'falha',
+        status: 'erro',
+        bling_id: idPedido,
+        bling_situacao: idSituacao,
+        confirmado: true,
+        erro: msg,
+        payload: { pedido_id: idPedido, situacao_id: idSituacao },
+        resposta: corpo,
+      })
+      return e.json(r.statusCode === 401 ? 401 : 400, {
+        error: r.statusCode === 401 ? 'Bling recusou o token. Reautorize o Bling.' : msg,
+        resposta: corpo,
+      })
+    } catch (erro) {
+      registrar({
+        tipo: 'pedido_situacao',
+        referencia: 'excecao',
+        status: 'erro',
+        bling_id: idPedido,
+        bling_situacao: idSituacao,
+        confirmado: true,
+        erro: String(erro),
+      })
+      return e.json(500, { error: 'Falha ao falar com o Bling: ' + String(erro) })
+    }
+  },
+  $apis.requireAuth(),
+)
