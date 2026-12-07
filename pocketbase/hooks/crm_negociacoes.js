@@ -147,6 +147,62 @@ routerAdd(
     resolver('crm_motivos_perda', idsMot, motivos, 'nome')
     resolver('crm_revendedores', idsRev, revendedores, 'nome')
 
+    /**
+     * REVENDEDOR VINDO DO ORÇAMENTO (pedido do dono, 07/12/2026).
+     *
+     * "Precisa mostrar o nome do revendedor quando tiver também junto com o
+     * usuário que criou a negociação, para ajudar na visualização sem precisar
+     * abrir o orçamento."
+     *
+     * O PROBLEMA REAL: o parceiro sempre foi guardado no ORÇAMENTO
+     * (`crm_propostas.revendedor_id`). O campo da negociação nasceu hoje e as
+     * negociações antigas estão com ele vazio — 6 delas têm parceiro no
+     * orçamento e nenhuma no cartão. Registrar tudo de novo não é solução.
+     *
+     * AQUI: quando a negociação não tem parceiro próprio, o nome vem do
+     * orçamento MAIS RECENTE dela. É leitura, não gravação — nada é reescrito,
+     * e se o orçamento mudar o cartão acompanha.
+     *
+     * Prioridade: o campo da negociação manda (é a decisão atual). O orçamento
+     * é o fallback para o histórico.
+     */
+    const revDoOrcamento = {}
+    const negSemRev = []
+    for (let i = 0; i < regs.length; i++) {
+      if (!regs[i].getString('revendedor_id')) negSemRev.push(regs[i].id)
+    }
+    if (negSemRev.length) {
+      try {
+        const f = negSemRev
+          .map(function (_, i) {
+            return 'negociacao_id = {:n' + i + '}'
+          })
+          .join(' || ')
+        const p = {}
+        for (let i = 0; i < negSemRev.length; i++) p['n' + i] = negSemRev[i]
+        // Sem sort por data automática (o JSVM recusa -created): ordena em
+        // memória pela maior `versao`, que é o número do orçamento.
+        const props = $app.findRecordsByFilter('crm_propostas', f, '', 500, 0, p)
+        for (let i = 0; i < props.length; i++) {
+          const negId = props[i].getString('negociacao_id')
+          const revId = props[i].getString('revendedor_id')
+          if (!negId || !revId) continue
+          const versao = Number(props[i].get('versao')) || 0
+          const atual = revDoOrcamento[negId]
+          if (!atual || versao >= atual.versao) {
+            revDoOrcamento[negId] = { id: revId, versao: versao }
+          }
+        }
+      } catch (_) {}
+      // Nomes dos parceiros que só apareceram por aqui.
+      const idsFaltando = []
+      for (const k in revDoOrcamento) {
+        const id = revDoOrcamento[k].id
+        if (revendedores[id] === undefined) idsFaltando.push(id)
+      }
+      if (idsFaltando.length) resolver('crm_revendedores', idsFaltando, revendedores, 'nome')
+    }
+
     const lista = []
     for (let i = 0; i < regs.length; i++) {
       const r = regs[i]
@@ -176,8 +232,15 @@ routerAdd(
         motivo_perda_id: mid,
         motivo_perda: motivos[mid] || '',
         motivo_perda_texto: r.getString('motivo_perda_texto'),
-        revendedor_id: r.getString('revendedor_id'),
-        revendedor: revendedores[r.getString('revendedor_id')] || '',
+        // Parceiro: o da negociação manda; sem ele, o do orçamento mais
+        // recente (histórico anterior a 07/12/2026).
+        revendedor_id:
+          r.getString('revendedor_id') || (revDoOrcamento[r.id] ? revDoOrcamento[r.id].id : ''),
+        revendedor:
+          revendedores[r.getString('revendedor_id')] ||
+          (revDoOrcamento[r.id] ? revendedores[revDoOrcamento[r.id].id] || '' : ''),
+        /** true quando o nome veio do orçamento, não da negociação. */
+        revendedor_do_orcamento: !r.getString('revendedor_id') && !!revDoOrcamento[r.id],
         criado_por_nome: r.getString('criado_por_nome'),
         created: r.getString('created'),
         updated: r.getString('updated'),

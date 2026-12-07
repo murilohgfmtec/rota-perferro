@@ -800,22 +800,45 @@ function CartaoNegociacao({
           {neg.titulo}
         </div>
         <div className="text-[10px] text-slate-400 truncate">{neg.cliente || 'sem cliente'}</div>
-        {/* Parceiro do negócio (07/12/2026): sem o selo, quem olha o funil não
-            sabe que a venda passa por revendedor e cobra a comissão errada. */}
-        {neg.revendedor && (
-          <div className="text-[9px] text-violet-300 truncate flex items-center gap-0.5">
-            <Handshake className="w-2.5 h-2.5 shrink-0" />
-            {neg.revendedor}
-          </div>
-        )}
+        {/*
+          LINHA DO PARCEIRO E DO RESPONSÁVEL (pedido do dono, 07/12/2026).
+
+          "Precisa mostrar o nome do revendedor quando tiver também junto com o
+          usuário que criou a negociação, para ajudar na visualização sem
+          precisar abrir o orçamento."
+
+          O parceiro fica AO LADO do responsável, não numa linha solta acima:
+          são as duas pessoas do negócio — quem cuida e por quem passa. Antes o
+          cartão mostrava só "Regis" e, quando havia parceiro, ele ficava numa
+          linha extra que empurrava o valor para baixo, sem relação visual com
+          o resto.
+
+          O NOME VEM DO CARTÃO MESMO QUE ESTEJA SÓ NO ORÇAMENTO: a rota resolve
+          o fallback (ver crm_negociacoes.js). Quem olha o funil não precisa
+          abrir nada.
+        */}
         <div className="flex items-center justify-between gap-1 mt-1">
           <span className="text-[11px] font-bold text-[#81C64D]">{moeda(neg.valor)}</span>
-          {neg.responsavel && (
-            <span className="text-[9px] text-slate-500 flex items-center gap-0.5 truncate">
-              <User className="w-2.5 h-2.5" />
-              {neg.responsavel.split(' ')[0]}
-            </span>
-          )}
+          <div className="flex items-center gap-1.5 min-w-0">
+            {neg.revendedor && (
+              <span
+                className="text-[9px] text-violet-300 flex items-center gap-0.5 truncate"
+                title={`Revendedor: ${neg.revendedor}`}
+              >
+                <Handshake className="w-2.5 h-2.5 shrink-0" />
+                {neg.revendedor.split(' ')[0]}
+              </span>
+            )}
+            {neg.responsavel && (
+              <span
+                className="text-[9px] text-slate-500 flex items-center gap-0.5 truncate"
+                title={`Responsável: ${neg.responsavel}`}
+              >
+                <User className="w-2.5 h-2.5 shrink-0" />
+                {neg.responsavel.split(' ')[0]}
+              </span>
+            )}
+          </div>
         </div>
         {esfriando && (
           <div className="text-[9px] text-amber-300 flex items-center gap-1 pt-0.5">
