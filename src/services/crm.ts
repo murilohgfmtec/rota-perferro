@@ -442,6 +442,8 @@ export const crmService = {
     id?: string
     numero?: string
     codigoDuplicado?: boolean
+    /** true quando o servidor ATUALIZOU o orçamento único da negociação. */
+    atualizado?: boolean
   }> {
     const res = await fetch(`${baseUrl}/backend/v1/crm/propostas`, {
       method: 'POST',
@@ -462,6 +464,7 @@ export const crmService = {
       ok: true,
       id: corpo.proposta?.id,
       numero: corpo.proposta?.numero,
+      atualizado: corpo.atualizado === true,
     }
   },
 

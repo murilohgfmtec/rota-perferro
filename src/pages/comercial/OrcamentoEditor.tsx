@@ -372,23 +372,20 @@ export default function OrcamentoEditor() {
   const [anexosAtuais, setAnexosAtuais] = useState<Array<{ nome: string }>>([])
   const [enviandoAnexo, setEnviandoAnexo] = useState(false)
 
-  // HISTÓRICO DE ORÇAMENTOS da negociação (pedido do dono, 27/11/2026).
-  const [historico, setHistorico] = useState<
-    Array<{
-      id: string
-      numero: string
-      versao: number
-      criado_em: string
-      status: string
-      valor_total: number
-      qtd_itens: number
-      representante: string
-    }>
-  >([])
-  const [carregandoHistorico, setCarregandoHistorico] = useState(true)
+  /**
+   * ORÇAMENTO ÚNICO DA NEGOCIAÇÃO (07/12/2026).
+   *
+   * Antes existia uma LISTA (`historico`) de versões. O dono removeu o
+   * histórico: "ao criar um orçamento ele é único, e ao abrir orçamentos
+   * novamente, ele já abre preenchido com as alterações do orçamento criado".
+   *
+   * `orcamentoExistenteId` guarda o registro que já existe nesta negociação.
+   * Com ele preenchido, o formulário veio carregado e salvar ATUALIZA o mesmo
+   * registro em vez de criar outro.
+   */
+  const [orcamentoExistenteId, setOrcamentoExistenteId] = useState('')
+  const [carregandoOrcamento, setCarregandoOrcamento] = useState(true)
   const [reabrindoId, setReabrindoId] = useState('')
-  /** Versão sendo apagada do histórico — evita dois cliques na mesma linha. */
-  const [excluindoId, setExcluindoId] = useState('')
 
   /**
    * CARREGA OS VENDEDORES E JÁ PREENCHE O REPRESENTANTE COM QUEM ESTÁ CRIANDO.
@@ -501,11 +498,16 @@ export default function OrcamentoEditor() {
     void carregarVendedores()
 
     /**
-     * Carrega o histórico de orçamentos desta negociação.
-     * Falha aqui nunca trava a tela: o formulário de criação continua
-     * funcionando, só mostra o aviso de que o histórico não veio.
+     * CARREGA O ORÇAMENTO JÁ SALVO DESTA NEGOCIAÇÃO (07/12/2026).
+     *
+     * Substitui o antigo carregamento de histórico. A negociação tem UM
+     * orçamento: se existir, o formulário abre já preenchido com o que foi
+     * salvo da última vez — exatamente o que o dono pediu ("ao abrir
+     * orçamentos novamente, ele já abre preenchido com as alterações").
+     *
+     * Falha aqui não trava a tela: cai no formulário em branco.
      */
-    async function carregarHistorico() {
+    async function carregarOrcamentoExistente() {
       try {
         const res = await fetch(
           `${import.meta.env.VITE_POCKETBASE_URL || ''}/backend/v1/crm/negociacoes/${negociacaoId}/propostas`,
@@ -513,14 +515,19 @@ export default function OrcamentoEditor() {
         )
         if (!res.ok) return
         const corpo = await res.json()
-        setHistorico(corpo.propostas || [])
+        const lista: Array<{ id: string; versao?: number }> = corpo.propostas || []
+        if (!lista.length) return
+        // A mais nova manda: se ainda houver versões antigas no banco, é ela
+        // que representa o orçamento atual da negociação.
+        const atual = lista.slice().sort((a, b) => (b.versao || 1) - (a.versao || 1))[0]
+        if (atual?.id) await reabrirVersao(atual.id, true)
       } catch {
-        /* sem rede: fica só o formulário */
+        /* sem rede: fica o formulário em branco */
       } finally {
-        setCarregandoHistorico(false)
+        setCarregandoOrcamento(false)
       }
     }
-    void carregarHistorico()
+    void carregarOrcamentoExistente()
 
     pb.collection('catalog_items')
       .getFullList<{
@@ -632,7 +639,7 @@ export default function OrcamentoEditor() {
    * recebeu. NÃO grava nada: salvar depois cria a versão seguinte, preservando
    * a que foi reaberta.
    */
-  const reabrirVersao = async (id: string) => {
+  const reabrirVersao = async (id: string, silencioso = false) => {
     setReabrindoId(id)
     try {
       const dados = await crmService.dadosOrcamento(id)
@@ -685,8 +692,14 @@ export default function OrcamentoEditor() {
       if (dados.revendedor?.id) setRevendedorId(dados.revendedor.id)
       setProposta({ id: dados.proposta.id, numero: dados.proposta.numero })
       setNumero(dados.proposta.numero || '')
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-      toast.success(`Orçamento ${dados.proposta.numero} reaberto. Salvar cria uma versão nova.`)
+      // Guarda o registro carregado: salvar ATUALIZA este orçamento.
+      setOrcamentoExistenteId(dados.proposta.id)
+      if (!silencioso) {
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+        toast.success(
+          `Orçamento ${dados.proposta.numero} carregado. Salvar atualiza este orçamento.`,
+        )
+      }
     } catch {
       toast.error('Não foi possível abrir esse orçamento.')
     } finally {
@@ -731,57 +744,13 @@ export default function OrcamentoEditor() {
   }
 
   /**
-   * APAGAR UMA VERSÃO DO HISTÓRICO — pedido do dono (02/12/2026).
+   * APAGAR A VERSÃO DO HISTÓRICO — REMOVIDO (07/12/2026).
    *
-   * "Colocar a opção de apagar do histórico os PDFs de orçamentos criados nas
-   * negociações." O histórico guarda cada versão salva; sem exclusão, uma
-   * negociação com dez rascunhos vira uma lista em que ninguém acha o que
-   * importa — e a versão que o cliente recebeu fica escondida entre testes.
-   *
-   * TRÊS CUIDADOS:
-   *  1) CONFIRMAÇÃO em duas etapas (`pedirExclusao`) — excluir não tem
-   *     desfazer, e o PDF já pode estar na mão do cliente;
-   *  2) a mensagem diz o NÚMERO e a VERSÃO, não "este item": quem confirma
-   *     precisa saber o que está escolhendo;
-   *  3) depois de apagar, recarrega a lista do servidor — atualizar só na tela
-   *     mostraria sucesso quando o servidor tivesse recusado.
+   * A função apagava uma versão da lista. Como o histórico acabou e cada
+   * negociação tem UM orçamento, não existe mais "versão" para apagar pela
+   * tela. A rota `DELETE /crm/propostas/{id}` continua no servidor (o
+   * administrador pode precisar), mas nada na tela a chama.
    */
-  const pedirExclusao = (versao: { id: string; numero?: string; versao?: number }) => {
-    const rotulo = `${versao.numero || 'orçamento'} versão ${versao.versao ?? '?'}`
-    // Confirm nativo: o app não tem diálogo próprio para ação destrutiva e
-    // abrir um modal novo aqui seria mais tela para manter do que ganho.
-    const ok = window.confirm(
-      `Apagar ${rotulo} do histórico?\n\n` +
-        'Esta versão deixa de existir no sistema e o PDF dela não poderá ser gerado de novo. ' +
-        'As outras versões da negociação continuam.',
-    )
-    if (!ok) return
-    void excluirVersao(versao.id)
-  }
-
-  const excluirVersao = async (id: string) => {
-    setExcluindoId(id)
-    try {
-      await crmService.excluirOrcamento(id)
-      /**
-       * TIRA DA LISTA NA HORA, ANTES DE RECARREGAR.
-       *
-       * O recarregamento sozinho não bastava: a lista vinha do servidor mas o
-       * contador "N versões" continuava com o número antigo, e por um instante
-       * a linha apagada ainda aparecia. Remover primeiro deixa a tela coerente
-       * com o que o servidor acabou de confirmar — e o recarregamento em
-       * seguida corrige qualquer diferença.
-       */
-      setHistorico((atual) => atual.filter((h) => h.id !== id))
-      toast.success('Versão apagada do histórico.')
-      await carregarHistorico()
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Não foi possível apagar.'
-      toast.error(msg)
-    } finally {
-      setExcluindoId('')
-    }
-  }
 
   /** Cancelar o vínculo devolve o campo para edição manual, sem apagar o texto. */
   const desvincularDoCatalogo = (chave: string) => {
@@ -866,9 +835,14 @@ export default function OrcamentoEditor() {
 
     setErroNumero('')
     setProposta({ id: r.id, numero: r.numero || '' })
+    // Guarda o registro: o próximo "Salvar" ATUALIZA este, não cria outro.
+    setOrcamentoExistenteId(r.id)
+    setCarregandoOrcamento(false)
     // O código efetivo vai para o campo: se foi gerado, o vendedor passa a ver.
     setNumero(r.numero || '')
-    toast.success(`Orçamento ${r.numero} salvo.`)
+    toast.success(
+      r.atualizado ? `Orçamento ${r.numero} atualizado.` : `Orçamento ${r.numero} criado.`,
+    )
 
     if (imprimirDepois) {
       await abrirPdf(r.id)
@@ -992,105 +966,17 @@ export default function OrcamentoEditor() {
       )}
 
       {/*
-        HISTÓRICO — pedido do dono (27/11/2026): "esses orçamentos não ficam
-        salvos para ser enviados novamente posteriormente, ou algum histórico
-        para saber se foi criado um orçamento e quando foi criado".
+        HISTÓRICO REMOVIDO (07/12/2026).
 
-        A lista mostra TODAS as versões da negociação, mais recente primeiro.
-        Reabrir carrega os dados no formulário; "PDF" regenera o documento
-        daquela versão exatamente como foi enviado.
+        Pedido do dono: "retire o histórico de orçamentos, agora ao criar um
+        orçamento ele é único, e ao abrir orçamentos novamente, ele já abre
+        preenchido com as alterações do orçamento criado".
+
+        A lista de versões saiu da tela. Cada negociação tem UM orçamento: o
+        formulário abre preenchido e salvar ATUALIZA o mesmo registro
+        (ver crm_propostas.js). Sem a lista, não fica a dúvida de qual versão
+        é a válida na hora de mandar ao cliente.
       */}
-      {!carregandoHistorico && historico.length > 0 && (
-        <Card className="bg-[#121926] border-slate-800 p-3 space-y-2">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold text-white flex items-center gap-1.5">
-              <History className="w-3.5 h-3.5 text-slate-500" />
-              Orçamentos desta negociação
-            </h2>
-            <span className="text-[10px] text-slate-500">
-              {historico.length} {historico.length === 1 ? 'versão' : 'versões'}
-            </span>
-          </div>
-
-          <div className="space-y-1">
-            {historico.map((h) => (
-              <div
-                key={h.id}
-                className="flex items-center gap-2 rounded-md border border-slate-800 bg-slate-900/40 px-2 py-1.5"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono text-[11px] font-bold text-white truncate">
-                      {h.numero || 'sem código'}
-                    </span>
-                    <span className="text-[9px] px-1 rounded bg-slate-800 text-slate-400">
-                      v{h.versao}
-                    </span>
-                    <span className="text-[9px] text-slate-500">
-                      {h.criado_em
-                        ? new Date(h.criado_em).toLocaleString('pt-BR', {
-                            day: '2-digit',
-                            month: '2-digit',
-                            year: '2-digit',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })
-                        : 'data não registrada'}
-                    </span>
-                  </div>
-                  <div className="text-[10px] text-slate-400 truncate">
-                    {moeda(h.valor_total)} · {h.qtd_itens} {h.qtd_itens === 1 ? 'item' : 'itens'}
-                    {h.representante ? ` · ${h.representante}` : ''}
-                  </div>
-                </div>
-
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => reabrirVersao(h.id)}
-                  disabled={reabrindoId === h.id}
-                  className="text-slate-300 hover:text-white text-[10px] h-7 px-2 shrink-0"
-                  title="Carregar este orçamento no formulário para reenviar"
-                >
-                  {reabrindoId === h.id ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Reabrir'}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => abrirPdf(h.id)}
-                  className="text-emerald-300 text-[10px] h-7 px-2 shrink-0"
-                  title="Gerar o PDF desta versão"
-                >
-                  PDF
-                </Button>
-                {/*
-                  APAGAR DO HISTÓRICO — pedido do dono (02/12/2026): "colocar a
-                  opção de apagar do histórico os PDFs de orçamentos criados nas
-                  negociações".
-
-                  SEMPRE COM CONFIRMAÇÃO, e a confirmação diz o que se perde:
-                  apagar versão não tem desfazer, e a versão apagada é a que o
-                  cliente pode ter recebido. Um clique só, depois "tem certeza?".
-                */}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => pedirExclusao(h)}
-                  disabled={excluindoId === h.id}
-                  className="text-rose-300/70 hover:text-rose-300 text-[10px] h-7 px-1.5 shrink-0"
-                  title="Apagar esta versão do histórico"
-                >
-                  {excluindoId === h.id ? (
-                    <Loader2 className="w-3 h-3 animate-spin" />
-                  ) : (
-                    <Trash2 className="w-3 h-3" />
-                  )}
-                </Button>
-              </div>
-            ))}
-          </div>
-        </Card>
-      )}
 
       <div className="grid gap-3 lg:grid-cols-3">
         <div className="lg:col-span-2 space-y-3">

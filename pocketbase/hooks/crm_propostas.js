@@ -625,32 +625,35 @@ routerAdd(
     const col = $app.findCollectionByNameOrId('crm_propostas')
 
     /*
-     * HISTÓRICO — cada salvamento é uma VERSÃO NOVA.
+     * UM ORÇAMENTO POR NEGOCIAÇÃO — SEM HISTÓRICO (07/12/2026).
      *
-     * PEDIDO DO DONO (27/11/2026): "ao criar orçamentos de uma negociação,
-     * esses orçamentos não ficam salvos para ser enviados novamente
-     * posteriormente, ou algum histórico para saber se foi criado um orçamento
-     * e quando foi criado".
+     * PEDIDO DO DONO: "retire o histórico de orçamentos, agora ao criar um
+     * orçamento ele é único, e ao abrir orçamentos novamente, ele já abre
+     * preenchido com as alterações do orçamento criado".
      *
-     * ANTES: a rota procurava o rascunho da negociação e sobrescrevia. Existia
-     * UM orçamento por negociação — o segundo apagava o primeiro. O vendedor
-     * não podia reabrir o que enviou semana passada, nem saber que já tinha
-     * mandado uma proposta ao cliente.
+     * O QUE EXISTIA (27/11/2026 → 07/12/2026): cada salvamento criava um
+     * registro novo com `versao` crescente, e a tela listava todos. O dono
+     * mudou de ideia depois de usar: o vendedor ajusta o mesmo orçamento várias
+     * vezes e a lista de versões virava ruído — para saber o valor final era
+     * preciso abrir a última.
      *
-     * AGORA: todo salvamento cria um registro novo, com `versao` crescente. O
-     * histórico é a lista desses registros, e reenviar é abrir a versão e gerar
-     * o PDF de novo. Rascunho não é mais reaproveitado em silêncio.
+     * AGORA: existe UM registro por negociação. Salvar de novo ATUALIZA o
+     * mesmo registro. Reabrir traz o que foi salvo da última vez, porque é o
+     * único que existe.
      *
-     * O que NÃO mudou: reabrir a tela e salvar continua gerando versão nova —
-     * é o comportamento desejado por quem pediu histórico. O que protege o
-     * vendedor de duplicar sem querer é a tela mostrar a lista antes de salvar.
+     * O QUE ACONTECE COM O HISTÓRICO ANTIGO: as versões já gravadas continuam
+     * no banco (nada é apagado — o que o cliente recebeu é registro). A tela
+     * deixa de listar; ao abrir, carrega a MAIOR versão existente.
+     *
+     * `versao` CONTINUA SENDO ESCRITO, sempre 1: o campo existe na coleção e o
+     * índice único é (numero, versao). Gravar 1 mantém a integridade sem
+     * precisar de migration.
      */
     const revendedorPedido = String(body.revendedor_id || '')
-    const prop = new Record(col)
 
-    // Próxima versão desta negociação. Ordeno por versao porque `-created` não
-    // é sort válido no JSVM e devolveria ordem arbitrária.
-    let ultimaVersao = 0
+    // Orçamento único: procura o registro da negociação, do mais recente para
+    // o mais antigo. Se existir, ATUALIZA. Se não, cria o primeiro.
+    let prop = null
     try {
       const anteriores = $app.findRecordsByFilter(
         'crm_propostas',
@@ -662,11 +665,20 @@ routerAdd(
       )
       for (let i = 0; i < anteriores.length; i++) {
         const v = Number(anteriores[i].get('versao') || 0)
-        if (v > ultimaVersao) ultimaVersao = v
+        if (!prop || v > Number(prop.get('versao') || 0)) {
+          prop = anteriores[i]
+        }
       }
     } catch (_) {}
-    const novaVersao = ultimaVersao + 1
-    prop.set('versao', novaVersao)
+    const editando = !!prop
+    if (!prop) prop = new Record(col)
+
+    // Versão fica sempre 1: um orçamento, um registro.
+    if (prop.getString('numero') === '' || !prop.getString('numero')) {
+      prop.set('versao', 1)
+    } else {
+      prop.set('versao', Number(prop.get('versao') || 1))
+    }
     // `created` é autodate e não sai legível no hook: data própria em texto.
     prop.set('criado_em', new Date().toISOString())
 
@@ -685,15 +697,21 @@ routerAdd(
     const numeroAtual = prop.getString('numero')
 
     if (numeroPedido) {
-      // Unicidade agora é por (numero, versao) — ver migration 0073. O código
-      // pode repetir em outra versão, nunca na mesma.
+      /**
+       * UNICIDADE: o código não pode estar em uso por OUTRO orçamento.
+       *
+       * Antes a checagem era por (numero, versao), porque existiam versões do
+       * mesmo documento. Sem histórico, o código é único no sistema inteiro —
+       * e o próprio registro que está sendo editado não conta (senão salvar
+       * duas vezes o mesmo orçamento daria "código já em uso").
+       */
       let ocupado = false
       try {
         const achados = $app.findRecordsByFilter('crm_propostas', 'numero = {:n}', '', 20, 0, {
           n: numeroPedido,
         })
         for (let i = 0; i < achados.length; i++) {
-          if (Number(achados[i].get('versao') || 0) === novaVersao) ocupado = true
+          if (achados[i].id !== prop.id) ocupado = true
         }
       } catch (_) {}
       if (ocupado) {
@@ -762,7 +780,14 @@ routerAdd(
 
     return e.json(200, {
       ok: true,
-      proposta: { id: prop.id, numero: prop.getString('numero'), total: total },
+      /** `atualizado` diz à tela se foi criação ou edição — a mensagem muda. */
+      atualizado: editando,
+      proposta: {
+        id: prop.id,
+        numero: prop.getString('numero'),
+        total: total,
+        versao: Number(prop.get('versao') || 1),
+      },
     })
   },
   $apis.requireAuth(),
