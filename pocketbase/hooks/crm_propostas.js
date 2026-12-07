@@ -705,13 +705,27 @@ routerAdd(
        * e o próprio registro que está sendo editado não conta (senão salvar
        * duas vezes o mesmo orçamento daria "código já em uso").
        */
+      /**
+       * O CÓDIGO PERTENCE AO ORÇAMENTO, NÃO À VERSÃO.
+       *
+       * Antes de 07/12/2026 a mesma negociação podia ter várias versões, todas
+       * com o MESMO número (o código do documento não muda entre versões).
+       * Sem histórico esses registros continuam no banco, mas invisíveis — e
+       * uma checagem ingênua ("o número existe em outro registro?") recusaria
+       * salvar o próprio orçamento do cliente com "código já em uso", culpa de
+       * um resquício que ninguém vê na tela.
+       *
+       * REGRA: só bloqueia se o número estiver em OUTRA NEGOCIAÇÃO. Registros
+       * da mesma negociação são o mesmo orçamento ao longo do tempo.
+       */
       let ocupado = false
       try {
-        const achados = $app.findRecordsByFilter('crm_propostas', 'numero = {:n}', '', 20, 0, {
+        const achados = $app.findRecordsByFilter('crm_propostas', 'numero = {:n}', '', 50, 0, {
           n: numeroPedido,
         })
         for (let i = 0; i < achados.length; i++) {
-          if (achados[i].id !== prop.id) ocupado = true
+          const outraNeg = achados[i].getString('negociacao_id')
+          if (outraNeg && outraNeg !== negociacaoId) ocupado = true
         }
       } catch (_) {}
       if (ocupado) {
