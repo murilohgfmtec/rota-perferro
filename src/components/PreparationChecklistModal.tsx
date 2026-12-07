@@ -6,7 +6,16 @@ import { Label } from '@/components/ui/label'
 import { validateImageFile, compressImage, type ProcessedImage } from '@/lib/imageCompressor'
 import { validatePreparation } from '@/lib/preparation'
 import { toast } from 'sonner'
-import { X, Loader2, Camera, ClipboardList, Trash2, ShieldCheck, AlertCircle } from 'lucide-react'
+import {
+  X,
+  Loader2,
+  Camera,
+  ClipboardList,
+  Trash2,
+  ShieldCheck,
+  AlertCircle,
+  Image as ImageIcon,
+} from 'lucide-react'
 
 /**
  * Modal obrigatório do Questionário de Preparação (EPIs / segurança / local).
@@ -60,6 +69,8 @@ export function PreparationChecklistModal({
   const [validationErrors, setValidationErrors] = useState<string[]>([])
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  /** Segundo seletor, sem `capture`: abre a GALERIA do celular (02/12/2026). */
+  const galeriaInputRef = useRef<HTMLInputElement>(null)
 
   if (!open) return null
 
@@ -302,28 +313,60 @@ export function PreparationChecklistModal({
               Anexe pelo menos 1 foto do local preparado / uso de EPIs (obrigatório).
             </p>
 
+            {/*
+              CÂMERA E GALERIA, AS DUAS (dono, 02/12/2026).
+              "o sistema abre a câmera ao anexar imagens da preparação ... quero
+              que também tenha a opção de adicionar imagens da galeria".
+
+              O input não tinha `capture`, então no iPhone abria o menu; em
+              vários Android abria direto o gerenciador de arquivos. Como o
+              pedido é ter as duas coisas de forma previsível, aqui vão dois
+              campos: um com `capture` (câmera na hora) e outro sem `capture`
+              (galeria). O botão diz o que faz, sem o técnico precisar adivinhar.
+            */}
             <input
               ref={fileInputRef}
               type="file"
               accept="image/*"
+              capture="environment"
               multiple
               onChange={handlePhotoSelect}
               className="hidden"
             />
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={processingPhoto}
-              className="border-slate-700 bg-slate-900 text-slate-200 text-xs h-9 w-full"
-            >
-              {processingPhoto ? (
-                <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
-              ) : (
-                <Camera className="w-4 h-4 mr-1.5" />
-              )}
-              {processingPhoto ? 'Processando foto...' : 'Tirar / Anexar Foto'}
-            </Button>
+            <input
+              ref={galeriaInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*"
+              multiple
+              onChange={handlePhotoSelect}
+              className="hidden"
+            />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={processingPhoto}
+                className="border-slate-700 bg-slate-900 text-slate-200 text-xs h-9"
+              >
+                {processingPhoto ? (
+                  <Loader2 className="w-4 h-4 mr-1.5 animate-spin" />
+                ) : (
+                  <Camera className="w-4 h-4 mr-1.5" />
+                )}
+                {processingPhoto ? 'Processando...' : 'Tirar foto'}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => galeriaInputRef.current?.click()}
+                disabled={processingPhoto}
+                className="border-slate-700 bg-slate-900 text-slate-200 text-xs h-9"
+              >
+                <ImageIcon className="w-4 h-4 mr-1.5" />
+                Escolher da galeria
+              </Button>
+            </div>
 
             {(totalPhotos > 0 || processingPhoto) && (
               <div className="flex flex-wrap gap-2 pt-1">

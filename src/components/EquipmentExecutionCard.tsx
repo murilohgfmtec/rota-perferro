@@ -607,20 +607,59 @@ export function EquipmentExecutionCard({
                   <>
                     <Camera className="w-4 h-4" />
                     <span className="font-semibold">
-                      Tirar foto deste equipamento ({equipment.code || equipment.name})
+                      Foto deste equipamento ({equipment.code || equipment.name})
                     </span>
                   </>
                 )}
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
-                  capture="environment"
-                  multiple
-                  disabled={processingPhoto || totalGlobalPhotos >= maxPhotos}
-                  className="hidden"
-                  onChange={(e) => onSelectPhotos(e, equipment.id)}
-                />
               </label>
+
+              {/*
+                DUAS ENTRADAS PARA A MESMA FOTO (pedido do dono, 02/12/2026).
+
+                "Atualmente o sistema abre a câmera ao anexar imagens ... quero
+                que também tenha a opção de adicionar imagens da galeria do
+                celular e não de tirar na hora."
+
+                POR QUE `capture` TIRAVA A ESCOLHA: o atributo `capture` manda o
+                navegador abrir a CÂMERA direto, sem passar pela galeria. Tirar o
+                atributo abre o seletor do sistema — e aí o celular mostra as
+                duas opções sozinho (câmera e galeria), que é o que a maioria
+                quer. Mas confiar nisso é arriscado: alguns Android abrem direto
+                no gerenciador de arquivos sem "tirar foto".
+
+                POR ISSO: dois botões explícitos. "Tirar foto" leva `capture`
+                (câmera, foto na hora — o caso de campo, com sol e pressa);
+                "Escolher da galeria" vai sem `capture` e com `accept="image/*"`,
+                aceitando foto já tirada antes. O técnico não precisa adivinhar
+                o que o aparelho vai fazer.
+              */}
+              <div className="flex flex-wrap gap-2">
+                <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-slate-800">
+                  <Camera className="w-3.5 h-3.5 text-[#81C64D]" />
+                  Tirar foto
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    multiple
+                    disabled={processingPhoto || totalGlobalPhotos >= maxPhotos}
+                    className="hidden"
+                    onChange={(e) => onSelectPhotos(e, equipment.id)}
+                  />
+                </label>
+                <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-slate-800">
+                  <ImageIcon className="w-3.5 h-3.5 text-[#81C64D]" />
+                  Escolher da galeria
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*"
+                    multiple
+                    disabled={processingPhoto || totalGlobalPhotos >= maxPhotos}
+                    className="hidden"
+                    onChange={(e) => onSelectPhotos(e, equipment.id)}
+                  />
+                </label>
+              </div>
 
               <span className="text-[11px] text-slate-400">
                 A foto será salva e identificada com a tag{' '}

@@ -482,6 +482,60 @@ export default function ServiceDetail() {
     }
   }
 
+  /**
+   * FINALIZAR NESTA TELA (pedido do dono, 02/12/2026).
+   *
+   * "O botão de finalizar ele apenas finaliza a OS e não abre o relatório."
+   *
+   * Antes o botão só navegava para a tela de execução — mesmo destino do botão
+   * de relatório ao lado, e sem mudar nada. Aqui ele marca `finished` direto.
+   *
+   * O QUE APROVEITA DA TELA: os campos do cabeçalho (técnico, data, hora,
+   * observações) são salvos junto, para não perder o que o admin acabou de
+   * digitar antes de fechar.
+   *
+   * O QUE NÃO FAZ: não exige foto nem assinatura. O relatório pode estar vazio
+   * e mesmo assim a OS fecha — é o pedido explícito de separar as duas coisas.
+   * Avisa, sem impedir, quando não há foto nenhuma no relatório.
+   */
+  const [finalizando, setFinalizando] = useState(false)
+
+  const handleFinalizarAqui = async () => {
+    if (!id || !order) return
+    if (finishedLocked) {
+      toast.error('Esta OS já está finalizada.')
+      return
+    }
+    setFinalizando(true)
+    try {
+      const atualizada = await serviceOrdersService.update(id, {
+        status: 'finished',
+        technician_id: technicianId || order.technician_id || undefined,
+        ...(isAdmin ? { scheduled_date: scheduledDate, scheduled_time: scheduledTime } : {}),
+        notes,
+      })
+      setOrder(atualizada)
+      setStatus('finished' as ServiceOrderStatus)
+      const temFoto =
+        (report?.photos?.length || 0) > 0 ||
+        (report?.preparation_photos?.length || 0) > 0 ||
+        (report?.equipment_sections || []).some((s: any) => (s?.photos || []).length > 0)
+      if (temFoto) {
+        toast.success(`OS ${order.order_number} finalizada.`)
+      } else {
+        toast.success(
+          `OS ${order.order_number} finalizada sem fotos. Para anexar, use "Anexar Fotos".`,
+          { duration: 8000 },
+        )
+      }
+    } catch (err: any) {
+      const msg = err?.response?.message || err?.message || 'Erro ao finalizar a ordem de serviço.'
+      toast.error(msg, { duration: 8000 })
+    } finally {
+      setFinalizando(false)
+    }
+  }
+
   const handleSave = async () => {
     if (!id || !order) return
     if (finishedLocked) {
@@ -681,13 +735,30 @@ export default function ServiceDetail() {
               só então o checklist de execução. Mostrar antes de iniciar cria
               dois atalhos para a mesma tela e deixa o técnico pular a
               preparação, que é obrigatória. */}
+          {/*
+            ANEXAR FOTOS — o antigo "Editar Relatório de Execução" (02/12/2026).
+
+            PEDIDO DO DONO: "troque o nome de Editar relatório para Anexar fotos.
+            ... ficando o botão de Anexar Fotos, a funcionalidade de adicionar
+            fotos, itens, alterar valor, assinatura, etc."
+
+            POR QUE RENOMEAR: o nome dizia "relatório", o técnico abria esperando
+            outra coisa e não achava que ali dentro ficavam foto, peça, valor e
+            assinatura. "Anexar fotos" é a ação que ele executa no campo — o
+            resto da tela vem junto, mas o nome precisa ser o do primeiro gesto.
+
+            COR/ESTILO: deixou de ser o botão verde, porque o verde agora é do
+            Finalizar. Dois botões verdes lado a lado, com funções diferentes,
+            fazem o técnico apertar o errado — foi o que o dono apontou hoje.
+          */}
           {podeExecutar && (order.status === 'in_progress' || order.status === 'paused') && (
             <Button
+              variant="outline"
               onClick={() => navigate(`/servicos/${order.id}/executar`)}
-              className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
+              className="border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white text-xs h-9"
             >
-              <PlayCircle className="w-4 h-4 mr-1.5" />
-              {report ? 'Editar Relatório de Execução' : 'Executar Serviço (Checklist & Fotos)'}
+              <Camera className="w-4 h-4 mr-1.5 text-[#81C64D]" />
+              {report ? 'Anexar Fotos' : 'Anexar Fotos (Checklist & Itens)'}
             </Button>
           )}
 
@@ -886,20 +957,53 @@ export default function ServiceDetail() {
               </Button>
             )}
 
-            {podeExecutar && (order.status === 'in_progress' || order.status === 'paused') && (
-              <Button
-                onClick={async () => {
-                  if (finishedLocked) return
-                  // Redireciona para tela de execução para conferir checklist/assinatura
-                  navigate(`/servicos/${order.id}/executar`)
-                }}
-                disabled={saving || finishedLocked}
-                className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
-                Finalizar
-              </Button>
-            )}
+            {/*
+              FINALIZAR — FINALIZA DE VERDADE (pedido do dono, 02/12/2026).
+
+              "O botão de finalizar ele apenas finaliza a OS e não abre o
+              relatório, ficando o botão de Anexar Fotos, a funcionalidade de
+              adicionar fotos, itens, alterar valor, assinatura, etc."
+
+              ANTES: este botão só levava à tela de execução — o mesmo destino
+              do outro botão verde ao lado. Dois botões, uma ação: o dono
+              apertava "Finalizar" e caía no relatório, sem nada acontecer.
+
+              AGORA: marca a OS como Finalizada nesta própria tela. Fotografar,
+              lançar peça, corrigir valor e colher assinatura é trabalho do
+              botão "Anexar Fotos", que fica ao lado.
+
+              POR QUE `delayed` ENTRA: atraso é rótulo de DATE, não de trabalho.
+              A OS iniciada ontem continua em execução — esconder o botão não
+              atrasa menos, só impede o técnico de concluir.
+
+              O RELATÓRIO NÃO É EXIGIDO AQUI: a regra de servidor que exigia
+              relatório para finalizar deixaria a OS presa justamente quando não
+              há o que fotografar (cliente ausente, serviço cancelado na hora).
+              Quem avisa sobre foto/assinatura faltando é o Anexar Fotos; este
+              botão cumpre o que o nome promete.
+            */}
+            {podeExecutar &&
+              (order.status === 'in_progress' ||
+                order.status === 'paused' ||
+                order.status === 'delayed') && (
+                <Button
+                  onClick={() => handleFinalizarAqui()}
+                  disabled={saving || finishedLocked || finalizando}
+                  className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md"
+                >
+                  {finalizando ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                      Finalizando...
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="w-3.5 h-3.5 mr-1.5" />
+                      Finalizar OS
+                    </>
+                  )}
+                </Button>
+              )}
 
             {/* AVISO PARA QUEM SÓ ACOMPANHA.
                 Sem isso o vendedor abre a OS, não encontra botão de execução e
