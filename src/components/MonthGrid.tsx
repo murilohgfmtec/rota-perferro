@@ -1,8 +1,9 @@
 import React from 'react'
-import type { ServiceOrder, ServiceOrderStatus } from '@/types/database'
+import type { ServiceOrder } from '@/types/database'
 import { STATUS_CONFIG } from '@/lib/schedule'
 import { mapaDeFeriados, nomeCurto } from '@/lib/feriados'
-import { Clock, PartyPopper } from 'lucide-react'
+import { PartyPopper, Factory } from 'lucide-react'
+import type { OrdemProducao } from '@/services/producao'
 
 interface MonthGridProps {
   currentMonthDate: Date
@@ -15,6 +16,12 @@ interface MonthGridProps {
   onDragStart?: (e: React.DragEvent, orderId: string) => void
   onDragOver?: (e: React.DragEvent) => void
   onDrop?: (e: React.DragEvent, targetDateIso: string) => void
+  /**
+   * Ordens de produção do Bling (07/12/2026). Só chegam para administrador —
+   * a rota /producao/ops responde 403 para os demais, e o painel nem busca.
+   * Vazio = nenhuma OP (ou usuário sem permissão): a grade fica igual a antes.
+   */
+  ops?: OrdemProducao[]
 }
 
 /** Formata Date como YYYY-MM-DD */
@@ -23,6 +30,24 @@ function toIso(d: Date): string {
   const m = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
   return `${y}-${m}-${day}`
+}
+
+/**
+ * Cor da OP no calendário.
+ *
+ * NÃO criei cor nova. A paleta já está toda tomada pelos status de OS
+ * (azul=aberta, âmbar=executando, verde=finalizada, cinza=cancelada,
+ * vermelho=atrasada, violeta=pausada) e o dono já reclamou de colisão quando
+ * tentei. Então a OP usa as MESMAS cores com o MESMO significado, e se
+ * distingue pelo ÍCONE (fábrica) e pela BORDA TRACEJADA. Quem bate o olho vê
+ * "tem coisa de produção aqui" antes de ler.
+ */
+const OP_VISUAL: Record<string, { bg: string; border: string; color: string; dot: string }> = {
+  aberta: STATUS_CONFIG.open,
+  execucao: STATUS_CONFIG.in_progress,
+  finalizada: STATUS_CONFIG.finished,
+  pausada: STATUS_CONFIG.paused || STATUS_CONFIG.open,
+  cancelada: STATUS_CONFIG.canceled || STATUS_CONFIG.open,
 }
 
 export function MonthGrid({
@@ -36,6 +61,7 @@ export function MonthGrid({
   onDragStart,
   onDragOver,
   onDrop,
+  ops = [],
 }: MonthGridProps) {
   const year = currentMonthDate.getFullYear()
   const month = currentMonthDate.getMonth()
@@ -82,6 +108,15 @@ export function MonthGrid({
 
   const weekHeaderLabels = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom']
 
+  /**
+   * Espaço no quadradinho é escasso no celular. Em vez de encher de chips e
+   * empurrar o resto para um "+N" genérico, divido a cota: até 2 OS e até 2 OP
+   * visíveis, e o excedente de cada tipo tem sua própria linha de contagem.
+   * Assim uma OS nunca some porque a fábrica estava cheia naquele dia.
+   */
+  const MAX_OS = 2
+  const MAX_OP = 2
+
   return (
     <div className="space-y-2">
       {/* Cabeçalho dos dias da semana */}
@@ -97,10 +132,12 @@ export function MonthGrid({
       <div className="grid grid-cols-7 gap-1 sm:gap-2">
         {days.map((day) => {
           const dayOrders = orders.filter((o) => o.scheduled_date === day.iso)
+          const dayOps = ops.filter((o) => o.data === day.iso)
           const feriado = feriados[day.iso]
-          const MAX_VISIBLE_CHIPS = 3
-          const visibleChips = dayOrders.slice(0, MAX_VISIBLE_CHIPS)
-          const extraCount = dayOrders.length - MAX_VISIBLE_CHIPS
+          const visibleChips = dayOrders.slice(0, MAX_OS)
+          const extraCount = dayOrders.length - MAX_OS
+          const visibleOps = dayOps.slice(0, MAX_OP)
+          const extraOps = dayOps.length - MAX_OP
 
           return (
             <div
@@ -165,11 +202,23 @@ export function MonthGrid({
                   {day.dayNumber}
                 </span>
 
-                {dayOrders.length > 0 && (
-                  <span className="text-[10px] text-slate-400 font-semibold bg-slate-800/90 rounded-full px-1.5 py-0.2">
-                    {dayOrders.length}
-                  </span>
-                )}
+                <div className="flex items-center gap-0.5">
+                  {/* Contador de OP: losango, para não confundir com o de OS */}
+                  {dayOps.length > 0 && (
+                    <span
+                      className="text-[9px] font-bold text-slate-300 bg-slate-700/70 rounded px-1 rotate-0"
+                      title={`${dayOps.length} ordem(ns) de produção`}
+                    >
+                      {dayOps.length}
+                      <Factory className="w-2 h-2 inline ml-0.5 -mt-0.5" />
+                    </span>
+                  )}
+                  {dayOrders.length > 0 && (
+                    <span className="text-[10px] text-slate-400 font-semibold bg-slate-800/90 rounded-full px-1.5 py-0.2">
+                      {dayOrders.length}
+                    </span>
+                  )}
+                </div>
               </div>
 
               {/* Feriado: nome curto, dentro do quadradinho do dia */}
@@ -218,9 +267,37 @@ export function MonthGrid({
                   )
                 })}
 
+                {/* OP: mesma cor do status equivalente, ícone de fábrica e
+                    borda tracejada. Só para administrador (a lista já vem
+                    filtrada da tela; aqui é só uma garantia a mais). */}
+                {isAdmin &&
+                  visibleOps.map((op) => {
+                    const cfg = OP_VISUAL[op.grupo] || STATUS_CONFIG.open
+                    return (
+                      <div
+                        key={op.id}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium border border-dashed truncate flex items-center gap-1 ${cfg.bg} ${cfg.border} ${cfg.color}`}
+                        title={`OP ${op.numero} — ${op.situacao}${
+                          op.responsavel ? ' · ' + op.responsavel : ''
+                        }${op.cliente ? ' · ' + op.cliente : ''}`}
+                      >
+                        <Factory className="w-2.5 h-2.5 shrink-0 opacity-80" />
+                        <span className="font-mono font-bold shrink-0">{op.numero}</span>
+                        <span className="truncate text-slate-200 text-[9px]">
+                          {op.responsavel || op.cliente || op.situacao}
+                        </span>
+                      </div>
+                    )
+                  })}
+
                 {extraCount > 0 && (
                   <div className="text-[9px] font-semibold text-slate-400 hover:text-slate-200 pl-1">
                     + {extraCount} {extraCount === 1 ? 'outra OS' : 'outras OS'}
+                  </div>
+                )}
+                {extraOps > 0 && (
+                  <div className="text-[9px] font-semibold text-slate-400 hover:text-slate-200 pl-1">
+                    + {extraOps} {extraOps === 1 ? 'outra OP' : 'outras OP'}
                   </div>
                 )}
               </div>

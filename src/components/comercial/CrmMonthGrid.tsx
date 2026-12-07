@@ -1,8 +1,9 @@
 import React from 'react'
 import { STATUS_CONFIG } from '@/lib/schedule'
 import { mapaDeFeriados, nomeCurto } from '@/lib/feriados'
-import { PartyPopper, CheckSquare } from 'lucide-react'
+import { PartyPopper, CheckSquare, Factory } from 'lucide-react'
 import type { OsAgenda, TarefaAgenda } from '@/services/crm'
+import type { OrdemProducao } from '@/services/producao'
 
 /**
  * Calendário do comercial — mesmo desenho do calendário do Rota.
@@ -16,13 +17,18 @@ import type { OsAgenda, TarefaAgenda } from '@/services/crm'
  *  - os itens vêm de `OsAgenda` (resposta enxuta da rota /crm/agenda), não da
  *    coleção de OS — assim o vendedor vê o horário e não o relatório técnico;
  *  - além das OS, o dia mostra as TAREFAS do vendedor (lembrete de ligar,
- *    visitar), que no Rota não existem.
+ *    visitar), que no Rota não existem;
+ *  - a partir de 07/12/2026, e SÓ PARA ADMINISTRADOR, mostra também as ORDENS
+ *    DE PRODUÇÃO do Bling. A OP usa a mesma paleta das OS com o mesmo
+ *    significado, e se distingue pelo ícone de fábrica e pela borda tracejada.
  */
 
 interface MonthGridProps {
   currentMonthDate: Date
   os: OsAgenda[]
   tarefas: TarefaAgenda[]
+  /** Ordens de produção. Vazio para quem não é admin — a tela nem busca. */
+  ops?: OrdemProducao[]
   todayIso: string
   selectedDayIso: string
   onSelectDay: (iso: string) => void
@@ -45,6 +51,7 @@ export function CrmMonthGrid({
   currentMonthDate,
   os,
   tarefas,
+  ops = [],
   todayIso,
   selectedDayIso,
   onSelectDay,
@@ -91,7 +98,7 @@ export function CrmMonthGrid({
   }
 
   const weekHeaderLabels = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom']
-  const MAX_VISIBLE = 3
+  const MAX_VISIBLE = 2
 
   return (
     <div className="space-y-2">
@@ -107,9 +114,12 @@ export function CrmMonthGrid({
         {days.map((day) => {
           const osDoDia = os.filter((o) => o.data === day.iso)
           const tarefasDoDia = tarefas.filter((t) => (t.prazo || '').slice(0, 10) === day.iso)
+          const opsDoDia = ops.filter((o) => o.data === day.iso)
           const feriado = feriados[day.iso]
           const visible = osDoDia.slice(0, MAX_VISIBLE)
           const extra = osDoDia.length - MAX_VISIBLE
+          const visibleOps = opsDoDia.slice(0, MAX_VISIBLE)
+          const extraOps = opsDoDia.length - MAX_VISIBLE
 
           return (
             <div
@@ -169,7 +179,18 @@ export function CrmMonthGrid({
                   {day.dayNumber}
                 </span>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-0.5">
+                  {/* Contador de OP com o ícone de fábrica: separa do número de
+                      OS sem precisar de cor nova. */}
+                  {opsDoDia.length > 0 && (
+                    <span
+                      className="text-[9px] font-bold text-slate-300 bg-slate-700/70 rounded px-1"
+                      title={`${opsDoDia.length} ordem(ns) de produção`}
+                    >
+                      {opsDoDia.length}
+                      <Factory className="w-2 h-2 inline ml-0.5 -mt-0.5" />
+                    </span>
+                  )}
                   {tarefasDoDia.length > 0 && (
                     <span
                       className="text-[9px] font-bold text-sky-300 bg-sky-500/15 border border-sky-500/30 rounded-full px-1"
@@ -227,8 +248,35 @@ export function CrmMonthGrid({
                   )
                 })}
 
-                {/* Tarefas do vendedor: aparecem depois das OS, com ícone
-                    próprio, para não confundir com ordem de serviço. */}
+                {/* OP do Bling: borda tracejada + ícone de fábrica. A cor é a
+                    do status equivalente, então não inventa paleta nova. */}
+                {isAdmin &&
+                  visibleOps.map((op) => {
+                    const cfg =
+                      {
+                        aberta: STATUS_CONFIG.open,
+                        execucao: STATUS_CONFIG.in_progress,
+                        finalizada: STATUS_CONFIG.finished,
+                        pausada: STATUS_CONFIG.paused,
+                        cancelada: STATUS_CONFIG.canceled,
+                      }[op.grupo] || STATUS_CONFIG.open
+                    return (
+                      <div
+                        key={op.id}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-medium border border-dashed truncate flex items-center gap-1 ${cfg.bg} ${cfg.border} ${cfg.color}`}
+                        title={`OP ${op.numero} — ${op.situacao}${
+                          op.responsavel ? ' · ' + op.responsavel : ''
+                        }${op.cliente ? ' · ' + op.cliente : ''}`}
+                      >
+                        <Factory className="w-2.5 h-2.5 shrink-0 opacity-80" />
+                        <span className="font-mono font-bold shrink-0">{op.numero}</span>
+                        <span className="truncate text-slate-200 text-[9px]">
+                          {op.responsavel || op.cliente || op.situacao}
+                        </span>
+                      </div>
+                    )
+                  })}
+
                 {tarefasDoDia.slice(0, 2).map((t) => (
                   <div
                     key={t.id}
@@ -251,6 +299,11 @@ export function CrmMonthGrid({
                 {extra > 0 && (
                   <div className="text-[9px] font-semibold text-slate-400 hover:text-slate-200 pl-1">
                     + {extra} {extra === 1 ? 'outra OS' : 'outras OS'}
+                  </div>
+                )}
+                {extraOps > 0 && (
+                  <div className="text-[9px] font-semibold text-slate-400 hover:text-slate-200 pl-1">
+                    + {extraOps} {extraOps === 1 ? 'outra OP' : 'outras OP'}
                   </div>
                 )}
               </div>

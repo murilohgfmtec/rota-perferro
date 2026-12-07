@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { serviceOrdersService } from '@/services/serviceOrders'
 import { usersService } from '@/services/users'
+import { producaoService, type OrdemProducao } from '@/services/producao'
 import type { ServiceOrder, ServiceOrderStatus, User } from '@/types/database'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -56,6 +57,10 @@ export default function Dashboard() {
   })
   const [currentMonthDate, setCurrentMonthDate] = useState<Date>(() => new Date())
 
+  /** ORDENS DE PRODUÇÃO (07/12/2026) — só administrador. Falha silenciosa: se
+   *  o Bling estiver sem token, o calendário de OS continua funcionando. */
+  const [ops, setOps] = useState<OrdemProducao[]>([])
+
   // Feriados apenas do mês que está sendo exibido (legenda do rodapé).
   const feriadosDoMes = feriadosDoAno(currentMonthDate.getFullYear()).filter(
     (f) => Number(f.data.slice(5, 7)) === currentMonthDate.getMonth() + 1,
@@ -85,6 +90,36 @@ export default function Dashboard() {
   useEffect(() => {
     loadData()
   }, [])
+
+  /** OP do Bling no calendário (07/12/2026) — SÓ ADMINISTRADOR. Falha
+   *  silenciosa de propósito: o calendário de OS é o essencial desta tela; a
+   *  fábrica é um extra, e Bling sem token não pode apagar o painel. */
+  useEffect(() => {
+    if (!isAdmin) {
+      setOps([])
+      return
+    }
+    let ativo = true
+    const ini = new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth(), 1)
+    ini.setDate(ini.getDate() - 7)
+    const fim = new Date(currentMonthDate.getFullYear(), currentMonthDate.getMonth() + 1, 0)
+    fim.setDate(fim.getDate() + 7)
+    const iso = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+    producaoService
+      .ops(iso(ini), iso(fim))
+      .then((r) => {
+        if (ativo) setOps(r.ops || [])
+      })
+      .catch(() => {
+        if (ativo) setOps([])
+      })
+
+    return () => {
+      ativo = false
+    }
+  }, [currentMonthDate, isAdmin])
 
   /** Seleciona um dia (mini-calendário ou grade) e leva a semana exibida até ele */
   const selectDay = (iso: string) => {
@@ -511,6 +546,7 @@ export default function Dashboard() {
             <MonthGrid
               currentMonthDate={currentMonthDate}
               orders={filteredOrders}
+              ops={isAdmin ? ops : []}
               todayIso={todayIso}
               selectedDayIso={selectedDayIso}
               isAdmin={isAdmin}

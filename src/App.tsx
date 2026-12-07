@@ -26,6 +26,7 @@ import NegociacaoDetalhe from './pages/comercial/NegociacaoDetalhe'
 import OrcamentoEditor from './pages/comercial/OrcamentoEditor'
 import ComercialRevendedores from './pages/comercial/ComercialRevendedores'
 import RelatorioComercial from './pages/comercial/RelatorioComercial'
+import Producao from './pages/Producao'
 import Login from './pages/Login'
 import NotFound from './pages/NotFound'
 
@@ -226,6 +227,23 @@ const App = () => (
                 assistente de Serviços entrega: "/comercial/..." soa errado para
                 quem é de campo. */}
             <Route path="/relatorio" element={<RelatorioComercial />} />
+
+            {/* PAINEL DE ORDENS DE PRODUÇÃO (07/12/2026).
+                Pedido do dono: painel simples de OP do Bling, só para
+                administrador. A área de permissão é `settings` porque é o que
+                separa administrador de técnico/vendedor no Rota — e porque
+                criar uma área nova só para isto obrigaria a mexer em todos os
+                papéis existentes, sem ganho. A trava FINAL é da rota e da
+                coleção, que checam `role = 'admin'`.
+                A tela também esconde o menu de quem não é admin. */}
+            <Route
+              path="/producao"
+              element={
+                <ProtectedRoute requiredArea="settings">
+                  <Producao />
+                </ProtectedRoute>
+              }
+            />
             <Route
               path="/servicos"
               element={

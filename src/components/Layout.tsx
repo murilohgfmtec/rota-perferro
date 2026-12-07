@@ -20,6 +20,7 @@ import {
   CheckSquare,
   Building2,
   ChevronDown,
+  Factory,
 } from 'lucide-react'
 import { useState } from 'react'
 import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
@@ -72,6 +73,13 @@ export default function Layout() {
     ...(canView('service_orders')
       ? [{ to: '/servicos', label: 'Ordens de Serviço', icon: ClipboardList }]
       : []),
+
+    // PAINEL DE PRODUÇÃO — SÓ ADMINISTRADOR (07/12/2026).
+    // O dono pediu que o acompanhamento das ordens de produção do Bling ficasse
+    // visível apenas para administradores. Não basta esconder no menu: a rota
+    // `/producao` exige `settings` (área de admin) e as rotas do backend e a
+    // coleção `bling_ops` checam `role = 'admin'`.
+    ...(isAdmin ? [{ to: '/producao', label: 'Produção', icon: Factory }] : []),
     ...(canView('clients') || canView('equipments')
       ? [{ to: '/clientes', label: 'Clientes & Equipamentos', icon: Users }]
       : []),

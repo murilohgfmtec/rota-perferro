@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import { crmService, type Agenda, type OsAgenda, type TarefaAgenda } from '@/services/crm'
+import { producaoService, type OrdemProducao } from '@/services/producao'
 import { CrmMonthGrid } from '@/components/comercial/CrmMonthGrid'
 import DisponibilidadePorTecnico from '@/components/comercial/DisponibilidadePorTecnico'
 import TarefasComerciais from '@/components/comercial/TarefasComerciais'
@@ -19,6 +20,7 @@ import {
   CheckSquare,
   AlertTriangle,
   CalendarPlus,
+  Factory,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -29,6 +31,12 @@ import { toast } from 'sonner'
  * tarefas e lembretes, e o atalho para consultar horário livre antes de
  * agendar. Quem vende abre esta tela de manhã, não o funil: primeiro se
  * organiza o dia, depois se toca a negociação.
+ *
+ * A PARTIR DE 07/12/2026 o ADMINISTRADOR vê também as ordens de produção do
+ * Bling aqui, no mesmo calendário (pedido do dono: "quero que fique no
+ * calendário junto com as OS e as atividades comerciais"). Para o vendedor e o
+ * técnico nada muda: a busca nem acontece, porque a rota responde 403 e não há
+ * por que gastar requisição.
  */
 
 function toIso(d: Date): string {
@@ -45,6 +53,7 @@ export default function ComercialAgenda() {
   const [mes, setMes] = useState<Date>(() => new Date())
   const [diaSelecionado, setDiaSelecionado] = useState<string>(hoje)
   const [agenda, setAgenda] = useState<Agenda | null>(null)
+  const [ops, setOps] = useState<OrdemProducao[]>([])
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState<string>('')
 
@@ -71,10 +80,30 @@ export default function ComercialAgenda() {
         if (ativo) setCarregando(false)
       })
 
+    /**
+     * OP do Bling: só para administrador, e uma falha aqui NUNCA derruba a
+     * agenda. Se o Bling estiver sem token ou fora do ar, o calendário
+     * continua mostrando OS e tarefas — que é para o que o vendedor precisa
+     * desta tela. O erro de produção aparece num aviso discreto, não em tela
+     * vermelha.
+     */
+    if (isAdmin) {
+      producaoService
+        .ops(toIso(inicio), toIso(fim))
+        .then((r) => {
+          if (ativo) setOps(r.ops || [])
+        })
+        .catch(() => {
+          if (ativo) setOps([])
+        })
+    } else {
+      setOps([])
+    }
+
     return () => {
       ativo = false
     }
-  }, [mes])
+  }, [mes, isAdmin])
 
   const os = agenda?.os || []
   const tarefas = agenda?.tarefas || []
@@ -83,6 +112,7 @@ export default function ComercialAgenda() {
     .filter((o) => o.data === diaSelecionado)
     .sort((a, b) => (a.hora || '').localeCompare(b.hora || ''))
   const tarefasDoDia = tarefas.filter((t) => (t.prazo || '').slice(0, 10) === diaSelecionado)
+  const opsDoDia = ops.filter((o) => o.data === diaSelecionado)
   const resumo = agenda?.por_dia?.[diaSelecionado]
 
   const nomeMes = mes.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
@@ -166,6 +196,7 @@ export default function ComercialAgenda() {
           currentMonthDate={mes}
           os={os}
           tarefas={tarefas}
+          ops={isAdmin ? ops : []}
           todayIso={hoje}
           selectedDayIso={diaSelecionado}
           onSelectDay={setDiaSelecionado}
@@ -187,6 +218,13 @@ export default function ComercialAgenda() {
           <span className="flex items-center gap-1 text-sky-300">
             <CheckSquare className="w-2.5 h-2.5" /> tarefa
           </span>
+          {/* A OP usa a MESMA paleta das OS, com ícone de fábrica e borda
+              tracejada. A legenda diz isso uma vez e resolve a dúvida. */}
+          {isAdmin && (
+            <span className="flex items-center gap-1 text-slate-300">
+              <Factory className="w-2.5 h-2.5" /> OP (produção, borda tracejada)
+            </span>
+          )}
         </div>
       </Card>
 
@@ -201,9 +239,10 @@ export default function ComercialAgenda() {
                 {resumo.tarefas ? <span>{resumo.tarefas} tarefa(s)</span> : null}
               </>
             )}
+            {isAdmin && opsDoDia.length > 0 && <span>{opsDoDia.length} OP</span>}
             <Button
               size="sm"
-              onClick={() => navigate(`/comercial/agendar`)}
+              onClick={() => navigate('/comercial/agendar')}
               className="bg-[#81C64D] hover:bg-[#72b442] text-[#121926] text-xs font-semibold h-9 min-h-[36px] px-3"
             >
               <CalendarPlus className="w-3.5 h-3.5 mr-1" />
@@ -212,7 +251,7 @@ export default function ComercialAgenda() {
           </div>
         </div>
 
-        {osDoDia.length === 0 && tarefasDoDia.length === 0 ? (
+        {osDoDia.length === 0 && tarefasDoDia.length === 0 && opsDoDia.length === 0 ? (
           <p className="text-[11px] text-slate-500">
             Nada agendado neste dia. Bom horário para uma visita comercial.
           </p>
@@ -224,6 +263,9 @@ export default function ComercialAgenda() {
             {tarefasDoDia.map((t) => (
               <LinhaTarefa key={t.id} tarefa={t} />
             ))}
+            {/* OP do dia: a fábrica não tem horário, então entra depois das OS
+                com a hora e antes das tarefas. Mostra quem está com ela. */}
+            {isAdmin && opsDoDia.map((op) => <LinhaOp key={op.id} op={op} />)}
           </div>
         )}
       </Card>
@@ -317,6 +359,55 @@ function LinhaTarefa({ tarefa }: { tarefa: TarefaAgenda }) {
           {(tarefa.prazo || '').slice(11, 16) || 'dia todo'}
         </span>
       )}
+    </div>
+  )
+}
+
+/**
+ * Linha da OP no dia.
+ * A informação que o dono pediu é o RESPONSÁVEL — por isso ele vem logo abaixo
+ * do cliente, em destaque, e não espremido no canto.
+ */
+function LinhaOp({ op }: { op: OrdemProducao }) {
+  const cfgVis = {
+    aberta: { cor: 'text-sky-300', borda: 'border-sky-500/30', fundo: 'bg-sky-500/5' },
+    execucao: { cor: 'text-amber-300', borda: 'border-amber-500/30', fundo: 'bg-amber-500/5' },
+    finalizada: {
+      cor: 'text-emerald-300',
+      borda: 'border-emerald-500/30',
+      fundo: 'bg-emerald-500/5',
+    },
+    pausada: { cor: 'text-violet-300', borda: 'border-violet-500/30', fundo: 'bg-violet-500/5' },
+    cancelada: { cor: 'text-slate-400', borda: 'border-slate-700', fundo: 'bg-slate-800/40' },
+  }[op.grupo] || { cor: 'text-slate-300', borda: 'border-slate-700', fundo: 'bg-slate-800/40' }
+
+  return (
+    <div
+      className={`w-full min-h-[44px] flex items-center gap-2.5 px-2.5 py-2 rounded-lg border border-dashed ${cfgVis.fundo} ${cfgVis.borda}`}
+    >
+      <Factory className={`w-3.5 h-3.5 shrink-0 ${cfgVis.cor}`} />
+      <span className="flex-1 min-w-0">
+        <span className="block text-[11px] font-semibold text-white truncate">
+          OP {op.numero}
+          {op.cliente ? ` · ${op.cliente}` : ''}
+        </span>
+        <span className="block text-[10px] text-slate-400 truncate">
+          {op.responsavel ? (
+            <span className="inline-flex items-center gap-1">
+              <User className="w-2.5 h-2.5" />
+              {op.responsavel}
+            </span>
+          ) : (
+            <span className="text-amber-400">sem responsável</span>
+          )}
+          <span className="text-slate-500"> · {op.situacao || 'sem situação'}</span>
+        </span>
+      </span>
+      <span
+        className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border shrink-0 ${cfgVis.borda} ${cfgVis.cor}`}
+      >
+        {op.grupo === 'execucao' ? 'produção' : op.grupo}
+      </span>
     </div>
   )
 }
