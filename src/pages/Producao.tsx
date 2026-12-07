@@ -3,6 +3,7 @@ import { useAuth } from '@/contexts/AuthContext'
 import {
   producaoService,
   GRUPO_OP,
+  idadeDoDado,
   type OrdemProducao,
   type RespostaOps,
 } from '@/services/producao'
@@ -19,6 +20,7 @@ import {
   CalendarDays,
   Package,
   ChevronRight,
+  Clock,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -29,15 +31,21 @@ import { toast } from 'sonner'
  * porém, mais simplificado, com as OPs abertas, em execução com o nome do
  * colaborador responsável, e as finalizadas", só para administradores.
  *
+ * Depois ele completou: "Precisaria verificar algumas vezes no dia o bling a
+ * etapa de cada ordem de produção, para o Rota nunca ficar atrasado". Isso é
+ * feito pelo cron `producao_sync` (07h, 11h, 15h, 19h), no backend — não por
+ * esta tela. Aqui só se MOSTRA a idade do dado, para ninguém confiar num
+ * número de ontem sem saber.
+ *
  * DECISÕES QUE VALEM REGISTRO
  *  1. Três grupos, não vinte e oito. O Bling tem 28 situações nesta conta; o
  *     dono pediu "mais simplificado" e nomeou três. A tradução de situação
- *     crua → grupo fica no SERVIDOR (`/producao/ops`), para a regra ser uma só
- *     e não divergir entre a tela e o calendário.
+ *     crua → grupo fica no SERVIDOR, para a regra ser uma só e não divergir
+ *     entre a tela e o calendário.
  *  2. O painel não edita nada. OP se muda no Bling; aqui é leitura. Criar
  *     escrita pela metade daria dois lugares para a mesma verdade.
- *  3. O responsável é a informação principal do cartão em execução — é o que o
- *     dono pediu explicitamente e é o que responde "quem está com isso agora".
+ *  3. O responsável é a informação principal — é o que o dono pediu
+ *     explicitamente e o que responde "quem está com isso agora".
  */
 export default function Producao() {
   const { isAdmin } = useAuth()
@@ -66,14 +74,6 @@ export default function Producao() {
     void carregar()
   }, [isAdmin])
 
-  /**
-   * Sincroniza com o Bling e recarrega.
-   *
-   * A primeira sincronização é MANUAL de propósito: é uma chamada externa que
-   * consome a cota da conta, e o dono precisa saber quando ela acontece. Depois
-   * disso, abrir o painel com cache velho (mais de 10 minutos) sincroniza
-   * sozinho — assim ele vê o dado de hoje sem apertar nada todo dia.
-   */
   const sincronizar = async (silencioso = false) => {
     try {
       setSincronizando(true)
@@ -100,12 +100,18 @@ export default function Producao() {
     }
   }
 
-  // Cache velho: passou de 10 minutos, vale uma sincronização em segundo plano.
+  /**
+   * Atualização sozinha quando o dado está velho.
+   *
+   * O cron do backend já confere 4x ao dia; esta chamada cobre o intervalo
+   * entre duas verificações quando o administrador abre a tela. Limite de 30
+   * min (e não 10) porque agora quem mantém é o cron: sincronizar a cada
+   * abertura de tela gastaria cota sem informação nova.
+   */
   useEffect(() => {
     if (!isAdmin || !dados?.ultima_sincronizacao) return
-    const quando = new Date(dados.ultima_sincronizacao).getTime()
-    if (!Number.isFinite(quando)) return
-    if (Date.now() - quando > 10 * 60 * 1000 && !sincronizando) {
+    const idade = dados.idade_minutos
+    if (idade !== null && idade !== undefined && idade > 30 && !sincronizando) {
       void sincronizar(true)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -133,7 +139,6 @@ export default function Producao() {
   const outras = filtradas.filter((o) => o.grupo === 'pausada' || o.grupo === 'cancelada')
 
   if (!isAdmin) {
-    // A rota já barra no servidor; isto é só para não piscar tela vazia.
     return (
       <Card className="bg-[#121926] border-slate-800 p-4">
         <p className="text-sm text-slate-300">
@@ -152,6 +157,8 @@ export default function Producao() {
       })
     : 'nunca'
 
+  const frescura = idadeDoDado(dados?.idade_minutos ?? null)
+
   return (
     <div className="space-y-4">
       {/* Cabeçalho */}
@@ -161,9 +168,16 @@ export default function Producao() {
             <Factory className="w-5 h-5 text-[#81C64D]" />
             Ordens de Produção
           </h1>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1">
             O que a fábrica vai fazer, o que está fazendo e quem está com cada ordem.
-            <span className="text-slate-500"> · Bling sincronizado {ultima}</span>
+            <span
+              className={`inline-flex items-center gap-1 ${
+                frescura.alerta ? 'text-amber-300 font-semibold' : 'text-slate-500'
+              }`}
+              title={`Última conferência no Bling: ${ultima}. O Rota confere sozinho às 7h, 11h, 15h e 19h.`}
+            >
+              <Clock className="w-2.5 h-2.5" /> confere no Bling {frescura.texto}
+            </span>
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -178,10 +192,22 @@ export default function Producao() {
             ) : (
               <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
             )}
-            Atualizar do Bling
+            Verificar agora
           </Button>
         </div>
       </div>
+
+      {/* Aviso quando a conferência automática não está acontecendo. */}
+      {frescura.alerta && ops.length > 0 && (
+        <Card className="bg-amber-950/30 border-amber-900/50 p-3 flex items-start gap-2">
+          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <p className="text-[11px] text-amber-100">
+            A última conferência no Bling foi <strong>{frescura.texto}</strong> (normal: a cada 4
+            horas). O que está na tela pode não ser a etapa de agora — toque em{' '}
+            <strong>Verificar agora</strong>. Se persistir, o Bling pode estar sem autorização.
+          </p>
+        </Card>
+      )}
 
       {erro && (
         <Card className="bg-rose-950/30 border-rose-900/50 p-3 flex items-start gap-2">
@@ -237,7 +263,7 @@ export default function Producao() {
         <Card className="bg-[#121926] border-slate-800 p-4">
           <p className="text-[11px] text-slate-400">
             Nenhuma ordem de produção no espelho ainda. Toque em{' '}
-            <strong className="text-slate-200">Atualizar do Bling</strong> para trazer as ordens da
+            <strong className="text-slate-200">Verificar agora</strong> para trazer as ordens da
             conta.
           </p>
         </Card>
@@ -372,8 +398,6 @@ function LinhaOp({ op }: { op: OrdemProducao }) {
     cancelada: 'bg-slate-800/60 border-slate-700 text-slate-400',
   }[op.grupo]
 
-  // Data que importa mostrar: para a finalizada, o dia em que fechou; para a
-  // em execução, o dia em que começou; para a aberta, o previsto.
   const dataMostrada =
     op.grupo === 'finalizada' ? op.fim_real : op.grupo === 'execucao' ? op.ini_real : op.prev_inicio
 

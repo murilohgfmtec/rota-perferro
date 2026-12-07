@@ -7,21 +7,20 @@
  * atividades comerciais, mostrando as abertas, as em execução com o nome do
  * colaborador responsável, e as finalizadas. Só administrador vê.
  *
- * ESTA ROTA NÃO FALA COM O BLING. Ela lê o espelho `bling_ops`, que a rota
- * `POST /producao/sincronizar` (arquivo producao_sync.js) mantém. Motivo: o
- * calendário desenha um mês inteiro de uma vez, e chamar o Bling a cada troca
- * de mês, por cada usuário, gastaria a cota da conta (3 req/s) e deixaria a
- * tela lenta. Assim responde em milissegundos e continua de pé com o Bling
- * fora do ar — que é justamente quando alguém quer olhar a produção.
+ * ESTA ROTA NÃO FALA COM O BLING. Ela lê o espelho `bling_ops`, que a
+ * sincronização mantém (producao_sync.js, sob demanda, e producao_cron.js,
+ * automática 4x ao dia). Motivo: o calendário desenha um mês inteiro de uma
+ * vez, e chamar o Bling a cada troca de mês, por cada usuário, gastaria a cota
+ * da conta (3 req/s) e deixaria a tela lenta. Assim responde em milissegundos
+ * e continua de pé com o Bling fora do ar.
  *
- * ARMADILHA DO JSVM APLICADA: `findRecordsByFilter` com filtro vazio devolve
- * lista vazia FALSA — por isso `'id != ""'`. E sort só com campo real; a
- * ordenação por data é feita em memória.
+ * ARMADILHA DO JSVM: `findRecordsByFilter` com filtro vazio devolve lista
+ * vazia FALSA — por isso `'id != ""'`. E sort só com campo real; a ordenação
+ * por data é feita em memória.
  *
- * LIÇÃO DE 07/12/2026: este arquivo já teve as DUAS rotas juntas e, por um
- * erro de sintaxe em qualquer ponto, TODAS caíam com 404 sem log de hook — o
- * PocketBase descarta o arquivo inteiro. Dividir em dois arquivos reduz o
- * estrago: um erro aqui não derruba a sincronização, e vice-versa.
+ * LIÇÃO DE 07/12/2026: um erro de sintaxe em qualquer ponto faz o PocketBase
+ * descartar o arquivo inteiro e a rota responder 404 SEM log. Por isso as
+ * rotas de OP ficam em arquivos separados: um erro não derruba os outros.
  */
 routerAdd(
   'GET',
@@ -44,7 +43,7 @@ routerAdd(
     }
 
     // Data do Bling vem como YYYY-MM-DD; às vezes '0000-00-00' quando não
-    // preenchida — isso não é data, é ausência, e não pode entrar na conta.
+    // preenchida — isso não é data, é ausência.
     const limpaData = function (v) {
       const s = String(v || '')
       if (s.length < 10) return ''
@@ -54,10 +53,10 @@ routerAdd(
 
     /**
      * Traduz a situação crua do Bling para os três grupos que o dono nomeou.
-     * A conta tem 28 situações (quatro delas com o estado no nome do
-     * colaborador); o painel fala em aberta / em execução / finalizada.
-     * Usa `indexOf` em texto já em minúsculas, e não regex com acento: o
-     * motor do JSVM não lida bem com classe de caracteres acentuada.
+     * A conta tem 28 situações (20 delas com o estado no nome do colaborador);
+     * o painel fala em aberta / em execução / finalizada.
+     * `indexOf` em texto minúsculo, e não regex com acento: o motor do JSVM não
+     * lida bem com classe de caracteres acentuada.
      */
     const grupoDe = function (situacao, iniReal, fimReal) {
       const s = String(situacao || '').toLowerCase()
@@ -65,8 +64,6 @@ routerAdd(
       if (s.indexOf('cancel') >= 0) return 'cancelada'
       if (s.indexOf('finaliz') >= 0) return 'finalizada'
       if (s.indexOf('paus') >= 0) return 'pausada'
-      // Em produção, fabricação da caixa, montagem, acabamento — ou simplesmente
-      // já tem data real de início: a fábrica mexeu.
       if (
         iniReal ||
         s.indexOf('produ') >= 0 ||
@@ -86,6 +83,10 @@ routerAdd(
     let finalizadas = 0
     let pausadas = 0
     let canceladas = 0
+    // A conferência mais VELHA é a que vale como "estado do espelho": é o
+    // ponto mais antigo que ainda não foi reconferido no Bling.
+    let maisAntiga = ''
+    let maisNova = ''
 
     for (let i = 0; i < regs.length; i++) {
       const r = regs[i]
@@ -94,13 +95,19 @@ routerAdd(
       const pIni = limpaData(r.getString('prev_inicio'))
       const pFim = limpaData(r.getString('prev_fim'))
       const grupo = grupoDe(r.getString('situacao'), ini, fim)
+      const carimbo = r.getString('sincronizado_em') || ''
+
+      if (carimbo) {
+        if (!maisAntiga || carimbo < maisAntiga) maisAntiga = carimbo
+        if (!maisNova || carimbo > maisNova) maisNova = carimbo
+      }
 
       /**
        * A DATA que o calendário usa depende do estágio:
        *  - finalizada: o dia em que terminou (é o que se quer ver no mês);
        *  - em execução: o dia em que começou;
-       *  - aberta: o início PREVISTO — senão ela não apareceria em nenhum
-       *    quadradinho, que é o pior resultado possível.
+       *  - aberta: o início PREVISTO — senão ela não apareceria em quadradinho
+       *    nenhum, que é o pior resultado possível.
        */
       let dataCal = ''
       if (grupo === 'finalizada') dataCal = fim || pFim
@@ -108,7 +115,7 @@ routerAdd(
       else dataCal = pIni || pFim
 
       // Filtro de período: mantém se QUALQUER data da OP cair na janela. Uma
-      // ordem que começou semana passada e terminou hoje precisa aparecer hoje.
+      // ordem que começou semana passada e terminou hoje aparece hoje.
       if (de && ate) {
         const datas = [ini, fim, pIni, pFim]
         let dentro = false
@@ -139,7 +146,7 @@ routerAdd(
         fim_real: fim,
         qtd_itens: r.get('qtd_itens') || 0,
         observacoes: r.getString('observacoes'),
-        sincronizado_em: r.getString('sincronizado_em'),
+        sincronizado_em: carimbo,
       })
     }
 
@@ -150,8 +157,16 @@ routerAdd(
       return (a.numero || 0) - (b.numero || 0)
     })
 
-    let ultimaSync = ''
-    if (regs.length) ultimaSync = regs[0].getString('sincronizado_em') || ''
+    /**
+     * IDADE DO DADO, em minutos. O painel usa isso para avisar quando a
+     * verificação automática não rodou — é o que impede o Rota de "parecer
+     * atualizado" mostrando etapa de ontem, que é a preocupação do dono.
+     */
+    let idadeMin = null
+    if (maisNova) {
+      const quando = new Date(maisNova).getTime()
+      if (!isNaN(quando)) idadeMin = Math.round((Date.now() - quando) / 60000)
+    }
 
     return e.json(200, {
       total: ops.length,
@@ -162,7 +177,9 @@ routerAdd(
         pausadas: pausadas,
         canceladas: canceladas,
       },
-      ultima_sincronizacao: ultimaSync,
+      ultima_sincronizacao: maisNova,
+      conferencia_mais_antiga: maisAntiga,
+      idade_minutos: idadeMin,
       ops: ops,
     })
   },
