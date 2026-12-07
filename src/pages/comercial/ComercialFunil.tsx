@@ -30,6 +30,7 @@ import {
   ArrowRight,
   FileText,
   FileSpreadsheet,
+  Handshake,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import pb from '@/lib/pocketbase/client'
@@ -151,6 +152,17 @@ export default function ComercialFunil() {
   const [fContato, setFContato] = useState('')
   const [fTelefone, setFTelefone] = useState('')
   const [fDesc, setFDesc] = useState('')
+  /**
+   * REVENDEDOR NA NEGOCIAÇÃO (pedido do dono, 07/12/2026).
+   *
+   * O parceiro é definido no primeiro contato, não na hora do orçamento —
+   * antes só dava para escolher dentro do orçamento, quando o negócio já
+   * estava no funil. Aqui ele entra desde a criação.
+   */
+  const [fRevendedor, setFRevendedor] = useState('')
+  const [revendedores, setRevendedores] = useState<
+    Array<{ id: string; nome: string; cidade?: string; ativo?: boolean }>
+  >([])
   const [salvando, setSalvando] = useState(false)
 
   // modal de mover
@@ -173,11 +185,22 @@ export default function ComercialFunil() {
   const carregar = () => {
     setCarregando(true)
     setErro('')
-    Promise.all([crmService.etapas(), crmService.negociacoes(), crmService.motivosPerda()])
-      .then(([et, neg, mot]) => {
+    Promise.all([
+      crmService.etapas(),
+      crmService.negociacoes(),
+      crmService.motivosPerda(),
+      // Revendedores: falha aqui não pode derrubar o funil (parceiro é opcional).
+      crmService.revendedores().catch(() => []),
+    ])
+      .then(([et, neg, mot, rev]) => {
         setEtapas(et)
         setNegociacoes(neg)
         setMotivos(mot)
+        setRevendedores(
+          (rev as Array<{ id: string; nome: string; cidade?: string; ativo?: boolean }>).filter(
+            (r) => r.ativo !== false,
+          ),
+        )
       })
       .catch((e: Error) => setErro(e.message))
       .finally(() => setCarregando(false))
@@ -251,6 +274,7 @@ export default function ComercialFunil() {
       contato_nome: fContato || undefined,
       contato_telefone: fTelefone || undefined,
       descricao: fDesc || undefined,
+      revendedor_id: fRevendedor || undefined,
     })
     setSalvando(false)
     if (!r.ok) {
@@ -265,6 +289,7 @@ export default function ComercialFunil() {
     setFContato('')
     setFTelefone('')
     setFDesc('')
+    setFRevendedor('')
     carregar()
   }
 
@@ -566,6 +591,39 @@ export default function ComercialFunil() {
               </div>
             </div>
 
+            {/*
+              REVENDEDOR / PARCEIRO (pedido do dono, 07/12/2026).
+              Opcional, com "Venda direta" como padrão: a maioria dos negócios
+              não passa por parceiro, e obrigar a escolher faria o vendedor
+              marcar qualquer coisa só para sair da tela.
+              A lista vem do cadastro de Parceiros, já sem os inativos.
+            */}
+            <div className="space-y-1">
+              <Label className="text-[11px] text-slate-400">Revendedor / parceiro</Label>
+              <Select
+                value={fRevendedor || 'direto'}
+                onValueChange={(v) => setFRevendedor(v === 'direto' ? '' : v)}
+              >
+                <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-white h-9">
+                  <SelectValue placeholder="Venda direta" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="direto">Venda direta (sem parceiro)</SelectItem>
+                  {revendedores.map((r) => (
+                    <SelectItem key={r.id} value={r.id}>
+                      {r.nome}
+                      {r.cidade ? ` — ${r.cidade}` : ''}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {revendedores.length === 0 && (
+                <p className="text-[10px] text-slate-500">
+                  Nenhum parceiro ativo cadastrado em Comercial › Parceiros.
+                </p>
+              )}
+            </div>
+
             <div className="grid grid-cols-2 gap-2">
               <div className="space-y-1">
                 <Label className="text-[11px] text-slate-400">Contato</Label>
@@ -742,6 +800,14 @@ function CartaoNegociacao({
           {neg.titulo}
         </div>
         <div className="text-[10px] text-slate-400 truncate">{neg.cliente || 'sem cliente'}</div>
+        {/* Parceiro do negócio (07/12/2026): sem o selo, quem olha o funil não
+            sabe que a venda passa por revendedor e cobra a comissão errada. */}
+        {neg.revendedor && (
+          <div className="text-[9px] text-violet-300 truncate flex items-center gap-0.5">
+            <Handshake className="w-2.5 h-2.5 shrink-0" />
+            {neg.revendedor}
+          </div>
+        )}
         <div className="flex items-center justify-between gap-1 mt-1">
           <span className="text-[11px] font-bold text-[#81C64D]">{moeda(neg.valor)}</span>
           {neg.responsavel && (

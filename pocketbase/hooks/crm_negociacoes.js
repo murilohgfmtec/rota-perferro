@@ -107,15 +107,19 @@ routerAdd(
     const idsUsr = []
     const idsEt = []
     const idsMot = []
+    const idsRev = []
+    const revendedores = {}
     for (let i = 0; i < regs.length; i++) {
       const c = regs[i].getString('client_id')
       const u = regs[i].getString('responsavel_id')
       const et = regs[i].getString('etapa_id')
       const m = regs[i].getString('motivo_perda_id')
+      const rv = regs[i].getString('revendedor_id')
       if (c && clientes[c] === undefined) idsCli.push(c)
       if (u && usuarios[u] === undefined) idsUsr.push(u)
       if (et && etapas[et] === undefined) idsEt.push(et)
       if (m && motivos[m] === undefined) idsMot.push(m)
+      if (rv && revendedores[rv] === undefined) idsRev.push(rv)
     }
 
     function resolver(colecao, ids, destino, campo) {
@@ -141,6 +145,7 @@ routerAdd(
     resolver('users', idsUsr, usuarios, 'name')
     resolver('crm_etapas', idsEt, etapas, 'nome')
     resolver('crm_motivos_perda', idsMot, motivos, 'nome')
+    resolver('crm_revendedores', idsRev, revendedores, 'nome')
 
     const lista = []
     for (let i = 0; i < regs.length; i++) {
@@ -171,6 +176,8 @@ routerAdd(
         motivo_perda_id: mid,
         motivo_perda: motivos[mid] || '',
         motivo_perda_texto: r.getString('motivo_perda_texto'),
+        revendedor_id: r.getString('revendedor_id'),
+        revendedor: revendedores[r.getString('revendedor_id')] || '',
         criado_por_nome: r.getString('criado_por_nome'),
         created: r.getString('created'),
         updated: r.getString('updated'),
@@ -277,6 +284,29 @@ routerAdd(
       }
       reg.set('valor', v)
     }
+    /**
+     * REVENDEDOR (07/12/2026): pedido do dono, escolher o parceiro já no funil.
+     *
+     * Valida se existe e está ativo: negociação apontando para registro
+     * apagado apareceria vazia no cartão e o relatório perderia o parceiro.
+     * Vazio é permitido e significa venda direta.
+     */
+    if (body.revendedor_id !== undefined) {
+      const revId = String(body.revendedor_id || '').trim()
+      if (revId) {
+        let rev = null
+        try {
+          rev = $app.findRecordById('crm_revendedores', revId)
+        } catch (_) {
+          return e.json(400, { error: 'Revendedor não encontrado.' })
+        }
+        if (rev && rev.getBool('ativo') === false) {
+          return e.json(400, { error: 'Este revendedor está inativo no cadastro.' })
+        }
+        reg.set('revendedor_id', revId)
+      }
+    }
+
     if (body.tipo_servico) reg.set('tipo_servico', String(body.tipo_servico))
     if (body.origem_id) reg.set('origem_id', String(body.origem_id))
     if (body.contato_nome) reg.set('contato_nome', String(body.contato_nome))

@@ -128,6 +128,9 @@ export interface Negociacao {
   motivo_perda_id: string
   motivo_perda: string
   motivo_perda_texto: string
+  /** Revendedor/parceiro que trouxe o negócio (07/12/2026). */
+  revendedor_id: string
+  revendedor: string
   criado_por_nome: string
   created: string
   updated: string
@@ -567,6 +570,8 @@ export const crmService = {
     descricao?: string
     previsao_fechamento?: string
     responsavel_id?: string
+    /** Revendedor/parceiro do negócio (07/12/2026). Vazio = venda direta. */
+    revendedor_id?: string
   }): Promise<{ ok: boolean; erro?: string; id?: string }> {
     const res = await fetch(`${baseUrl}/backend/v1/crm/negociacoes`, {
       method: 'POST',
