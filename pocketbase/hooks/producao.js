@@ -1,14 +1,170 @@
 /// <reference path="../pb_data/types.d.ts" />
 
+/**
+ * LEITURA DAS ORDENS DE PRODUÇÃO (07/12/2026).
+ *
+ * PEDIDO DO DONO: painel simples de OP no calendário, junto das OS e das
+ * atividades comerciais, mostrando as abertas, as em execução com o nome do
+ * colaborador responsável, e as finalizadas. Só administrador vê.
+ *
+ * ESTA ROTA NÃO FALA COM O BLING. Ela lê o espelho `bling_ops`, que a rota
+ * `POST /producao/sincronizar` (arquivo producao_sync.js) mantém. Motivo: o
+ * calendário desenha um mês inteiro de uma vez, e chamar o Bling a cada troca
+ * de mês, por cada usuário, gastaria a cota da conta (3 req/s) e deixaria a
+ * tela lenta. Assim responde em milissegundos e continua de pé com o Bling
+ * fora do ar — que é justamente quando alguém quer olhar a produção.
+ *
+ * ARMADILHA DO JSVM APLICADA: `findRecordsByFilter` com filtro vazio devolve
+ * lista vazia FALSA — por isso `'id != ""'`. E sort só com campo real; a
+ * ordenação por data é feita em memória.
+ *
+ * LIÇÃO DE 07/12/2026: este arquivo já teve as DUAS rotas juntas e, por um
+ * erro de sintaxe em qualquer ponto, TODAS caíam com 404 sem log de hook — o
+ * PocketBase descarta o arquivo inteiro. Dividir em dois arquivos reduz o
+ * estrago: um erro aqui não derruba a sincronização, e vice-versa.
+ */
 routerAdd(
   'GET',
   '/backend/v1/producao/ops',
   (e) => {
     if (!e.auth?.id) return e.unauthorizedError('auth required')
     if (e.auth.getString('role') !== 'admin') {
-      return e.forbiddenError('Apenas o administrador.')
+      return e.forbiddenError('Apenas o administrador vê as ordens de produção.')
     }
-    return e.json(200, { teste: 1, ops: [] })
+
+    const q = e.request.url.query()
+    const de = q.get('de') || ''
+    const ate = q.get('ate') || ''
+
+    let regs = []
+    try {
+      regs = $app.findRecordsByFilter('bling_ops', 'id != ""', '-id', 500, 0)
+    } catch (_) {
+      regs = []
+    }
+
+    // Data do Bling vem como YYYY-MM-DD; às vezes '0000-00-00' quando não
+    // preenchida — isso não é data, é ausência, e não pode entrar na conta.
+    const limpaData = function (v) {
+      const s = String(v || '')
+      if (s.length < 10) return ''
+      if (s.indexOf('0000') === 0) return ''
+      return s.slice(0, 10)
+    }
+
+    /**
+     * Traduz a situação crua do Bling para os três grupos que o dono nomeou.
+     * A conta tem 28 situações (quatro delas com o estado no nome do
+     * colaborador); o painel fala em aberta / em execução / finalizada.
+     * Usa `indexOf` em texto já em minúsculas, e não regex com acento: o
+     * motor do JSVM não lida bem com classe de caracteres acentuada.
+     */
+    const grupoDe = function (situacao, iniReal, fimReal) {
+      const s = String(situacao || '').toLowerCase()
+      if (fimReal) return 'finalizada'
+      if (s.indexOf('cancel') >= 0) return 'cancelada'
+      if (s.indexOf('finaliz') >= 0) return 'finalizada'
+      if (s.indexOf('paus') >= 0) return 'pausada'
+      // Em produção, fabricação da caixa, montagem, acabamento — ou simplesmente
+      // já tem data real de início: a fábrica mexeu.
+      if (
+        iniReal ||
+        s.indexOf('produ') >= 0 ||
+        s.indexOf('execu') >= 0 ||
+        s.indexOf('fabric') >= 0 ||
+        s.indexOf('montag') >= 0 ||
+        s.indexOf('acabamento') >= 0
+      ) {
+        return 'execucao'
+      }
+      return 'aberta'
+    }
+
+    const ops = []
+    let abertas = 0
+    let execucao = 0
+    let finalizadas = 0
+    let pausadas = 0
+    let canceladas = 0
+
+    for (let i = 0; i < regs.length; i++) {
+      const r = regs[i]
+      const ini = limpaData(r.getString('ini_real'))
+      const fim = limpaData(r.getString('fim_real'))
+      const pIni = limpaData(r.getString('prev_inicio'))
+      const pFim = limpaData(r.getString('prev_fim'))
+      const grupo = grupoDe(r.getString('situacao'), ini, fim)
+
+      /**
+       * A DATA que o calendário usa depende do estágio:
+       *  - finalizada: o dia em que terminou (é o que se quer ver no mês);
+       *  - em execução: o dia em que começou;
+       *  - aberta: o início PREVISTO — senão ela não apareceria em nenhum
+       *    quadradinho, que é o pior resultado possível.
+       */
+      let dataCal = ''
+      if (grupo === 'finalizada') dataCal = fim || pFim
+      else if (grupo === 'execucao') dataCal = ini || pIni
+      else dataCal = pIni || pFim
+
+      // Filtro de período: mantém se QUALQUER data da OP cair na janela. Uma
+      // ordem que começou semana passada e terminou hoje precisa aparecer hoje.
+      if (de && ate) {
+        const datas = [ini, fim, pIni, pFim]
+        let dentro = false
+        for (let k = 0; k < datas.length; k++) {
+          if (datas[k] && datas[k] >= de && datas[k] <= ate) dentro = true
+        }
+        if (!dentro) continue
+      }
+
+      if (grupo === 'aberta') abertas++
+      else if (grupo === 'execucao') execucao++
+      else if (grupo === 'finalizada') finalizadas++
+      else if (grupo === 'pausada') pausadas++
+      else if (grupo === 'cancelada') canceladas++
+
+      ops.push({
+        id: r.id,
+        bling_id: r.getString('bling_id'),
+        numero: r.get('numero') || 0,
+        situacao: r.getString('situacao'),
+        grupo: grupo,
+        responsavel: r.getString('responsavel'),
+        cliente: r.getString('cliente'),
+        data: dataCal,
+        prev_inicio: pIni,
+        prev_fim: pFim,
+        ini_real: ini,
+        fim_real: fim,
+        qtd_itens: r.get('qtd_itens') || 0,
+        observacoes: r.getString('observacoes'),
+        sincronizado_em: r.getString('sincronizado_em'),
+      })
+    }
+
+    ops.sort(function (a, b) {
+      const da = a.data || '9999-99-99'
+      const db = b.data || '9999-99-99'
+      if (da !== db) return da < db ? -1 : 1
+      return (a.numero || 0) - (b.numero || 0)
+    })
+
+    let ultimaSync = ''
+    if (regs.length) ultimaSync = regs[0].getString('sincronizado_em') || ''
+
+    return e.json(200, {
+      total: ops.length,
+      resumo: {
+        abertas: abertas,
+        execucao: execucao,
+        finalizadas: finalizadas,
+        pausadas: pausadas,
+        canceladas: canceladas,
+      },
+      ultima_sincronizacao: ultimaSync,
+      ops: ops,
+    })
   },
   $apis.requireAuth(),
 )
