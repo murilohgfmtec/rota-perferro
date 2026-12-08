@@ -98,7 +98,31 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
   const achados = []
   for (let i = 0; i < lista.length; i++) {
     const p = lista[i] || {}
-    achados.push({ id: p.id, codigo: p.codigo, nome: p.nome, formato: p.formato, tipo: p.tipo })
+    // tipo = S Servico | P Produto | N Servico 06/21/22 (NAO e lancamentoEstoque)
+    // formato = S Simples | V Variacoes | E Com composicao
+    achados.push({
+      id: p.id,
+      codigo: p.codigo,
+      nome: p.nome,
+      tipo: p.tipo,
+      tipo_nome:
+        p.tipo === 'S'
+          ? 'servico'
+          : p.tipo === 'P'
+            ? 'produto'
+            : p.tipo === 'N'
+              ? 'servico_06_21_22'
+              : '',
+      formato: p.formato,
+      formato_nome:
+        p.formato === 'S'
+          ? 'simples'
+          : p.formato === 'E'
+            ? 'com_composicao'
+            : p.formato === 'V'
+              ? 'com_variacoes'
+              : '',
+    })
   }
 
   if (!achados.length) {
