@@ -113,10 +113,13 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
     // filtro em lote ?idsProdutos[]= ja e usado nesta rota para resolver nome.
     // Se um deles nao existir na conta, o outro responde — e a resposta diz
     // qual foi usado. So declaro "nao encontrado" quando os DOIS falham.
+    // UMA chamada so por padrao. A segunda tentativa (filtro em lote) existe,
+    // mas o Nox precisa pedir: sem isso, cada consulta errada consumia 2 das 3
+    // requisicoes por segundo do Bling e a seguinte vinha 429.
     busca = chamar('/produtos/' + encodeURIComponent(idPedido))
     let p = busca.corpo && busca.corpo.data ? busca.corpo.data : null
     let origem = 'produtos/{id}'
-    if (!p || !p.id) {
+    if ((!p || !p.id) && q.get('dupla') === '1') {
       const emLote = chamar(
         '/produtos?limite=100&idsProdutos%5B%5D=' + encodeURIComponent(idPedido),
       )
