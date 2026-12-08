@@ -168,9 +168,7 @@ export const producaoService = {
 
   // ---------- CRUD das OP do Rota ----------
 
-  async criar(
-    dados: DadosNovaOrdem,
-  ): Promise<{
+  async criar(dados: DadosNovaOrdem): Promise<{
     ordem: { id: string; numero: string; prev_inicio: string; prev_fim: string; dias: number }
   }> {
     const res = await fetch(`${baseUrl}/backend/v1/producao/ordem`, {

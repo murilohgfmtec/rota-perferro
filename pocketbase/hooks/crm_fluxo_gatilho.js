@@ -1,15 +1,15 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 /**
- * GATILHOS DO FLUXO COMERCIAL (08/12/2026).
+ * GATILHO AUTOMÁTICO DO FLUXO COMERCIAL (08/12/2026).
  *
- * PEDIDO DO DONO:
- *  1. "Ao criar uma negociação, se um orçamento for criado, ele automaticamente
- *      deve ir para o campo de orçamento enviado."
- *  2. "Ao entrar em venda finalizada, se for instalação, precisa abrir uma OP
- *      dentro do rota ... e abrir uma OS para instalação"
+ * PEDIDO DO DONO: "Ao entrar em venda finalizada, se for instalação, precisa
+ * abrir uma OP dentro do rota para fabricação desse equipamento, com as
+ * informações contidas na negociação. E abrir uma OS para instalação desse
+ * equipamento considerando 4 dias para fabricar 1 equipamento, e respeitando as
+ * filas de OS ... Essas ordens de produção também precisam seguir a fila de OP"
  *
- * POR QUE O GATILHO FICA AQUI E NÃO SÓ NA TELA
+ * POR QUE AQUI E NÃO SÓ NA TELA
  * A tela do funil move a negociação pela rota `/crm/negociacoes/{id}/mover`, e
  * o assistente comercial também move (por ferramenta). Se a automação morasse
  * na tela, o assistente venderia sem gerar OP nem OS — e a instalação
@@ -18,14 +18,17 @@
  * POR QUE `onRecordAfterUpdateSuccess`
  * É depois do commit: se a criação da OP falhar, a mudança de etapa não é
  * desfeita (ela já aconteceu e é legítima), e o erro fica no log em vez de
- * derrubar a resposta para o vendedor. Também é o único lugar seguro para
- * gravar OUTROS registros.
+ * derrubar a resposta para o vendedor.
  *
- * ARMADILHAS DO JSVM RESPEITADAS
- *  - nada de função de topo: toda a lógica dentro do callback;
- *  - `e.next()` sempre, inclusive no erro (senão a cadeia de hooks trava);
- *  - nada de `while` de espera: o motor é uma thread só e a espera congela
- *    TODAS as requisições do sistema (foi o "sistema parou" de 08/12).
+ * DUAS ARMADILHAS QUE EU ENCONTREI AQUI (08/12/2026)
+ *  1. NÚMERO DA OS: `onRecordCreateRequest` (o hook que gera o sequencial) só
+ *     roda quando a criação chega por REQUISIÇÃO HTTP. A OS criada por dentro
+ *     deste hook (`$app.save`) passa por fora dele — o campo obrigatório ficava
+ *     vazio e a criação caía com "order_number: cannot be blank". Por isso o
+ *     número é gerado aqui na mão, com a mesma regra (maior do ano + 1).
+ *  2. NADA DE ESPERA: o motor roda os hooks numa thread só; um laço `while` de
+ *     espera congela TODAS as requisições do sistema. Aqui só há conta de data
+ *     e gravação.
  */
 onRecordAfterUpdateSuccess((e) => {
   try {
@@ -33,26 +36,9 @@ onRecordAfterUpdateSuccess((e) => {
     const tipo = String(neg.getString('tipo_servico') || '').toLowerCase()
     const ehInstalacao = tipo === 'instalacao' || tipo === 'instalação'
 
-    // Sem cliente ou sem instalação, não há o que produzir.
-    if (!ehInstalacao || !neg.getString('client_id')) {
-      return
-    }
-
-    // ---------- já processada? ----------
-    if (neg.getString('producao_ordem_id') && neg.getString('os_instalacao_id')) {
-      return
-    }
-
-    // ---------- só quando a negociação ENTRA em ganho ----------
-    //
-    // A condição é o status/etapa ATUAIS, não a transição. Motivo: o vendedor
-    // pode marcar como ganha pela tela (que grava status) ou o assistente pode
-    // mover para a etapa de ganho (que também grava status). Exigir "mudou de
-    // aberta para ganha" perderia o caso em que a negociação já nasceu ganha
-    // por importação.
-    if (neg.getString('status') !== 'ganha') {
-      return
-    }
+    if (!ehInstalacao || !neg.getString('client_id')) return
+    if (neg.getString('producao_ordem_id') && neg.getString('os_instalacao_id')) return
+    if (neg.getString('status') !== 'ganha') return
 
     // ---------- o que já existe ----------
     let ordem = null
@@ -75,7 +61,7 @@ onRecordAfterUpdateSuccess((e) => {
     }
     if (ordem && os) return
 
-    // ---------- utilidades de data em texto ISO ----------
+    // ---------- datas em texto ISO (comparar texto ordena como data) ----------
     const isoDe = function (ms) {
       const d = new Date(ms)
       return (
@@ -119,7 +105,7 @@ onRecordAfterUpdateSuccess((e) => {
     // ---------- quantidade e modelo, do orçamento ----------
     let quantidade = 1
     let modelo = ''
-    let descricao = neg.getString('titulo')
+    const descricao = neg.getString('titulo')
     try {
       const propostas = $app.findRecordsByFilter(
         'crm_propostas',
@@ -150,7 +136,7 @@ onRecordAfterUpdateSuccess((e) => {
 
     const dias = quantidade * 4
 
-    // ---------- FILA DE OP ----------
+    // ---------- FILA DE OP: começa onde a última ainda ativa termina ----------
     let ultimoFim = ''
     try {
       const bling = $app.findRecordsByFilter('bling_ops', 'fim_real = ""', '', 500, 0)
@@ -213,6 +199,8 @@ onRecordAfterUpdateSuccess((e) => {
     // ---------- cria a OS de instalação, na fila de OS ----------
     let dataInstalacao = ''
     if (!os) {
+      // O dia da instalação é o primeiro dia útil depois do fim da fabricação
+      // com menos de 2 OS. Sábado e domingo ficam de fora.
       let dia = proximoUtil(fimFabrica)
       for (let tentativa = 0; tentativa < 60; tentativa++) {
         let ocupadas = 0
@@ -234,7 +222,34 @@ onRecordAfterUpdateSuccess((e) => {
 
       const colOs = $app.findCollectionByNameOrId('service_orders')
       os = new Record(colOs)
-      os.set('order_number', '') // o hook de regras gera o sequencial
+
+      // Número da OS gerado AQUI — o hook `onRecordCreateRequest` não roda
+      // para gravação feita por dentro de outro hook (ver comentário do topo).
+      let numeroOs = ''
+      try {
+        const prefixoOs = 'OS-' + new Date().getFullYear() + '-'
+        let maiorOs = 0
+        const doAno = $app.findRecordsByFilter(
+          'service_orders',
+          'order_number ~ {:p}',
+          '',
+          2000,
+          0,
+          { p: prefixoOs },
+        )
+        for (let i2 = 0; i2 < doAno.length; i2++) {
+          const nOs = parseInt(
+            String(doAno[i2].getString('order_number')).slice(prefixoOs.length),
+            10,
+          )
+          if (!isNaN(nOs) && nOs > maiorOs) maiorOs = nOs
+        }
+        numeroOs = prefixoOs + String(maiorOs + 1).padStart(4, '0')
+      } catch (_) {
+        numeroOs = 'OS-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-4)
+      }
+
+      os.set('order_number', numeroOs)
       os.set('title', 'Instalação — ' + (modelo || descricao || neg.getString('titulo')))
       os.set('client_id', neg.getString('client_id'))
       os.set('scheduled_date', dia)
@@ -300,8 +315,7 @@ onRecordAfterUpdateSuccess((e) => {
         os ? os.getString('order_number') : '',
       )
   } catch (err) {
-    // O erro fica registrado, mas NUNCA impede a mudança de etapa que o
-    // vendedor já fez — e nunca trava a resposta.
+    // Registra, mas NUNCA impede a mudança de etapa que o vendedor já fez.
     $app.logger().error('fluxo: falha ao gerar OP/OS da venda', 'erro', String(err))
   } finally {
     e.next()

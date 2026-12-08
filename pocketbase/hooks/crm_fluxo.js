@@ -425,7 +425,38 @@ routerAdd(
 
         const colOs = $app.findCollectionByNameOrId('service_orders')
         os = new Record(colOs)
-        os.set('order_number', '') // o hook de regras gera o sequencial
+        // NÚMERO DA OS GERADO AQUI, não pelo hook de regras.
+        //
+        // ACHADO NO TESTE DO PREVIEW (08/12/2026): `onRecordCreateRequest` só
+        // roda quando a criação chega por REQUISIÇÃO HTTP. A OS criada por
+        // dentro deste hook (`$app.save`) passa por fora dele — o campo
+        // obrigatório ficava vazio e a criação caía com "order_number: cannot
+        // be blank". Resultado: a OP era criada e a OS não, deixando o fluxo
+        // pela metade. Aqui o número é gerado na mão, com a mesma regra.
+        let numeroOs = ''
+        try {
+          const prefixoOs = 'OS-' + new Date().getFullYear() + '-'
+          let maiorOs = 0
+          const doAno = $app.findRecordsByFilter(
+            'service_orders',
+            'order_number ~ {:p}',
+            '',
+            2000,
+            0,
+            { p: prefixoOs },
+          )
+          for (let i2 = 0; i2 < doAno.length; i2++) {
+            const nOs = parseInt(
+              String(doAno[i2].getString('order_number')).slice(prefixoOs.length),
+              10,
+            )
+            if (!isNaN(nOs) && nOs > maiorOs) maiorOs = nOs
+          }
+          numeroOs = prefixoOs + String(maiorOs + 1).padStart(4, '0')
+        } catch (_) {
+          numeroOs = 'OS-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-4)
+        }
+        os.set('order_number', numeroOs)
         os.set('title', 'Instalação — ' + (modelo || descricao || neg.getString('titulo')))
         if (clienteId) os.set('client_id', clienteId)
         os.set('scheduled_date', dia)
@@ -453,6 +484,14 @@ routerAdd(
         ordem.set('os_id', os.id)
         $app.save(ordem)
       } catch (err) {
+        // Salva o vínculo da OP ANTES de responder o erro: sem isso a OP fica
+        // órfã (criada, mas sem nenhuma negociação apontando para ela) e a
+        // próxima tentativa criaria OUTRA OP.
+        try {
+          neg.set('producao_ordem_id', ordem.id)
+          neg.set('fluxo_em', new Date().toISOString())
+          $app.save(neg)
+        } catch (_) {}
         return e.json(400, {
           error:
             'A ordem de produção ' +
