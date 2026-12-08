@@ -174,11 +174,16 @@ routerAdd(
       if (!isNaN(quando)) idadeMin = Math.round((Date.now() - quando) / 60000)
     }
 
-    // Quantas ainda estão sem o detalhe (modelo/observações). O painel usa
-    // para oferecer "completar detalhes" em vez de fingir que não falta nada.
+    // Quantas ORDENS ATIVAS ainda estão sem o detalhe (modelo/observação).
+    //
+    // Contar todas enganava: 84 de 100 apareciam "sem detalhe", mas a maioria
+    // é de ordens JÁ FINALIZADAS, que por desenho não são enriquecidas (não
+    // muda mais nada nelas). O número útil é o das que estão abertas ou em
+    // execução — é nelas que falta informação para decidir o dia.
     let semDetalhe = 0
     for (let i = 0; i < ops.length; i++) {
-      if (!ops[i].detalhe_em) semDetalhe++
+      if (ops[i].detalhe_em) continue
+      if (ops[i].grupo === 'aberta' || ops[i].grupo === 'execucao') semDetalhe++
     }
 
     return e.json(200, {
