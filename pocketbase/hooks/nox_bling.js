@@ -89,16 +89,43 @@ routerAdd('GET', '/backend/v1/nox/diagnostico', (e) => {
 
   const cab = { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' }
 
-  // Cada sonda: caminho curto que prova a leitura daquele recurso.
+  /**
+   * CAMINHOS CONFERIDOS NO OPENAPI OFICIAL DO BLING.
+   *
+   * Eu havia SUPOSTO `/estoques/saldos?limite=5` e `/produtos/estruturas` como
+   * listagem. Estava errado, e o teste provou:
+   *   - `/estoques/saldos` EXIGE `idsProdutos[]` (sem ele responde 400, não 404);
+   *   - composição é POR PRODUTO: `/produtos/estruturas/{id}`.
+   * Supor endpoint é o mesmo erro de supor dado. O id vem de um produto real.
+   */
+  let idProdutoExemplo = 0
+  try {
+    const rp = $http.send({
+      url: BASE + '/produtos?pagina=1&limite=1',
+      method: 'GET',
+      headers: cab,
+      timeout: 25,
+    })
+    if (rp.statusCode >= 200 && rp.statusCode < 300) {
+      const lista = (rp.json && rp.json.data) || []
+      if (lista.length && lista[0].id) idProdutoExemplo = Number(lista[0].id)
+    }
+  } catch (_) {}
+
   const sondas = [
     { recurso: 'depositos', caminho: '/depositos' },
     { recurso: 'produtos', caminho: '/produtos?pagina=1&limite=5' },
-    { recurso: 'estoques_saldos', caminho: '/estoques/saldos?limite=5' },
-    { recurso: 'estoques', caminho: '/estoques?pagina=1&limite=5' },
+    {
+      recurso: 'estoques_saldos',
+      caminho: idProdutoExemplo ? '/estoques/saldos?idsProdutos%5B%5D=' + idProdutoExemplo : '',
+    },
     { recurso: 'ordens_producao', caminho: '/ordens-producao?pagina=1&limite=5' },
     { recurso: 'pedidos_venda', caminho: '/pedidos/vendas?pagina=1&limite=5' },
     { recurso: 'situacoes_modulos', caminho: '/situacoes/modulos' },
-    { recurso: 'estruturas_produto', caminho: '/produtos/estruturas?pagina=1&limite=5' },
+    {
+      recurso: 'estrutura_produto',
+      caminho: idProdutoExemplo ? '/produtos/estruturas/' + idProdutoExemplo : '',
+    },
   ]
 
   const respostas = []
