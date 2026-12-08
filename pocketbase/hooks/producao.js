@@ -1,26 +1,26 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 /**
- * LEITURA DAS ORDENS DE PRODUÇÃO (07/12/2026, ampliada em 08/12/2026).
+ * LEITURA DAS ORDENS DE PRODUÇÃO (07/12/2026 · unificada em 08/12/2026).
  *
  * PEDIDO DO DONO: painel de OP no calendário, junto das OS e das atividades
  * comerciais, com abertas / em execução (com o responsável) / finalizadas, só
  * para administrador. Depois: "mais informações sobre a OP, como o modelo,
- * descrição e observações".
+ * descrição e observações" e "criar, editar ou apagar ordens de produção".
  *
- * ESTA ROTA NÃO FALA COM O BLING. Ela lê o espelho `bling_ops`, que a
- * sincronização mantém (producao_sync.js). Motivo: o calendário desenha um mês
- * inteiro de uma vez, e chamar o Bling a cada troca de mês, por cada usuário,
- * gastaria a cota da conta (3 req/s) e deixaria a tela lenta. Assim responde em
- * milissegundos e continua de pé com o Bling fora do ar.
+ * DUAS ORIGENS, UM PAINEL (08/12/2026)
+ *  - `bling_ops`      → espelho do Bling (só leitura; a sincronização manda)
+ *  - `producao_ordens`→ OP criadas no Rota (manual ou pela venda de instalação)
+ * Aqui as duas são convertidas para o MESMO formato e ordenadas juntas pela
+ * data. O painel não precisa saber de onde veio; ele mostra a fábrica inteira.
  *
- * ARMADILHA DO JSVM: `findRecordsByFilter` com filtro vazio devolve lista
- * vazia FALSA — por isso `'id != ""'`. E sort só com campo real; a ordenação
- * por data é feita em memória.
+ * `origem` vai em cada item para a tela poder marcar o que veio do Bling e o que
+ * nasceu aqui — e só oferecer editar/apagar nas do Rota (o espelho é do Bling;
+ * editar aqui seria mentira, porque a próxima sincronização sobrescreve).
  *
- * LIÇÃO DE 07/12/2026: um erro de sintaxe em qualquer ponto faz o PocketBase
- * descartar o arquivo inteiro e a rota responder 404 SEM log. Por isso cada
- * rota de OP vive no seu arquivo: um erro não derruba os outros.
+ * ESTA ROTA NÃO FALA COM O BLING. Lê só o banco: responde em milissegundos e
+ * continua de pé com o Bling fora do ar — que é justamente quando alguém quer
+ * olhar a produção.
  */
 routerAdd(
   'GET',
@@ -35,15 +35,6 @@ routerAdd(
     const de = q.get('de') || ''
     const ate = q.get('ate') || ''
 
-    let regs = []
-    try {
-      regs = $app.findRecordsByFilter('bling_ops', 'id != ""', '-id', 500, 0)
-    } catch (_) {
-      regs = []
-    }
-
-    // Data do Bling vem como YYYY-MM-DD; às vezes '0000-00-00' quando não
-    // preenchida — isso não é data, é ausência.
     const limpaData = function (v) {
       const s = String(v || '')
       if (s.length < 10) return ''
@@ -51,14 +42,26 @@ routerAdd(
       return s.slice(0, 10)
     }
 
-    /**
-     * Traduz a situação crua do Bling para os três grupos que o dono nomeou.
-     * A conta tem 28 situações (20 delas com o estado no nome do colaborador);
-     * o painel fala em aberta / em execução / finalizada.
-     * `indexOf` em texto minúsculo, e não regex com acento: o motor do JSVM não
-     * lida bem com classe de caracteres acentuada.
-     */
-    const grupoDe = function (situacao, iniReal, fimReal) {
+    const ops = []
+    let abertas = 0
+    let execucao = 0
+    let finalizadas = 0
+    let pausadas = 0
+    let canceladas = 0
+    let maisAntiga = ''
+    let maisNova = ''
+
+    const dentroDoPeriodo = function (datas) {
+      if (!de || !ate) return true
+      for (let k = 0; k < datas.length; k++) {
+        if (datas[k] && datas[k] >= de && datas[k] <= ate) return true
+      }
+      return false
+    }
+
+    // Traduz a situação crua do Bling para os grupos do painel. `indexOf` em
+    // minúsculo, sem regex acentuada — o JSVM não lida bem com acento em classe.
+    const grupoBling = function (situacao, iniReal, fimReal) {
       const s = String(situacao || '').toLowerCase()
       if (fimReal) return 'finalizada'
       if (s.indexOf('cancel') >= 0) return 'cancelada'
@@ -77,16 +80,13 @@ routerAdd(
       return 'aberta'
     }
 
-    const ops = []
-    let abertas = 0
-    let execucao = 0
-    let finalizadas = 0
-    let pausadas = 0
-    let canceladas = 0
-    // A conferência mais VELHA é a que vale como "estado do espelho": é o
-    // ponto mais antigo que ainda não foi reconferido no Bling.
-    let maisAntiga = ''
-    let maisNova = ''
+    // ---------- 1. espelho do Bling ----------
+    let regs = []
+    try {
+      regs = $app.findRecordsByFilter('bling_ops', 'id != ""', '-id', 500, 0)
+    } catch (_) {
+      regs = []
+    }
 
     for (let i = 0; i < regs.length; i++) {
       const r = regs[i]
@@ -94,7 +94,7 @@ routerAdd(
       const fim = limpaData(r.getString('fim_real'))
       const pIni = limpaData(r.getString('prev_inicio'))
       const pFim = limpaData(r.getString('prev_fim'))
-      const grupo = grupoDe(r.getString('situacao'), ini, fim)
+      const grupo = grupoBling(r.getString('situacao'), ini, fim)
       const carimbo = r.getString('sincronizado_em') || ''
 
       if (carimbo) {
@@ -102,28 +102,12 @@ routerAdd(
         if (!maisNova || carimbo > maisNova) maisNova = carimbo
       }
 
-      /**
-       * A DATA que o calendário usa depende do estágio:
-       *  - finalizada: o dia em que terminou (é o que se quer ver no mês);
-       *  - em execução: o dia em que começou;
-       *  - aberta: o início PREVISTO — senão ela não apareceria em quadradinho
-       *    nenhum, que é o pior resultado possível.
-       */
       let dataCal = ''
       if (grupo === 'finalizada') dataCal = fim || pFim
       else if (grupo === 'execucao') dataCal = ini || pIni
       else dataCal = pIni || pFim
 
-      // Filtro de período: mantém se QUALQUER data da OP cair na janela. Uma
-      // ordem que começou semana passada e terminou hoje aparece hoje.
-      if (de && ate) {
-        const datas = [ini, fim, pIni, pFim]
-        let dentro = false
-        for (let k = 0; k < datas.length; k++) {
-          if (datas[k] && datas[k] >= de && datas[k] <= ate) dentro = true
-        }
-        if (!dentro) continue
-      }
+      if (!dentroDoPeriodo([ini, fim, pIni, pFim])) continue
 
       if (grupo === 'aberta') abertas++
       else if (grupo === 'execucao') execucao++
@@ -133,8 +117,11 @@ routerAdd(
 
       ops.push({
         id: r.id,
+        origem: 'bling',
+        editavel: false,
         bling_id: r.getString('bling_id'),
         numero: r.get('numero') || 0,
+        numero_label: String(r.get('numero') || ''),
         situacao: r.getString('situacao'),
         grupo: grupo,
         responsavel: r.getString('responsavel'),
@@ -146,8 +133,6 @@ routerAdd(
         fim_real: fim,
         qtd_itens: r.get('qtd_itens') || 0,
         observacoes: r.getString('observacoes'),
-        // Campos novos (08/12/2026): o que o Bling só manda no DETALHE, buscado
-        // por producao_detalhe.js e guardado no espelho.
         modelo: r.getString('modelo') || '',
         modelo_codigo: r.getString('modelo_codigo') || '',
         modelo_descricao: r.getString('modelo_descricao') || '',
@@ -156,34 +141,98 @@ routerAdd(
       })
     }
 
+    // ---------- 2. OP criadas no Rota ----------
+    let rota = []
+    try {
+      rota = $app.findRecordsByFilter('producao_ordens', 'id != ""', '-id', 500, 0)
+    } catch (_) {
+      rota = []
+    }
+
+    for (let i = 0; i < rota.length; i++) {
+      const r = rota[i]
+      const st = r.getString('status') || 'aberta'
+      let grupo = 'aberta'
+      if (st === 'em_producao') grupo = 'execucao'
+      else if (st === 'finalizada') grupo = 'finalizada'
+      else if (st === 'cancelada') grupo = 'cancelada'
+
+      const ini = limpaData(r.getString('ini_real'))
+      const fim = limpaData(r.getString('fim_real'))
+      const pIni = limpaData(r.getString('prev_inicio'))
+      const pFim = limpaData(r.getString('prev_fim'))
+
+      let dataCal = ''
+      if (grupo === 'finalizada') dataCal = fim || pFim
+      else if (grupo === 'execucao') dataCal = ini || pIni
+      else dataCal = pIni || pFim
+
+      if (!dentroDoPeriodo([ini, fim, pIni, pFim])) continue
+
+      if (grupo === 'aberta') abertas++
+      else if (grupo === 'execucao') execucao++
+      else if (grupo === 'finalizada') finalizadas++
+      else if (grupo === 'cancelada') canceladas++
+
+      const carimbo = r.getString('prev_inicio') || ''
+      const rotulo = {
+        aberta: 'Aberta',
+        em_producao: 'Em produção',
+        finalizada: 'Finalizada',
+        cancelada: 'Cancelada',
+      }
+
+      ops.push({
+        id: r.id,
+        origem: 'rota',
+        editavel: true,
+        bling_id: '',
+        numero: 0,
+        numero_label: r.getString('numero') || 'OP',
+        situacao: rotulo[st] || st,
+        grupo: grupo,
+        responsavel: r.getString('responsavel'),
+        cliente: '',
+        data: dataCal,
+        prev_inicio: pIni,
+        prev_fim: pFim,
+        ini_real: ini,
+        fim_real: fim,
+        qtd_itens: r.get('qtd') || 0,
+        observacoes: r.getString('observacoes'),
+        modelo: r.getString('modelo') || '',
+        modelo_codigo: '',
+        modelo_descricao: r.getString('descricao') || '',
+        detalhe_em: carimbo,
+        sincronizado_em: '',
+        dias: r.get('dias') || 0,
+      })
+    }
+
+    // Ordena pela data que o calendário usa; sem data, vai para o fim.
     ops.sort(function (a, b) {
       const da = a.data || '9999-99-99'
       const db = b.data || '9999-99-99'
       if (da !== db) return da < db ? -1 : 1
-      return (a.numero || 0) - (b.numero || 0)
+      return String(a.numero_label || '').localeCompare(String(b.numero_label || ''))
     })
 
-    /**
-     * IDADE DO DADO, em minutos. O painel usa isso para avisar quando a
-     * verificação automática não rodou — é o que impede o Rota de "parecer
-     * atualizado" mostrando etapa de ontem, que é a preocupação do dono.
-     */
     let idadeMin = null
     if (maisNova) {
       const quando = new Date(maisNova).getTime()
       if (!isNaN(quando)) idadeMin = Math.round((Date.now() - quando) / 60000)
     }
 
-    // Quantas ORDENS ATIVAS ainda estão sem o detalhe (modelo/observação).
-    //
-    // Contar todas enganava: 84 de 100 apareciam "sem detalhe", mas a maioria
-    // é de ordens JÁ FINALIZADAS, que por desenho não são enriquecidas (não
-    // muda mais nada nelas). O número útil é o das que estão abertas ou em
-    // execução — é nelas que falta informação para decidir o dia.
+    // Só as ordens ATIVAS sem detalhe: finalizada não é enriquecida de propósito.
     let semDetalhe = 0
     for (let i = 0; i < ops.length; i++) {
-      if (ops[i].detalhe_em) continue
-      if (ops[i].grupo === 'aberta' || ops[i].grupo === 'execucao') semDetalhe++
+      if (
+        ops[i].origem === 'bling' &&
+        !ops[i].detalhe_em &&
+        (ops[i].grupo === 'aberta' || ops[i].grupo === 'execucao')
+      ) {
+        semDetalhe++
+      }
     }
 
     return e.json(200, {

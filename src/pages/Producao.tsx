@@ -6,6 +6,8 @@ import {
   idadeDoDado,
   dataBr,
   observacaoUtil,
+  diasTexto,
+  type MediaProducao,
   type OrdemProducao,
   type RespostaOps,
 } from '@/services/producao'
@@ -25,52 +27,62 @@ import {
   Clock,
   Tag,
   FileText,
+  Plus,
+  Pencil,
+  Trash2,
+  Timer,
+  TrendingDown,
+  CloudDownload,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { OrdemProducaoForm } from '@/components/producao/OrdemProducaoForm'
 
 /**
  * Painel de Ordens de Produção.
  *
- * PEDIDOS DO DONO (07 e 08/12/2026):
- *  1. painel simples de OP com abertas / em execução (com responsável) /
- *     finalizadas, no calendário junto das OS, só para administrador;
- *  2. "verificar algumas vezes no dia o bling a etapa de cada OP";
- *  3. "a data prevista está muito pequena e escura, difícil de ler";
- *  4. "mais informações sobre a OP, como o modelo, descrição e observações".
+ * PEDIDOS DO DONO, em ordem:
+ *  1. painel simples com abertas / em execução (com responsável) / finalizadas,
+ *     no calendário junto das OS, só para administrador;
+ *  2. verificar algumas vezes ao dia a etapa de cada OP no Bling;
+ *  3. data prevista legível (era 9 px em cinza escuro);
+ *  4. mais informações: modelo, descrição e observações;
+ *  5. "criar, editar ou apagar ordens de produção";
+ *  6. "um contador para mostrar o tempo médio de produção ... atualizado
+ *     constantemente".
  *
- * SOBRE A DATA (item 3): era 9 px em cinza escuro e ficava ilegível. Agora é um
- * bloco próprio, com rótulo ("Previsão", "Começou", "Terminou") e fonte maior.
- * A data é o que diz se a OP está atrasada — escondê-la era esconder o que importa.
+ * DUAS ORIGENS (item 5)
+ *  - do Bling: espelho, só leitura — editar aqui seria mentira, a próxima
+ *    sincronização sobrescreve;
+ *  - do Rota: criada aqui, e essa sim tem editar e apagar.
+ * O selo "Bling" ou "Rota" no cartão diz de onde veio, e o cadeado de edição
+ * segue a origem.
  *
- * SOBRE OS DADOS (item 4): a listagem do Bling não traz modelo nem observações,
- * só o detalhe, uma requisição por ordem. Eles vêm pelo cron (1 por rodada) e
- * pelo botão "Completar detalhes". Enquanto não chegam, o cartão diz "detalhe
- * ainda não buscado" em vez de fingir que a OP não tem informação.
+ * O INDICADOR (item 6) é calculado pelo SERVIDOR a cada leitura, sobre OP que
+ * têm início e fim reais. O painel reconsulta a cada 2 minutos enquanto aberto.
  *
- * ⚠ LIÇÃO DE 08/12/2026 — "o sistema parou de funcionar"
- * A versão anterior pedia 12 detalhes ao abrir a tela e o backend esperava entre
- * as chamadas ao Bling com um laço bloqueante. Como o motor roda os hooks numa
- * thread só, o sistema inteiro ficava parado enquanto aquilo girava. Agora:
- *  - abrir a tela NÃO fala com o Bling (só lê o espelho);
- *  - completar detalhe é 1 ordem por requisição, no máximo 4 por clique;
- *  - nenhum hook espera: quem não pode ser lido agora fica para a próxima.
+ * ⚠ LIÇÃO DE 08/12/2026: abrir esta tela NÃO chama o Bling. A versão anterior
+ * disparava 12 consultas ao abrir e o servidor engasgava — o dono viu como
+ * "o sistema parou". Hoje: cron 4x/dia + botão.
  */
 export default function Producao() {
   const { isAdmin } = useAuth()
   const [dados, setDados] = useState<RespostaOps | null>(null)
+  const [media, setMedia] = useState<MediaProducao | null>(null)
   const [carregando, setCarregando] = useState(true)
   const [sincronizando, setSincronizando] = useState(false)
   const [buscandoDetalhes, setBuscandoDetalhes] = useState(false)
   const [erro, setErro] = useState('')
   const [busca, setBusca] = useState('')
   const [filtro, setFiltro] = useState<'todas' | 'aberta' | 'execucao' | 'finalizada'>('todas')
+  const [formAberto, setFormAberto] = useState(false)
+  const [editando, setEditando] = useState<OrdemProducao | null>(null)
 
   const carregar = async () => {
     try {
-      setCarregando(true)
       setErro('')
-      const r = await producaoService.ops()
-      setDados(r)
+      const [ops, med] = await Promise.all([producaoService.ops(), producaoService.media()])
+      setDados(ops)
+      setMedia(med)
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Erro ao carregar as ordens de produção.')
     } finally {
@@ -78,35 +90,42 @@ export default function Producao() {
     }
   }
 
+  useEffect(() => {
+    if (!isAdmin) return
+    void carregar()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin])
+
   /**
-   * Completa modelo/observação de UMA ordem por chamada, no máximo 4 por clique.
-   *
-   * Por que não pedir lote grande: a primeira versão pedia 12 de uma vez e o
-   * servidor inteiro engasgava. Aqui cada requisição é curta e a próxima só sai
-   * quando a anterior volta — o intervalo é o próprio tempo de ida ao Bling,
-   * que já respeita o limite de 3 por segundo da conta.
+   * O indicador se mantém atualizado sem ninguém apertar nada: reconsulta a cada
+   * 2 minutos enquanto a tela estiver aberta. É leitura de banco (milissegundos),
+   * não vai ao Bling.
    */
+  useEffect(() => {
+    if (!isAdmin) return
+    const t = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void carregar()
+    }, 120000)
+    return () => window.clearInterval(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin])
+
+  /** Uma ordem por chamada, no máximo 4 por clique — o servidor não espera. */
   const detalhes = async (silencioso = true) => {
     try {
       setBuscandoDetalhes(true)
       let total = 0
       let comModelo = 0
-      let comObs = 0
       for (let rodada = 0; rodada < 4; rodada++) {
         const r = await producaoService.detalhes(1)
         if (!r.buscadas) break
         total += r.buscadas
         comModelo += r.com_modelo || 0
-        comObs += r.com_observacao || 0
         if (r.ultimo_erro) break
       }
       if (total > 0) {
         await carregar()
-        if (!silencioso) {
-          toast.success(
-            `${total} ordem(ns) completada(s): ${comModelo} com modelo, ${comObs} com observação.`,
-          )
-        }
+        if (!silencioso) toast.success(`${total} ordem(ns) completada(s): ${comModelo} com modelo.`)
       } else if (!silencioso) {
         toast.info('Nenhuma ordem pendente de detalhe agora.')
       }
@@ -116,13 +135,6 @@ export default function Producao() {
       setBuscandoDetalhes(false)
     }
   }
-
-  /** Ao abrir: só lê o espelho. Nenhuma chamada ao Bling. */
-  useEffect(() => {
-    if (!isAdmin) return
-    void carregar()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin])
 
   const sincronizar = async (silencioso = false) => {
     try {
@@ -138,7 +150,7 @@ export default function Producao() {
         toast.success(
           partes.length
             ? `Bling sincronizado: ${partes.join(', ')}.`
-            : 'Tudo já estava atualizado no Bling.',
+            : 'Tudo já estava atualizado.',
         )
       }
     } catch (e) {
@@ -150,15 +162,29 @@ export default function Producao() {
     }
   }
 
-  // Dado velho (> 30 min) atualiza sozinho ao abrir. O cron cobre o resto.
-  useEffect(() => {
-    if (!isAdmin || !dados?.ultima_sincronizacao) return
-    const idade = dados.idade_minutos
-    if (idade !== null && idade !== undefined && idade > 30 && !sincronizando) {
-      void sincronizar(true)
+  const apagar = async (op: OrdemProducao) => {
+    const confirma = window.confirm(
+      `Apagar a ordem ${op.numero_label}${op.modelo ? ' — ' + op.modelo : ''}?\n\nEssa ação não pode ser desfeita.`,
+    )
+    if (!confirma) return
+    try {
+      await producaoService.apagar(op.id)
+      toast.success(`Ordem ${op.numero_label} apagada.`)
+      await carregar()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Não foi possível apagar.')
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dados?.ultima_sincronizacao, isAdmin])
+  }
+
+  const mudarStatus = async (op: OrdemProducao, status: string) => {
+    try {
+      await producaoService.editar(op.id, { status })
+      toast.success(`${op.numero_label}: ${status.replace('_', ' ')}.`)
+      await carregar()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Não foi possível mudar a situação.')
+    }
+  }
 
   const ops = dados?.ops || []
 
@@ -168,7 +194,7 @@ export default function Producao() {
       if (filtro !== 'todas' && o.grupo !== filtro) return false
       if (!termo) return true
       return (
-        String(o.numero).includes(termo) ||
+        String(o.numero_label).toLowerCase().includes(termo) ||
         (o.cliente || '').toLowerCase().includes(termo) ||
         (o.responsavel || '').toLowerCase().includes(termo) ||
         (o.situacao || '').toLowerCase().includes(termo) ||
@@ -195,14 +221,6 @@ export default function Producao() {
   }
 
   const frescura = idadeDoDado(dados?.idade_minutos ?? null)
-  const ultima = dados?.ultima_sincronizacao
-    ? new Date(dados.ultima_sincronizacao).toLocaleString('pt-BR', {
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    : 'nunca'
 
   return (
     <div className="space-y-4">
@@ -219,13 +237,22 @@ export default function Producao() {
               className={`inline-flex items-center gap-1 ${
                 frescura.alerta ? 'text-amber-300 font-semibold' : 'text-slate-400'
               }`}
-              title={`Última conferência no Bling: ${ultima}. O Rota confere sozinho às 7h, 11h, 15h e 19h.`}
             >
-              <Clock className="w-3 h-3" /> confere no Bling {frescura.texto}
+              <Clock className="w-3 h-3" /> Bling {frescura.texto}
             </span>
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            onClick={() => {
+              setEditando(null)
+              setFormAberto(true)
+            }}
+            className="bg-[#81C64D] text-[#121926] hover:bg-[#8fd65c] font-semibold text-xs h-9 min-h-[36px] px-3"
+          >
+            <Plus className="w-3.5 h-3.5 mr-1.5" />
+            Nova ordem
+          </Button>
           <Button
             variant="outline"
             onClick={() => void detalhes(false)}
@@ -235,7 +262,7 @@ export default function Producao() {
             {buscandoDetalhes ? (
               <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
             ) : (
-              <FileText className="w-3.5 h-3.5 mr-1.5" />
+              <CloudDownload className="w-3.5 h-3.5 mr-1.5" />
             )}
             Completar detalhes
           </Button>
@@ -250,7 +277,7 @@ export default function Producao() {
             ) : (
               <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
             )}
-            Verificar agora
+            Verificar Bling
           </Button>
         </div>
       </div>
@@ -260,8 +287,7 @@ export default function Producao() {
           <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <p className="text-xs text-amber-100">
             A última conferência no Bling foi <strong>{frescura.texto}</strong> (normal: a cada 4
-            horas). O que está na tela pode não ser a etapa de agora — toque em{' '}
-            <strong>Verificar agora</strong>. Se persistir, o Bling pode estar sem autorização.
+            horas). Toque em <strong>Verificar Bling</strong> para atualizar agora.
           </p>
         </Card>
       )}
@@ -272,6 +298,9 @@ export default function Producao() {
           <p className="text-xs text-rose-200">{erro}</p>
         </Card>
       )}
+
+      {/* ---------- TEMPO MÉDIO DE PRODUÇÃO ---------- */}
+      <IndicadorMedia media={media} />
 
       {/* Resumo: os três números do pedido */}
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
@@ -319,8 +348,9 @@ export default function Producao() {
       ) : ops.length === 0 ? (
         <Card className="bg-[#121926] border-slate-700 p-4">
           <p className="text-xs text-slate-300">
-            Nenhuma ordem de produção no espelho ainda. Toque em{' '}
-            <strong className="text-white">Verificar agora</strong> para trazer as ordens da conta.
+            Nenhuma ordem de produção ainda. Crie a primeira em{' '}
+            <strong className="text-white">Nova ordem</strong> ou traga as do Bling em{' '}
+            <strong className="text-white">Verificar Bling</strong>.
           </p>
         </Card>
       ) : filtradas.length === 0 ? (
@@ -333,6 +363,12 @@ export default function Producao() {
               descricao="A fábrica está mexendo agora"
               cor="text-amber-300"
               ops={emExecucao}
+              onEditar={(o) => {
+                setEditando(o)
+                setFormAberto(true)
+              }}
+              onApagar={apagar}
+              onStatus={mudarStatus}
             />
           )}
           {abertas.length > 0 && (
@@ -341,6 +377,12 @@ export default function Producao() {
               descricao="Ainda não começaram"
               cor="text-sky-300"
               ops={abertas}
+              onEditar={(o) => {
+                setEditando(o)
+                setFormAberto(true)
+              }}
+              onApagar={apagar}
+              onStatus={mudarStatus}
             />
           )}
           {finalizadas.length > 0 && (
@@ -350,6 +392,12 @@ export default function Producao() {
               cor="text-emerald-300"
               ops={finalizadas}
               recolhidoInicial
+              onEditar={(o) => {
+                setEditando(o)
+                setFormAberto(true)
+              }}
+              onApagar={apagar}
+              onStatus={mudarStatus}
             />
           )}
           {outras.length > 0 && (
@@ -359,11 +407,132 @@ export default function Producao() {
               cor="text-slate-300"
               ops={outras}
               recolhidoInicial
+              onEditar={(o) => {
+                setEditando(o)
+                setFormAberto(true)
+              }}
+              onApagar={apagar}
+              onStatus={mudarStatus}
             />
           )}
         </div>
       )}
+
+      <OrdemProducaoForm
+        aberto={formAberto}
+        ordem={editando}
+        onFechar={() => {
+          setFormAberto(false)
+          setEditando(null)
+        }}
+        onSalvo={() => {
+          setFormAberto(false)
+          setEditando(null)
+          void carregar()
+        }}
+      />
     </div>
+  )
+}
+
+/**
+ * Indicador de tempo médio de produção.
+ *
+ * Mostra a MÉDIA e a MEDIANA porque elas contam histórias diferentes: com 3
+ * ordens, uma de 19 dias joga a média para cima, e é a mediana que responde
+ * "quanto costuma levar". O dono reconhece o número da mediana — foi a leitura
+ * que ele fez na análise de 07/12 ("mediana real 2 dias").
+ */
+function IndicadorMedia({ media }: { media: MediaProducao | null }) {
+  const [detalhado, setDetalhado] = useState(false)
+
+  if (!media) {
+    return (
+      <Card className="bg-[#121926] border-slate-700 p-3">
+        <div className="flex items-center gap-2 text-xs text-slate-400">
+          <Loader2 className="w-4 h-4 animate-spin" /> Calculando tempo de produção...
+        </div>
+      </Card>
+    )
+  }
+
+  const semAmostra = media.amostra === 0
+
+  return (
+    <Card className="bg-[#121926] border-slate-700 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-3">
+          <span className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-slate-300 font-semibold">
+            <Timer className="w-3.5 h-3.5 text-[#81C64D]" />
+            Tempo médio de produção
+          </span>
+
+          {semAmostra ? (
+            <span className="text-xs text-slate-400">Sem ordem concluída ainda para medir</span>
+          ) : (
+            <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <span className="text-2xl font-bold text-white">
+                {diasTexto(media.media_dias)}
+                <span className="text-xs font-normal text-slate-300 ml-1">dias (média)</span>
+              </span>
+              <span className="text-sm font-semibold text-[#81C64D]">
+                {diasTexto(media.mediana_dias)}
+                <span className="text-[11px] font-normal text-slate-400 ml-1">mediana</span>
+              </span>
+              <span className="text-[11px] text-slate-400">
+                {media.amostra} ordem(ns) concluída(s)
+              </span>
+            </span>
+          )}
+
+          {media.abertas_atrasadas > 0 && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-300">
+              <TrendingDown className="w-3 h-3" />
+              {media.abertas_atrasadas} atrasada(s)
+            </span>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setDetalhado((v) => !v)}
+          className="text-[11px] text-slate-400 hover:text-white min-h-[28px] px-1"
+        >
+          {detalhado ? 'ocultar detalhe' : 'ver por responsável'}
+        </button>
+      </div>
+
+      {detalhado && !semAmostra && (
+        <div className="mt-2.5 pt-2.5 border-t border-slate-700 space-y-2">
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-300">
+            <span>
+              Rota: <strong className="text-white">{diasTexto(media.rota.media_dias)} d</strong> (
+              {media.rota.amostra})
+            </span>
+            <span>
+              Bling: <strong className="text-white">{diasTexto(media.bling.media_dias)} d</strong> (
+              {media.bling.amostra})
+            </span>
+          </div>
+          {media.por_responsavel.length > 0 && (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {media.por_responsavel.map((r) => (
+                <span
+                  key={r.nome}
+                  className="text-[11px] bg-slate-800/70 border border-slate-700 rounded px-2 py-1"
+                >
+                  <span className="block text-slate-300 truncate" title={r.nome}>
+                    {r.nome}
+                  </span>
+                  <span className="text-white font-semibold">{diasTexto(r.media)} d</span>
+                  <span className="text-slate-500"> · {r.qtd}</span>
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </Card>
   )
 }
 
@@ -405,12 +574,18 @@ function SecaoGrupo({
   cor,
   ops,
   recolhidoInicial = false,
+  onEditar,
+  onApagar,
+  onStatus,
 }: {
   titulo: string
   descricao: string
   cor: string
   ops: OrdemProducao[]
   recolhidoInicial?: boolean
+  onEditar: (o: OrdemProducao) => void
+  onApagar: (o: OrdemProducao) => void
+  onStatus: (o: OrdemProducao, s: string) => void
 }) {
   const [recolhido, setRecolhido] = useState(recolhidoInicial)
   const mostrar = recolhido ? [] : ops
@@ -437,7 +612,13 @@ function SecaoGrupo({
       {mostrar.length > 0 && (
         <div className="mt-2.5 space-y-2">
           {mostrar.map((o) => (
-            <CartaoOp key={o.id} op={o} />
+            <CartaoOp
+              key={o.id}
+              op={o}
+              onEditar={onEditar}
+              onApagar={onApagar}
+              onStatus={onStatus}
+            />
           ))}
         </div>
       )}
@@ -454,10 +635,21 @@ function SecaoGrupo({
  *   3. quem está com ela;
  *   4. quando (data, com rótulo que diz se é previsão, início ou fim).
  *
- * A data saiu do canto apagado e virou bloco à direita, com rótulo: era 9 px em
- * cinza-escuro e o dono não conseguia ler.
+ * O SELO DA ORIGEM ("Bling" ou "Rota") existe porque as duas convivem aqui e a
+ * ação possível é diferente: a do Rota abre edição, a do Bling é só leitura.
+ * Sem esse selo, o botão de editar parecia quebrado nas ordens do Bling.
  */
-function CartaoOp({ op }: { op: OrdemProducao }) {
+function CartaoOp({
+  op,
+  onEditar,
+  onApagar,
+  onStatus,
+}: {
+  op: OrdemProducao
+  onEditar: (o: OrdemProducao) => void
+  onApagar: (o: OrdemProducao) => void
+  onStatus: (o: OrdemProducao, s: string) => void
+}) {
   const cfg = {
     aberta: 'bg-sky-500/15 border-sky-500/40 text-sky-200',
     execucao: 'bg-amber-500/15 border-amber-500/40 text-amber-200',
@@ -469,8 +661,6 @@ function CartaoOp({ op }: { op: OrdemProducao }) {
   const obs = observacaoUtil(op.observacoes)
   const temDetalhe = !!op.detalhe_em
 
-  // Data com rótulo: o mesmo número significa coisas diferentes conforme a
-  // etapa, e sem o rótulo o leitor não sabe se é previsão ou fato.
   let dataIso = ''
   let rotuloData = ''
   if (op.grupo === 'finalizada') {
@@ -484,7 +674,6 @@ function CartaoOp({ op }: { op: OrdemProducao }) {
     rotuloData = 'Previsão'
   }
 
-  // Atrasada: ainda aberta/em execução e o prazo previsto já passou.
   const hoje = new Date().toISOString().slice(0, 10)
   const atrasada =
     (op.grupo === 'aberta' || op.grupo === 'execucao') && !!op.prev_fim && op.prev_fim < hoje
@@ -496,26 +685,40 @@ function CartaoOp({ op }: { op: OrdemProducao }) {
       }`}
     >
       <div className="flex items-start gap-2.5">
-        {/* Etapa + número */}
         <span
           className={`text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 mt-0.5 uppercase tracking-wide ${cfg}`}
         >
           {GRUPO_OP[op.grupo].curto}
         </span>
-        <span className="font-mono text-sm font-bold text-white shrink-0 mt-0.5">#{op.numero}</span>
+        <span className="font-mono text-sm font-bold text-white shrink-0 mt-0.5">
+          {op.origem === 'rota' ? op.numero_label : '#' + op.numero}
+        </span>
 
         <span className="flex-1 min-w-0">
-          {/* O que é: modelo quando existe, senão a situação */}
-          <span className="block text-sm font-semibold text-white truncate">
-            {op.modelo || op.cliente || op.situacao || 'Sem descrição no Bling'}
+          <span className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-sm font-semibold text-white truncate max-w-full">
+              {op.modelo || op.cliente || op.situacao || 'Sem descrição'}
+            </span>
+            <span
+              className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${
+                op.origem === 'rota'
+                  ? 'bg-[#81C64D]/20 text-[#a5de74] border border-[#81C64D]/40'
+                  : 'bg-slate-700/70 text-slate-300 border border-slate-600'
+              }`}
+              title={
+                op.origem === 'rota'
+                  ? 'Criada no Rota — pode editar e apagar'
+                  : 'Espelho do Bling — só leitura; a etapa muda no Bling'
+              }
+            >
+              {op.origem === 'rota' ? 'Rota' : 'Bling'}
+            </span>
           </span>
 
-          {/* Cliente, quando o modelo já ocupou a linha de cima */}
           {op.cliente && op.modelo && (
             <span className="block text-xs text-slate-300 truncate mt-0.5">{op.cliente}</span>
           )}
 
-          {/* Linha de contexto: responsável, código, itens */}
           <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1 text-xs">
             {op.responsavel ? (
               <span className="inline-flex items-center gap-1 text-slate-200">
@@ -539,32 +742,73 @@ function CartaoOp({ op }: { op: OrdemProducao }) {
                 {op.qtd_itens} {op.qtd_itens === 1 ? 'item' : 'itens'}
               </span>
             )}
+            {op.origem === 'rota' && !!op.dias && (
+              <span className="inline-flex items-center gap-1 text-slate-400">
+                <Timer className="w-3 h-3" />
+                {op.dias} dias
+              </span>
+            )}
             <span className="text-slate-400">{op.situacao}</span>
           </span>
 
-          {/* Descrição do item, quando o Bling tem */}
           {op.modelo_descricao && (
             <span className="block text-xs text-slate-300 mt-1">{op.modelo_descricao}</span>
           )}
 
-          {/* Observação — é aqui que mora o detalhe real ("boca reduzida") */}
           {obs && (
             <span className="flex items-start gap-1.5 mt-1.5 text-xs text-slate-200 bg-slate-800/60 border border-slate-700 rounded px-2 py-1.5">
               <FileText className="w-3 h-3 mt-0.5 shrink-0 text-slate-400" />
               <span className="min-w-0">{obs}</span>
             </span>
           )}
-          {!obs && temDetalhe && (
+          {!obs && temDetalhe && op.origem === 'bling' && (
             <span className="block text-[11px] text-slate-500 mt-1">Sem observação no Bling</span>
           )}
-          {!temDetalhe && (
+          {!temDetalhe && op.origem === 'bling' && (
             <span className="block text-[11px] text-slate-500 mt-1">
               Detalhe ainda não buscado — toque em Completar detalhes
             </span>
           )}
+
+          {/* Ações — só nas OP do Rota */}
+          {op.editavel && (
+            <span className="flex flex-wrap items-center gap-1.5 mt-2">
+              {op.grupo === 'aberta' && (
+                <button
+                  type="button"
+                  onClick={() => onStatus(op, 'em_producao')}
+                  className="text-[11px] font-semibold bg-amber-600/20 border border-amber-600/50 text-amber-200 rounded px-2 py-1 min-h-[30px] hover:bg-amber-600/30"
+                >
+                  Iniciar produção
+                </button>
+              )}
+              {op.grupo === 'execucao' && (
+                <button
+                  type="button"
+                  onClick={() => onStatus(op, 'finalizada')}
+                  className="text-[11px] font-semibold bg-emerald-600/20 border border-emerald-600/50 text-emerald-200 rounded px-2 py-1 min-h-[30px] hover:bg-emerald-600/30"
+                >
+                  Finalizar
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onEditar(op)}
+                className="text-[11px] font-semibold bg-slate-700/60 border border-slate-600 text-slate-200 rounded px-2 py-1 min-h-[30px] hover:bg-slate-700 inline-flex items-center gap-1"
+              >
+                <Pencil className="w-3 h-3" /> Editar
+              </button>
+              <button
+                type="button"
+                onClick={() => onApagar(op)}
+                className="text-[11px] font-semibold bg-rose-900/30 border border-rose-800/60 text-rose-200 rounded px-2 py-1 min-h-[30px] hover:bg-rose-900/50 inline-flex items-center gap-1"
+              >
+                <Trash2 className="w-3 h-3" /> Apagar
+              </button>
+            </span>
+          )}
         </span>
 
-        {/* Data: bloco legível, com rótulo */}
         {dataIso && (
           <span className="shrink-0 text-right">
             <span

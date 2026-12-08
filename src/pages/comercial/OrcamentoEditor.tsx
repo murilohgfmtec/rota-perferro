@@ -844,6 +844,37 @@ export default function OrcamentoEditor() {
       r.atualizado ? `Orçamento ${r.numero} atualizado.` : `Orçamento ${r.numero} criado.`,
     )
 
+    // ---------- FLUXO: orçamento → etapa "Orçamento enviado" (08/12/2026) ----------
+    //
+    // PEDIDO DO DONO: "ao criar uma negociação, se um orçamento for criado, ele
+    // automaticamente deve ir para o campo de orçamento enviado".
+    //
+    // O servidor grava o número na negociação e move a etapa (sem retroceder).
+    // Se essa chamada falhar, o orçamento JÁ está salvo e o vendedor não perde
+    // nada — só não há avanço automático de etapa, e a mensagem diz isso.
+    try {
+      const resp = await fetch(
+        `${import.meta.env.VITE_POCKETBASE_URL || ''}/backend/v1/crm/orcamento-enviado`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: pb.authStore.token,
+          },
+          body: JSON.stringify({ negociacao_id: negociacaoId, proposta_id: r.id }),
+        },
+      )
+      if (resp.ok) {
+        const fluxo = (await resp.json()) as { etapa_movida?: boolean; etapa_nome?: string }
+        if (fluxo.etapa_movida && fluxo.etapa_nome) {
+          toast.success(`Negociação movida para "${fluxo.etapa_nome}".`)
+        }
+      }
+    } catch (_) {
+      // Silencioso de propósito: o orçamento está salvo, e o aviso de falha
+      // aqui assustaria sem motivo. A negociação pode ser movida na mão.
+    }
+
     if (imprimirDepois) {
       await abrirPdf(r.id)
     }

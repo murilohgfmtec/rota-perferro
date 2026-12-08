@@ -1,34 +1,39 @@
 /**
- * Ordens de produção do Bling, para o painel do Rota.
+ * Ordens de produção, para o painel do Rota.
  *
- * O calendário NÃO chama o Bling: ele lê o espelho `bling_ops` pela rota
- * `/producao/ops`. O Bling é consultado de três jeitos:
- *  - automaticamente 4x ao dia (07h, 11h, 15h e 19h), pelo cron do backend;
- *  - sob demanda, quando o administrador aperta "Verificar agora";
- *  - em `detalhes()`, que busca modelo/descrição/observações de poucas ordens
- *    por vez — a listagem do Bling não traz esses campos, só o detalhe.
+ * DUAS ORIGENS, UM PAINEL (08/12/2026)
+ *  - `bling`: espelho do Bling, só leitura. A sincronização é a dona do dado.
+ *  - `rota` : OP criada aqui (manual ou pela venda de instalação). É a única
+ *             que a tela pode editar e apagar — editar o espelho seria mentira,
+ *             porque a próxima verificação do Bling sobrescreve.
  *
- * Por que essa separação: desenhar um mês inteiro chamando o Bling gastaria a
- * cota da conta (3 req/s, 120 mil/dia) a cada troca de mês, por cada usuário.
- * O espelho responde em milissegundos e continua funcionando com o Bling fora
- * do ar — que é justamente quando alguém quer olhar a produção.
+ * O calendário NÃO chama o Bling: lê o espelho. O Bling é consultado pelo cron
+ * (4x ao dia), pelo botão "Verificar agora" e pelo detalhe em lote pequeno.
  */
 import pb from '@/lib/pocketbase/client'
 
 const baseUrl = import.meta.env.VITE_POCKETBASE_URL || ''
 
-/** Os três grupos que o painel usa. É o vocabulário do pedido do dono. */
+/** Grupos do painel. É o vocabulário do pedido do dono. */
 export type GrupoOp = 'aberta' | 'execucao' | 'finalizada' | 'pausada' | 'cancelada'
+
+/** De onde a ordem veio. Muda o que a tela pode fazer com ela. */
+export type OrigemOp = 'bling' | 'rota'
 
 export interface OrdemProducao {
   id: string
+  origem: OrigemOp
+  /** Só OP do Rota pode ser editada/apagada pela tela. */
+  editavel: boolean
   bling_id: string
+  /** Número quando numérico (Bling); 0 nas do Rota. */
   numero: number
+  /** Rótulo do número: `1234` no Bling, `OP-0001` no Rota. */
+  numero_label: string
   situacao: string
   grupo: GrupoOp
   responsavel: string
   cliente: string
-  /** Data em que a OP é desenhada no calendário. Ver comentário na rota. */
   data: string
   prev_inicio: string
   prev_fim: string
@@ -36,18 +41,13 @@ export interface OrdemProducao {
   fim_real: string
   qtd_itens: number
   observacoes: string
-  /**
-   * Campos do DETALHE do Bling (08/12/2026). A listagem não os traz; eles são
-   * buscados por `detalhes()` e ficam vazios enquanto não forem buscados.
-   *  - `modelo`: nome do produto da OP (o "modelo": CP1500, CP2800...)
-   *  - `modelo_codigo`: código/SKU do produto
-   *  - `modelo_descricao`: descrição complementar do item
-   */
   modelo: string
   modelo_codigo: string
   modelo_descricao: string
   detalhe_em: string
   sincronizado_em: string
+  /** Dias previstos de fabricação (só OP do Rota). */
+  dias?: number
 }
 
 export interface ResumoProducao {
@@ -61,15 +61,24 @@ export interface ResumoProducao {
 export interface RespostaOps {
   total: number
   resumo: ResumoProducao
-  /** Carimbo da conferência mais recente no Bling. */
   ultima_sincronizacao: string
-  /** Conferência mais antiga entre as OPs do espelho. */
   conferencia_mais_antiga: string
-  /** Minutos desde a última conferência. null = nunca sincronizou. */
   idade_minutos: number | null
-  /** Quantas ordens ainda não tiveram o detalhe (modelo/observação) buscado. */
   sem_detalhe: number
   ops: OrdemProducao[]
+}
+
+/** Indicadores de tempo de produção — recalculados a cada leitura. */
+export interface MediaProducao {
+  amostra: number
+  media_dias: number | null
+  mediana_dias: number | null
+  rota: { amostra: number; media_dias: number | null }
+  bling: { amostra: number; media_dias: number | null }
+  abertas_atrasadas: number
+  por_responsavel: Array<{ nome: string; media: number; qtd: number }>
+  por_mes: Array<{ mes: string; media: number; qtd: number }>
+  calculado_em: string
 }
 
 export interface ResultadoSincronizacao {
@@ -84,15 +93,33 @@ export interface ResultadoSincronizacao {
 
 export interface ResultadoDetalhes {
   ok: boolean
-  na_fila: number
   buscadas: number
   com_modelo: number
   com_observacao: number
-  detalhe_em: string
+  ainda_sem_detalhe: number
+  concluido?: boolean
+  ultimo_erro?: string
+}
+
+export interface DadosNovaOrdem {
+  modelo: string
+  descricao: string
+  observacoes?: string
+  responsavel?: string
+  qtd?: number
+  dias?: number
+  prev_inicio?: string
+  client_id?: string
+  negociacao_id?: string
+}
+
+async function erro(res: Response, padrao: string): Promise<Error> {
+  const corpo = (await res.json().catch(() => ({}))) as { error?: string }
+  return new Error(corpo.error || padrao)
 }
 
 export const producaoService = {
-  /** Lê o espelho. Rápido, não toca no Bling. */
+  /** Lê o espelho + as OP do Rota. Rápido, não toca no Bling. */
   async ops(de?: string, ate?: string): Promise<RespostaOps> {
     const p = new URLSearchParams()
     if (de) p.set('de', de)
@@ -101,54 +128,75 @@ export const producaoService = {
     const res = await fetch(`${baseUrl}/backend/v1/producao/ops${qs ? '?' + qs : ''}`, {
       headers: { Authorization: pb.authStore.token },
     })
-    if (res.status === 403) {
-      throw new Error('Apenas administradores veem as ordens de produção.')
-    }
-    if (!res.ok) {
-      throw new Error('Não foi possível carregar as ordens de produção.')
-    }
+    if (res.status === 403) throw new Error('Apenas administradores veem as ordens de produção.')
+    if (!res.ok) throw new Error('Não foi possível carregar as ordens de produção.')
     return (await res.json()) as RespostaOps
   },
 
-  /**
-   * Vai ao Bling agora e atualiza o espelho.
-   * `completo` relê inclusive as finalizadas — mais lento, útil quando o
-   * administrador desconfia do cache. Sem ele, a leitura normal.
-   */
+  /** Tempo médio de produção, calculado na hora pelo servidor. */
+  async media(): Promise<MediaProducao> {
+    const res = await fetch(`${baseUrl}/backend/v1/producao/media`, {
+      headers: { Authorization: pb.authStore.token },
+    })
+    if (!res.ok) throw await erro(res, 'Não foi possível calcular o tempo de produção.')
+    return (await res.json()) as MediaProducao
+  },
+
+  /** Vai ao Bling agora e atualiza o espelho. */
   async sincronizar(completo = false): Promise<ResultadoSincronizacao> {
     const res = await fetch(
       `${baseUrl}/backend/v1/producao/sincronizar${completo ? '?completo=1' : ''}`,
       { method: 'POST', headers: { Authorization: pb.authStore.token } },
     )
-    const corpo = (await res.json().catch(() => ({}))) as {
-      error?: string
-      dica?: string
-    } & Partial<ResultadoSincronizacao>
-    if (!res.ok) {
-      throw new Error(corpo.error || corpo.dica || 'Não foi possível sincronizar com o Bling.')
-    }
-    return corpo as ResultadoSincronizacao
+    if (!res.ok) throw await erro(res, 'Não foi possível sincronizar com o Bling.')
+    return (await res.json()) as ResultadoSincronizacao
   },
 
   /**
-   * Completa modelo/descrição/observações das ordens ABERTAS e EM EXECUÇÃO.
-   *
-   * Uma requisição por ordem no Bling (a listagem não traz esses dados), por
-   * isso é em lote pequeno e com cache de 6 h do lado do servidor. Chamado
-   * quando o painel abre e quando o administrador pede.
+   * Completa modelo/descrição/observações das ordens do Bling.
+   * Uma ordem por chamada (o servidor não espera entre elas) — a tela chama
+   * algumas vezes em sequência.
    */
-  async detalhes(limite = 12): Promise<ResultadoDetalhes> {
-    const res = await fetch(`${baseUrl}/backend/v1/producao/detalhes?limite=${limite}`, {
+  async detalhes(limite = 1): Promise<ResultadoDetalhes> {
+    const res = await fetch(`${baseUrl}/backend/v1/producao/detalhes?lote=${limite}`, {
       method: 'POST',
       headers: { Authorization: pb.authStore.token },
     })
-    const corpo = (await res.json().catch(() => ({}))) as {
-      error?: string
-    } & Partial<ResultadoDetalhes>
-    if (!res.ok) {
-      throw new Error(corpo.error || 'Não foi possível buscar os detalhes das ordens.')
-    }
-    return corpo as ResultadoDetalhes
+    if (!res.ok) throw await erro(res, 'Não foi possível buscar os detalhes das ordens.')
+    return (await res.json()) as ResultadoDetalhes
+  },
+
+  // ---------- CRUD das OP do Rota ----------
+
+  async criar(
+    dados: DadosNovaOrdem,
+  ): Promise<{
+    ordem: { id: string; numero: string; prev_inicio: string; prev_fim: string; dias: number }
+  }> {
+    const res = await fetch(`${baseUrl}/backend/v1/producao/ordem`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
+      body: JSON.stringify(dados),
+    })
+    if (!res.ok) throw await erro(res, 'Não foi possível criar a ordem de produção.')
+    return res.json()
+  },
+
+  async editar(id: string, dados: Partial<DadosNovaOrdem> & { status?: string }): Promise<void> {
+    const res = await fetch(`${baseUrl}/backend/v1/producao/ordem/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
+      body: JSON.stringify(dados),
+    })
+    if (!res.ok) throw await erro(res, 'Não foi possível salvar a ordem de produção.')
+  },
+
+  async apagar(id: string): Promise<void> {
+    const res = await fetch(`${baseUrl}/backend/v1/producao/ordem/${id}`, {
+      method: 'DELETE',
+      headers: { Authorization: pb.authStore.token },
+    })
+    if (!res.ok) throw await erro(res, 'Não foi possível apagar a ordem de produção.')
   },
 }
 
@@ -163,9 +211,7 @@ export const GRUPO_OP: Record<GrupoOp, { label: string; curto: string }> = {
 
 /**
  * Quão velho é o dado, em português curto.
- * A régua vem da frequência real do cron (4x ao dia, de 4 em 4 horas):
- * até 5 h é normal; passou disso, a verificação automática provavelmente
- * falhou ou o horário caiu num intervalo que não rodou.
+ * A régua vem da frequência do cron (4x ao dia): até 5 h é normal.
  */
 export function idadeDoDado(min: number | null): { texto: string; alerta: boolean } {
   if (min === null || min === undefined) return { texto: 'nunca sincronizado', alerta: true }
@@ -188,11 +234,8 @@ export function dataBr(iso: string): string {
 
 /**
  * Limpa a observação crua do Bling para exibição.
- *
- * O padrão da Perferro é "CLIENTE: NOME" seguido de "N° DE SÉRIE: XXX" — isso
- * já é mostrado nos campos próprios (cliente), então repetir na observação só
- * gasta linha. O que sobra é a informação de verdade ("boca reduzida",
- * "Exaustor 60cm") e é isso que aparece.
+ * O padrão da Perferro é "CLIENTE: NOME" + "N° DE SÉRIE: XXX", que já aparecem
+ * nos campos próprios. O que sobra é a informação real.
  */
 export function observacaoUtil(obs: string): string {
   if (!obs) return ''
@@ -208,4 +251,10 @@ export function observacaoUtil(obs: string): string {
     restantes.push(l)
   }
   return restantes.join(' · ').trim()
+}
+
+/** "2,4 dias" — com vírgula decimal, que é como se lê em português. */
+export function diasTexto(v: number | null): string {
+  if (v === null || v === undefined) return '—'
+  return v.toFixed(1).replace('.', ',')
 }
