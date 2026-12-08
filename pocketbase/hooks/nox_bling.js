@@ -126,6 +126,9 @@ routerAdd('GET', '/backend/v1/nox/diagnostico', (e) => {
       recurso: 'estrutura_produto',
       caminho: idProdutoExemplo ? '/produtos/estruturas/' + idProdutoExemplo : '',
     },
+    // Notas de entrada (compra) — o dono pediu explicitamente.
+    { recurso: 'notas_entrada', caminho: '/notas/entradas?pagina=1&limite=5' },
+    { recurso: 'notas_entrada_alt', caminho: '/nfe/recebidas?pagina=1&limite=5' },
   ]
 
   const respostas = []
