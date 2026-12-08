@@ -129,13 +129,23 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
         }
       }
       if (!p) {
+        // 429 / erro de rede NAO significa "nao existe". Chamar 429 de ausencia
+        // foi o defeito que este teste pegou: a resposta dizia "produto nao
+        // encontrado" quando o Bling so estava recusando ritmo.
+        const st1 = busca.status
+        const st2 = emLote.status
+        const falhaDeRitmo =
+          st1 === 429 || st2 === 429 || st1 === 0 || st2 === 0 || st1 >= 500 || st2 >= 500
         return e.json(200, {
           ok: false,
-          motivo: 'Produto nao encontrado no Bling para esse id.',
+          motivo: falhaDeRitmo
+            ? 'O Bling recusou a consulta agora (429/limite de ritmo ou falha de rede). Nao quer dizer que o produto nao exista: repita em alguns segundos.'
+            : 'Produto nao encontrado no Bling para esse id.',
           busca: 'id=' + idPedido,
           id_consultado: idPedido,
-          status_busca: busca.status,
-          status_busca_lote: emLote.status,
+          status_busca: st1,
+          status_busca_lote: st2,
+          falha_de_ritmo: falhaDeRitmo,
           dica: 'Use o id de alvo.id ou componentes[].produto_id de uma consulta por nome (modo produto).',
         })
       }
@@ -177,14 +187,19 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
   }
 
   if (!achados.length) {
+    const stBusca = busca.status
+    const ritmo = stBusca === 429 || stBusca === 0 || stBusca >= 500
     return e.json(200, {
       ok: false,
-      motivo: idPedido
-        ? 'O Bling nao devolveu o produto desse id.'
-        : 'Nenhum produto com esse nome. Atencao: ?nome= so casa com o INICIO do nome — mande o nome completo.',
+      motivo: ritmo
+        ? 'O Bling recusou a consulta agora (429/limite de ritmo ou falha de rede). Nao quer dizer que o produto nao exista: repita em alguns segundos.'
+        : idPedido
+          ? 'O Bling nao devolveu o produto desse id.'
+          : 'Nenhum produto com esse nome. Atencao: ?nome= so casa com o INICIO do nome — mande o nome completo.',
       busca: idPedido ? 'id=' + idPedido : nomeBusca,
       id_consultado: idPedido || null,
-      status_busca: busca.status,
+      status_busca: stBusca,
+      falha_de_ritmo: ritmo,
       dica: 'Use modo=lista para ver todos os produtos que tem composicao.',
     })
   }
