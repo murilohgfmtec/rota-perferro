@@ -691,9 +691,35 @@ routerAdd(
         inspecao: 'Visita técnica',
         peca: 'Serviço',
       }
-      const hora =
-        tipoFila === 'preventiva' ? '08:00' : tipoFila === 'corretiva' ? '13:00' : '09:00'
-
+      // HORÁRIO: a corretiva ocupa meio dia. Duas no mesmo dia precisam pegar
+      // horários diferentes — no teste de 08/12 as duas caíram às 13:00, o que
+      // na prática é o mesmo compromisso duas vezes. Aqui o horário é o
+      // primeiro período LIVRE do dia (manhã 08:00, tarde 13:00).
+      let hora = '08:00'
+      if (tipoFila === 'corretiva' || tipoFila === 'inspecao') {
+        let manhaOcupada = false
+        let tardeOcupada = false
+        try {
+          const noDia = $app.findRecordsByFilter(
+            'service_orders',
+            'scheduled_date = {:d} && status != {:c}',
+            '',
+            50,
+            0,
+            { d: escolhido.data, c: 'canceled' },
+          )
+          for (let i3 = 0; i3 < noDia.length; i3++) {
+            const hh = String(noDia[i3].getString('scheduled_time') || '')
+            if (hh && hh < '12:00') manhaOcupada = true
+            if (hh && hh >= '12:00') tardeOcupada = true
+          }
+        } catch (_) {}
+        hora = !manhaOcupada ? '08:00' : !tardeOcupada ? '13:00' : '08:00'
+      } else if (tipoFila === 'preventiva') {
+        hora = '08:00'
+      } else {
+        hora = '09:00'
+      }
       os.set('order_number', numeroOs)
       os.set('title', (rotulo[tipoFila] || 'Serviço') + ' — ' + descricaoNeg)
       if (clienteId) os.set('client_id', clienteId)
