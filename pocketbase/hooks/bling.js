@@ -2523,10 +2523,6 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
         possoRenovar = false
       }
     }
-    if (possoRenovar) {
-      cfgToken.set('renovando_desde', new Date().toISOString())
-      $app.save(cfgToken)
-    }
   } catch (_) {
     // Sem a coleção, não trava: melhor tentar renovar do que parar de funcionar.
     possoRenovar = true
@@ -2548,6 +2544,29 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
    * mais queimado por rotina.
    */
   if (vencendo && temRefresh && possoRenovar) {
+    /**
+     * A TRAVA É ADQUIRIDA AQUI DENTRO — corrigido em 08/12/2026.
+     *
+     * DEFEITO QUE EU MESMO INTRODUZI HOJE: a trava era adquirida SEMPRE que a
+     * sincronização rodava, lá em cima, mesmo quando não havia nada a renovar.
+     * Enquanto a condição era `vencendo || temRefresh` isso não aparecia,
+     * porque com refresh a renovação sempre acontecia e a trava era liberada
+     * logo em seguida.
+     *
+     * Ao mudar para "só renova quando está vencendo", a sincronização passou a
+     * PEGAR a trava e sair sem renovar — e sem liberar. Resultado observado no
+     * preview: `renovando_desde` ficou gravado às 14:25 com nenhuma renovação
+     * em curso, e as outras rotinas passaram a ser bloqueadas por 2 minutos a
+     * cada sincronização, para sempre. Era a cura matando o paciente.
+     *
+     * Agora a trava só é adquirida no exato momento de renovar.
+     */
+    if (possoRenovar) {
+      try {
+        cfgToken.set('renovando_desde', new Date().toISOString())
+        $app.save(cfgToken)
+      } catch (_) {}
+    }
     let refresh = ''
     try {
       const brutoR = cfgToken.getString('refresh_token_cifrado') || ''
