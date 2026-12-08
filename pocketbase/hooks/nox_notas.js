@@ -1,26 +1,26 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 /**
- * NOTAS DE ENTRADA (compras) PARA O NOX — 08/12/2026, v3.
+ * NOTAS DE ENTRADA E COMPRAS PARA O NOX — 08/12/2026, v3.
  *
  * DEFEITOS QUE EU MESMO INTRODUZI NA v1 (achados pelo Nox na validacao):
  *
  * 1) MISTURA DE ENTRADA COM SAIDA. A v1 chamava /nfe e chamava aquilo de
  *    "notas de entrada". Mas /nfe NAO aceita filtro de tipo nem de data — so
  *    `pagina` e `limite` (conferido no openapi). Cada nota tem `tipo`:
- *    0 = Entrada, 1 = Saida. MEDIDO HOJE: 608 notas lidas, 608 SAIDA, ZERO
- *    entrada. Ou seja: nao existe nota de entrada nessa conta, e a v1 entregava
- *    venda dizendo que era compra. Para o Nox isso e veneno.
+ *    0 = Entrada, 1 = Saida. MEDIDO: 608 notas lidas, 608 SAIDA, ZERO entrada.
+ *    Nao existe nota de entrada nesta conta; a v1 entregava venda dizendo que
+ *    era compra.
  *
  * 2) CAMPOS ERRADOS NA LISTAGEM. `serie` e `valorNota` so existem no DETALHE
  *    (NotasFiscaisDadosGetDTO). A listagem (NotasFiscaisDadosBaseDTO) tem
  *    id, tipo, situacao, numero, dataEmissao, dataOperacao, chaveAcesso,
- *    contato, naturezaOperacao, loja. Eu lia n.serie/n.valorNota na lista ->
- *    vinha null e 0; e `data` nao existe, o campo e `dataEmissao`.
+ *    contato, naturezaOperacao, loja. O campo de data e `dataEmissao`, NAO
+ *    `data`. Eu lia os de detalhe na lista -> null e 0.
  *
- * AGORA: separa entrada x saida pelo campo tipo, usa dataEmissao, le valor no
- * detalhe so quando pedido, E sonda /pedidos/compras — porque compra nesta
- * conta acontece por pedido de compra, nao por nota de entrada.
+ * 3) A COMPRA VIVE EM /pedidos/compras, e nao em nota de entrada. Medido: 36
+ *    pedidos de compra. O fornecedor ali vem so com `id`
+ *    (PedidosComprasFornecedorDTO), entao resolvo o nome em /contatos.
  *
  * NADA E GRAVADO. Somente leitura.
  */
@@ -77,7 +77,7 @@ routerAdd('GET', '/backend/v1/nox/notas', (e) => {
   let lidas = 0
   let statusUltimo = 0
 
-  // ---- FONTE 1: /nfe, separando por tipo ----
+  // ---- FONTE 1: /nfe, separando por tipo (0 entrada, 1 saida) ----
   for (let p = 1; p <= paginas; p++) {
     const r = chamar('/nfe?pagina=' + p + '&limite=100')
     statusUltimo = r.status
@@ -108,27 +108,57 @@ routerAdd('GET', '/backend/v1/nox/notas', (e) => {
     if (arr.length < 100) break
   }
 
-  // ---- FONTE 2: /pedidos/compras (a compra desta conta vive aqui) ----
+  // ---- FONTE 2: /pedidos/compras - a compra desta conta vive aqui ----
   const compras = []
   let statusCompras = 0
   const pc = chamar('/pedidos/compras?pagina=1&limite=100')
   statusCompras = pc.status
   if (pc.status >= 200 && pc.status < 300) {
     const arr = pc.corpo && Array.isArray(pc.corpo.data) ? pc.corpo.data : []
+    const idsForn = []
     for (let i = 0; i < arr.length; i++) {
       const c = arr[i] || {}
+      const fid = (c.fornecedor && c.fornecedor.id) || null
+      if (fid) idsForn.push(fid)
       compras.push({
         id: c.id,
         numero: c.numero || '',
-        data: String(c.data || c.dataEmissao || ''),
-        fornecedor: (c.fornecedor && c.fornecedor.nome) || (c.contato && c.contato.nome) || '',
+        data: String(c.data || ''),
+        data_prevista: String(c.dataPrevista || ''),
+        fornecedor_id: fid,
         total: c.total,
+        total_produtos: c.totalProdutos,
         situacao: c.situacao && c.situacao.valor !== undefined ? c.situacao.valor : c.situacao,
       })
     }
+
+    // O fornecedor vem so com id; resolver o nome em /contatos.
+    if (idsForn.length) {
+      esperar()
+      const unicos = []
+      for (let i = 0; i < idsForn.length; i++) {
+        if (unicos.indexOf(idsForn[i]) < 0) unicos.push(idsForn[i])
+      }
+      let urlC = '/contatos?limite=100&idsContatos%5B%5D='
+      for (let i = 0; i < unicos.length && i < 50; i++) {
+        urlC = urlC + (i === 0 ? '' : '&idsContatos%5B%5D=') + unicos[i]
+      }
+      const rc = chamar(urlC)
+      const nomes = {}
+      if (rc.status >= 200 && rc.status < 300 && rc.corpo && Array.isArray(rc.corpo.data)) {
+        for (let i = 0; i < rc.corpo.data.length; i++) {
+          nomes[String(rc.corpo.data[i].id)] = rc.corpo.data[i].nome || ''
+        }
+      }
+      for (let i = 0; i < compras.length; i++) {
+        const nm = nomes[String(compras[i].fornecedor_id)]
+        compras[i].fornecedor = nm || ''
+        compras[i].fornecedor_resolvido = !!nm
+      }
+    }
   }
 
-  // ---- Detalhe opcional: so ali existe valorNota e serie ----
+  // ---- Detalhe opcional das notas de entrada: so ali existe valorNota ----
   if (lerDetalhe && entradas.length) {
     const alvo = entradas.slice(0, 20)
     for (let i = 0; i < alvo.length; i++) {
@@ -150,7 +180,7 @@ routerAdd('GET', '/backend/v1/nox/notas', (e) => {
       notas: '/nfe',
       compras: '/pedidos/compras',
       aviso:
-        '/nfe NAO aceita filtro de tipo nem de data (so pagina e limite). A separacao entrada x saida e pelo campo tipo. Nesta conta, das notas lidas, TODAS sao saida: compra nao entra por nota fiscal, e sim por pedido de compra.',
+        '/nfe NAO aceita filtro de tipo nem de data (so pagina e limite): a separacao entrada x saida e pelo campo tipo. Nesta conta, das notas lidas, TODAS sao saida — compra nao entra por nota fiscal aqui, e sim por pedido de compra.',
     },
     entrada: {
       total: entradas.length,
@@ -163,13 +193,14 @@ routerAdd('GET', '/backend/v1/nox/notas', (e) => {
       total: compras.length,
       pedidos: compras,
       aviso:
-        'Pedido de compra e a intencao de compra; a entrada real no estoque depende de lancamento.',
+        'Pedido de compra e a intencao de compra. A entrada REAL no estoque so acontece com lancamento (POST /nfe/{id}/lancar-estoque). Nao confunda pedido com saldo.',
     },
     campos: {
       na_listagem: ['id', 'tipo', 'situacao', 'numero', 'dataEmissao', 'chaveAcesso', 'contato'],
       so_no_detalhe: ['serie', 'valorNota', 'itens', 'parcelas'],
       detalhe_lido: lerDetalhe,
-      atencao: 'o campo de data e dataEmissao, NAO "data". serie e valorNota nao vem na listagem.',
+      atencao:
+        'o campo de data da nota e dataEmissao, NAO "data". serie e valorNota nao vem na listagem. No pedido de compra o fornecedor vem so com id.',
     },
     quantidade_lida: entradas.length,
     caminho_que_funcionou: 'nfe',
