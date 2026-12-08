@@ -17,6 +17,18 @@
  * componente, sem nome. Sem resolver os nomes a resposta nao serve para o dono
  * decidir nada — entao esta rota busca os nomes em lote.
  *
+ * QUARTO DETALHE (08/12/2026, pedido do Nox): buscar por nome e ambiguo porque
+ * o Bling devolve as variantes — "CP840" vinha com CP840Z (15994159055) no
+ * lugar do CP840 (15994159054). Agora aceita ?id=<id do produto no Bling>, o
+ * mesmo id que ja vem em alvo.id e componentes[].produto_id, e o id tem
+ * PRECEDENCIA sobre o nome: vai direto em /produtos/estruturas/{id}.
+ *
+ * NAO ESPERA NO HOOK: as pausas de 400 ms que existiam aqui foram removidas.
+ * O JSVM roda os hooks numa thread so — laco de espera congela o SISTEMA
+ * inteiro (runbook de 08/12/2026). As chamadas sao sequenciais e o tempo de
+ * rede ja as espaca; se o Bling responder 429 a resposta diz isso em
+ * status_estrutura, nunca lista vazia silenciosa.
+ *
  * SOMENTE LEITURA.
  */
 routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
@@ -46,6 +58,9 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
   const q = e.request.url.query()
   const nomeBusca = String(q.get('nome') || 'CLIMATIZADOR EVAPORATIVO CP1400')
   const modo = String(q.get('modo') || 'produto')
+  // ID DO PRODUTO: precedencia sobre o nome. ?id= e o id do Bling (alvo.id).
+  // ?produto_id= e aceito como sinonimo.
+  const idPedido = String(q.get('id') || q.get('produto_id') || '').trim()
 
   const chamar = function (caminho) {
     try {
@@ -60,11 +75,6 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
     } catch (err) {
       return { status: 0, corpo: null, erro: String(err) }
     }
-  }
-
-  const esperar = function () {
-    const pausa = Date.now() + 400
-    while (Date.now() < pausa) {}
   }
 
   // MODO lista: quais produtos TEM composicao. ?tipo=E e o filtro certo.
@@ -91,11 +101,52 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
     })
   }
 
-  // MODO produto: achar pelo nome (prefixo) e ler a estrutura.
-  const busca = chamar('/produtos?nome=' + encodeURIComponent(nomeBusca) + '&limite=10')
-  const lista = busca.corpo && Array.isArray(busca.corpo.data) ? busca.corpo.data : []
-
+  // MODO produto: com ?id= le direto pelo id; sem id, busca pelo nome (prefixo).
+  let busca = null
+  let lista = []
   const achados = []
+  let alvo = null
+  let origemBusca = ''
+
+  if (idPedido) {
+    // Duas tentativas de proposito: /produtos/{id} e o caminho canonico, e o
+    // filtro em lote ?idsProdutos[]= ja e usado nesta rota para resolver nome.
+    // Se um deles nao existir na conta, o outro responde — e a resposta diz
+    // qual foi usado. So declaro "nao encontrado" quando os DOIS falham.
+    busca = chamar('/produtos/' + encodeURIComponent(idPedido))
+    let p = busca.corpo && busca.corpo.data ? busca.corpo.data : null
+    let origem = 'produtos/{id}'
+    if (!p || !p.id) {
+      const emLote = chamar(
+        '/produtos?limite=100&idsProdutos%5B%5D=' + encodeURIComponent(idPedido),
+      )
+      const listaEmLote = emLote.corpo && Array.isArray(emLote.corpo.data) ? emLote.corpo.data : []
+      for (let i = 0; i < listaEmLote.length; i++) {
+        if (String(listaEmLote[i].id) === String(idPedido)) {
+          p = listaEmLote[i]
+          origem = 'produtos?idsProdutos[]='
+          break
+        }
+      }
+      if (!p) {
+        return e.json(200, {
+          ok: false,
+          motivo: 'Produto nao encontrado no Bling para esse id.',
+          busca: 'id=' + idPedido,
+          id_consultado: idPedido,
+          status_busca: busca.status,
+          status_busca_lote: emLote.status,
+          dica: 'Use o id de alvo.id ou componentes[].produto_id de uma consulta por nome (modo produto).',
+        })
+      }
+    }
+    origemBusca = origem
+    lista = [p]
+  } else {
+    busca = chamar('/produtos?nome=' + encodeURIComponent(nomeBusca) + '&limite=10')
+    lista = busca.corpo && Array.isArray(busca.corpo.data) ? busca.corpo.data : []
+  }
+
   for (let i = 0; i < lista.length; i++) {
     const p = lista[i] || {}
     // tipo = S Servico | P Produto | N Servico 06/21/22 (NAO e lancamentoEstoque)
@@ -128,28 +179,39 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
   if (!achados.length) {
     return e.json(200, {
       ok: false,
-      motivo:
-        'Nenhum produto com esse nome. Atencao: ?nome= so casa com o INICIO do nome — mande o nome completo.',
-      busca: nomeBusca,
+      motivo: idPedido
+        ? 'O Bling nao devolveu o produto desse id.'
+        : 'Nenhum produto com esse nome. Atencao: ?nome= so casa com o INICIO do nome — mande o nome completo.',
+      busca: idPedido ? 'id=' + idPedido : nomeBusca,
+      id_consultado: idPedido || null,
       status_busca: busca.status,
       dica: 'Use modo=lista para ver todos os produtos que tem composicao.',
     })
   }
 
-  let alvo = achados[0]
-  const termo = nomeBusca.toUpperCase()
-  for (let i = 0; i < achados.length; i++) {
-    if (
-      String(achados[i].nome || '')
-        .toUpperCase()
-        .indexOf(termo) >= 0
-    ) {
-      alvo = achados[i]
-      break
+  alvo = achados[0]
+  if (!idPedido) {
+    // Melhor candidato: nome que TERMINA no termo vence o que tem sufixo
+    // depois dele ("... CP840" vence "... CP840Z") e o nome mais curto
+    // desempata. Antes bastava conter o termo, e vinha a variante errada.
+    const termo = nomeBusca.toUpperCase()
+    let melhorNota = -1
+    for (let i = 0; i < achados.length; i++) {
+      const nomeAlvo = String(achados[i].nome || '').toUpperCase()
+      let nota = 0
+      if (nomeAlvo === termo) nota = 3
+      else if (nomeAlvo.slice(-termo.length) === termo) nota = 2
+      else if (nomeAlvo.indexOf(termo) >= 0) nota = 1
+      if (
+        nota > melhorNota ||
+        (nota === melhorNota && nomeAlvo.length < String(alvo.nome || '').length)
+      ) {
+        melhorNota = nota
+        alvo = achados[i]
+      }
     }
   }
 
-  esperar()
   const est = chamar('/produtos/estruturas/' + alvo.id)
   const brutos =
     est.status >= 200 && est.status < 300 && est.corpo && est.corpo.data
@@ -166,7 +228,6 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
   const nomes = {}
   const codigos = {}
   if (ids.length) {
-    esperar()
     let urlIds = '/produtos?limite=100&idsProdutos%5B%5D='
     for (let i = 0; i < ids.length; i++) {
       urlIds = urlIds + (i === 0 ? '' : '&idsProdutos%5B%5D=') + ids[i]
@@ -195,7 +256,9 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
   return e.json(200, {
     ok: est.status >= 200 && est.status < 300,
     status_estrutura: est.status,
-    busca: nomeBusca,
+    busca: idPedido ? 'id=' + idPedido : nomeBusca,
+    id_consultado: idPedido || null,
+    origem_busca: origemBusca,
     achados: achados,
     alvo: { id: alvo.id, nome: alvo.nome, formato: alvo.formato },
     tem_composicao: comps.length > 0,
