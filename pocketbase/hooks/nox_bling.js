@@ -208,7 +208,6 @@ routerAdd('GET', '/backend/v1/nox/diagnostico', (e) => {
       estoque: funcionam.indexOf('estoques_saldos') >= 0 || funcionam.indexOf('estoques') >= 0,
       ordens_de_producao: funcionam.indexOf('ordens_producao') >= 0,
       pedidos_de_venda: funcionam.indexOf('pedidos_venda') >= 0,
-      estrutura_de_produto: funcionam.indexOf('estruturas_produto') >= 0,
       notas_de_entrada: funcionam.indexOf('nfe') >= 0,
       composicao_por_produto: funcionam.indexOf('estrutura_produto') >= 0,
     },
