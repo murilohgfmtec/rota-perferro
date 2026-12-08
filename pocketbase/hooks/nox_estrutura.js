@@ -21,13 +21,17 @@
  * o Bling devolve as variantes — "CP840" vinha com CP840Z (15994159055) no
  * lugar do CP840 (15994159054). Agora aceita ?id=<id do produto no Bling>, o
  * mesmo id que ja vem em alvo.id e componentes[].produto_id, e o id tem
- * PRECEDENCIA sobre o nome: vai direto em /produtos/estruturas/{id}.
+ * PRECEDENCIA sobre o nome: com id, NAO se busca por nome.
  *
  * NAO ESPERA NO HOOK: as pausas de 400 ms que existiam aqui foram removidas.
  * O JSVM roda os hooks numa thread so — laco de espera congela o SISTEMA
- * inteiro (runbook de 08/12/2026). As chamadas sao sequenciais e o tempo de
- * rede ja as espaca; se o Bling responder 429 a resposta diz isso em
- * status_estrutura, nunca lista vazia silenciosa.
+ * inteiro (runbook de 08/12/2026). Pelo mesmo motivo a consulta por id faz UMA
+ * chamada ao Bling (o limite e 3 req/s na conta inteira; duas chamadas por
+ * requisicao faziam a proxima vir 429).
+ *
+ * 429 NAO E "NAO EXISTE": quando o Bling recusa ritmo, a resposta traz
+ * falha_de_ritmo=true e o motivo diz isso. Dizer ausencia nesse caso faria o
+ * Nox abandonar um modelo que existe.
  *
  * SOMENTE LEITURA.
  */
@@ -109,20 +113,19 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
   let origemBusca = ''
 
   if (idPedido) {
-    // Duas tentativas de proposito: /produtos/{id} e o caminho canonico, e o
-    // filtro em lote ?idsProdutos[]= ja e usado nesta rota para resolver nome.
-    // Se um deles nao existir na conta, o outro responde — e a resposta diz
-    // qual foi usado. So declaro "nao encontrado" quando os DOIS falham.
-    // UMA chamada so por padrao. A segunda tentativa (filtro em lote) existe,
-    // mas o Nox precisa pedir: sem isso, cada consulta errada consumia 2 das 3
-    // requisicoes por segundo do Bling e a seguinte vinha 429.
+    // ID TEM PRECEDENCIA: quando vem id, NAO se busca por nome. Uma chamada so.
+    // A segunda tentativa por ?idsProdutos[]= fica atras de &dupla=1: cada
+    // consulta extra consome o ritmo do Bling (3 req/s na conta inteira).
     busca = chamar('/produtos/' + encodeURIComponent(idPedido))
     let p = busca.corpo && busca.corpo.data ? busca.corpo.data : null
     let origem = 'produtos/{id}'
-    if ((!p || !p.id) && q.get('dupla') === '1') {
+    let statusLote = null
+
+    if ((!p || !p.id) && String(q.get('dupla') || '') === '1') {
       const emLote = chamar(
         '/produtos?limite=100&idsProdutos%5B%5D=' + encodeURIComponent(idPedido),
       )
+      statusLote = emLote.status
       const listaEmLote = emLote.corpo && Array.isArray(emLote.corpo.data) ? emLote.corpo.data : []
       for (let i = 0; i < listaEmLote.length; i++) {
         if (String(listaEmLote[i].id) === String(idPedido)) {
@@ -131,28 +134,34 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
           break
         }
       }
-      if (!p) {
-        // 429 / erro de rede NAO significa "nao existe". Chamar 429 de ausencia
-        // foi o defeito que este teste pegou: a resposta dizia "produto nao
-        // encontrado" quando o Bling so estava recusando ritmo.
-        const st1 = busca.status
-        const st2 = emLote.status
-        const falhaDeRitmo =
-          st1 === 429 || st2 === 429 || st1 === 0 || st2 === 0 || st1 >= 500 || st2 >= 500
-        return e.json(200, {
-          ok: false,
-          motivo: falhaDeRitmo
-            ? 'O Bling recusou a consulta agora (429/limite de ritmo ou falha de rede). Nao quer dizer que o produto nao exista: repita em alguns segundos.'
-            : 'Produto nao encontrado no Bling para esse id.',
-          busca: 'id=' + idPedido,
-          id_consultado: idPedido,
-          status_busca: st1,
-          status_busca_lote: st2,
-          falha_de_ritmo: falhaDeRitmo,
-          dica: 'Use o id de alvo.id ou componentes[].produto_id de uma consulta por nome (modo produto).',
-        })
-      }
     }
+
+    if (!p || !p.id) {
+      // 429 / rede NAO significam "nao existe". Dizer ausencia quando o Bling
+      // so recusou ritmo faria o Nox abandonar um modelo que existe.
+      const st1 = busca.status
+      const st2 = statusLote
+      const ritmo =
+        st1 === 429 ||
+        st1 === 0 ||
+        st1 >= 500 ||
+        st2 === 429 ||
+        st2 === 0 ||
+        (st2 !== null && st2 >= 500)
+      return e.json(200, {
+        ok: false,
+        motivo: ritmo
+          ? 'O Bling recusou a consulta agora (429/limite de ritmo ou falha de rede). Nao quer dizer que o produto nao exista: repita em alguns segundos.'
+          : 'Produto nao encontrado no Bling para esse id.',
+        busca: 'id=' + idPedido,
+        id_consultado: idPedido,
+        status_busca: st1,
+        status_busca_lote: st2,
+        falha_de_ritmo: ritmo,
+        dica: 'Use o id de alvo.id ou componentes[].produto_id de uma consulta por nome (modo produto).',
+      })
+    }
+
     origemBusca = origem
     lista = [p]
   } else {
@@ -271,9 +280,20 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
     })
   }
 
+  const estruturaOk = est.status >= 200 && est.status < 300
+  const estRitmo = est.status === 429 || est.status === 0 || est.status >= 500
+
   return e.json(200, {
-    ok: est.status >= 200 && est.status < 300,
+    ok: estruturaOk,
     status_estrutura: est.status,
+    falha_de_ritmo: estRitmo,
+    motivo: estruturaOk
+      ? ''
+      : estRitmo
+        ? 'O Bling recusou a leitura da estrutura agora (429/limite de ritmo ou falha de rede). Repita em alguns segundos — nao quer dizer que o produto nao tenha composicao.'
+        : est.status === 404
+          ? 'O Bling respondeu 404 na estrutura deste produto: pode nao ter composicao cadastrada, ou o endpoint recusou. Confirmar com o id certo antes de concluir.'
+          : 'A leitura da estrutura falhou; ver erro_estrutura e status_estrutura.',
     busca: idPedido ? 'id=' + idPedido : nomeBusca,
     id_consultado: idPedido || null,
     origem_busca: origemBusca,
