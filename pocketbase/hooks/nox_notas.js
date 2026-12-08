@@ -56,14 +56,16 @@ routerAdd('GET', '/backend/v1/nox/notas', (e) => {
    * chute, testo todos e reporto.
    */
   const candidatos = [
+    { nome: 'nfe', url: '/nfe?pagina=1&limite=5' },
     {
-      nome: 'notas_fiscais_entrada',
-      url: '/notas-fiscais?tipo=0&dataInicial=' + de + '&dataFinal=' + ate + '&limite=5',
+      nome: 'nfe_todas',
+      url: '/nfe?dataInicial=' + de + '&dataFinal=' + ate + '&pagina=1&limite=5',
     },
-    { nome: 'notas_entradas', url: '/notas/entradas?pagina=1&limite=5' },
-    { nome: 'nfe_entradas', url: '/nfe/entradas?pagina=1&limite=5' },
-    { nome: 'notas_fiscais', url: '/notas-fiscais?pagina=1&limite=5' },
-    { nome: 'pedidos_compra', url: '/pedidos/compras?pagina=1&limite=5' },
+    { nome: 'pedidos_compras', url: '/pedidos/compras?pagina=1&limite=5' },
+    {
+      nome: 'pedidos_compras_periodo',
+      url: '/pedidos/compras?dataInicial=' + de + '&dataFinal=' + ate + '&pagina=1&limite=5',
+    },
   ]
 
   const resultados = []
