@@ -1,67 +1,54 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 /**
- * GATILHO AUTOMÁTICO DO FLUXO COMERCIAL (08/12/2026).
+ * GATILHO AUTOMÁTICO: VENDA → PRODUÇÃO/AGENDA (08/12/2026 · v2).
  *
- * PEDIDO DO DONO: "Ao entrar em venda finalizada, se for instalação, precisa
- * abrir uma OP dentro do rota para fabricação desse equipamento, com as
- * informações contidas na negociação. E abrir uma OS para instalação desse
- * equipamento considerando 4 dias para fabricar 1 equipamento, e respeitando as
- * filas de OS ... Essas ordens de produção também precisam seguir a fila de OP"
+ * PEDIDO DO DONO, completo:
+ *  - instalação → OP de fabricação + OS de instalação (com feriados, fila de OP
+ *    e regra de reserva do dia seguinte);
+ *  - "Para negociações de serviço, ou seja apenas de OS, quando ela entra para
+ *    venda realizada, precisa também criar a OS de serviço, seguindo suas
+ *    informações e seu tipo (preventiva, corretiva, visita)."
  *
- * POR QUE AQUI E NÃO SÓ NA TELA
- * A tela do funil move a negociação pela rota `/crm/negociacoes/{id}/mover`, e
- * o assistente comercial também move (por ferramenta). Se a automação morasse
- * na tela, o assistente venderia sem gerar OP nem OS — e a instalação
- * simplesmente não existiria na agenda. Aqui vale para os dois caminhos.
+ * CAPACIDADE DA AGENDA, por técnico e por dia (dia = 2 meios-dias):
+ *   instalação → toma o dia e RESERVA o seguinte
+ *   preventiva → dia todo (1 por dia)
+ *   corretiva  → meio dia (cabem 2 no mesmo dia)
+ *   inspeção   → meio dia (visita é curta, mesma measure da corretiva)
  *
- * POR QUE `onRecordAfterUpdateSuccess`
- * É depois do commit: se a criação da OP falhar, a mudança de etapa não é
- * desfeita (ela já aconteceu e é legítima), e o erro fica no log em vez de
- * derrubar a resposta para o vendedor.
+ * FERIADO: só `nacional` bloqueia. Facultativo (Carnaval, Corpus Christi) é dia
+ * útil — a Perferro atende cliente que está aberto.
  *
- * DUAS ARMADILHAS QUE EU ENCONTREI AQUI (08/12/2026)
- *  1. NÚMERO DA OS: `onRecordCreateRequest` (o hook que gera o sequencial) só
- *     roda quando a criação chega por REQUISIÇÃO HTTP. A OS criada por dentro
- *     deste hook (`$app.save`) passa por fora dele — o campo obrigatório ficava
- *     vazio e a criação caía com "order_number: cannot be blank". Por isso o
- *     número é gerado aqui na mão, com a mesma regra (maior do ano + 1).
- *  2. NADA DE ESPERA: o motor roda os hooks numa thread só; um laço `while` de
- *     espera congela TODAS as requisições do sistema. Aqui só há conta de data
- *     e gravação.
+ * POR QUE O GATILHO FICA NO BANCO
+ * A tela move a negociação pela rota `/crm/negociacoes/{id}/mover`, e o
+ * assistente comercial move por ferramenta. Regra só na tela deixaria o
+ * assistente vender sem gerar nada.
+ *
+ * ARMADILHAS RESPEITADAS (todas já custaram caro neste projeto)
+ *  - `order_number` NÃO é gerado pelo hook de regras quando a OS nasce dentro de
+ *    outro hook (`onRecordCreateRequest` só roda em requisição HTTP) → número
+ *    gerado aqui na mão.
+ *  - nada de laço de espera: o motor é uma thread só.
+ *  - `e.next()` sempre, inclusive no erro.
  */
 onRecordAfterUpdateSuccess((e) => {
   try {
     const neg = e.record
-    const tipo = String(neg.getString('tipo_servico') || '').toLowerCase()
-    const ehInstalacao = tipo === 'instalacao' || tipo === 'instalação'
-
-    if (!ehInstalacao || !neg.getString('client_id')) return
-    if (neg.getString('producao_ordem_id') && neg.getString('os_instalacao_id')) return
     if (neg.getString('status') !== 'ganha') return
+    if (!neg.getString('client_id')) return
 
-    // ---------- o que já existe ----------
-    let ordem = null
-    const ordemId = neg.getString('producao_ordem_id')
-    if (ordemId) {
-      try {
-        ordem = $app.findRecordById('producao_ordens', ordemId)
-      } catch (_) {
-        ordem = null
-      }
-    }
-    let os = null
-    const osId = neg.getString('os_instalacao_id')
-    if (osId) {
-      try {
-        os = $app.findRecordById('service_orders', osId)
-      } catch (_) {
-        os = null
-      }
-    }
-    if (ordem && os) return
+    const tipoCru = String(neg.getString('tipo_servico') || '').toLowerCase()
+    const ehInstalacao = tipoCru === 'instalacao' || tipoCru === 'instalação'
+    // "apenas de OS": preventiva, corretiva, laudo e peça.
+    const ehServico = !ehInstalacao
 
-    // ---------- datas em texto ISO (comparar texto ordena como data) ----------
+    if (ehInstalacao) {
+      if (neg.getString('producao_ordem_id') && neg.getString('os_instalacao_id')) return
+    } else if (neg.getString('os_id')) {
+      return
+    }
+
+    // ---------- datas ----------
     const isoDe = function (ms) {
       const d = new Date(ms)
       return (
@@ -79,13 +66,32 @@ onRecordAfterUpdateSuccess((e) => {
       if (p.length !== 3) return NaN
       return Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2]))
     }
+
+    // ---------- feriados nacionais ----------
+    const feriados = {}
+    try {
+      const regs = $app.findRecordsByFilter('feriados', 'id != ""', 'data', 2000, 0)
+      for (let i = 0; i < regs.length; i++) {
+        if (regs[i].getString('tipo') !== 'nacional') continue
+        feriados[regs[i].getString('data')] = true
+      }
+    } catch (_) {}
+
     const ehUtil = function (ms) {
-      const dow = new Date(ms).getUTCDay()
-      return dow !== 0 && dow !== 6
+      const d = new Date(ms)
+      const dow = d.getUTCDay()
+      if (dow === 0 || dow === 6) return false
+      return !feriados[isoDe(ms)]
     }
-    const somarUteis = function (isoBase, dias) {
-      let ms = msDe(isoBase)
-      if (isNaN(ms)) ms = Date.now()
+    const proximoUtil = function (iso) {
+      let ms = msDe(iso)
+      if (isNaN(ms)) ms = msDe(isoDe(Date.now()))
+      while (!ehUtil(ms)) ms = ms + 86400000
+      return isoDe(ms)
+    }
+    const somarUteis = function (iso, dias) {
+      let ms = msDe(iso)
+      if (isNaN(ms)) ms = msDe(isoDe(Date.now()))
       let restantes = dias
       while (restantes > 0) {
         ms = ms + 86400000
@@ -93,19 +99,107 @@ onRecordAfterUpdateSuccess((e) => {
       }
       return isoDe(ms)
     }
-    const proximoUtil = function (iso) {
-      let ms = msDe(iso)
-      if (isNaN(ms)) return isoDe(Date.now())
-      while (!ehUtil(ms)) ms = ms + 86400000
-      return isoDe(ms)
+    const hojeIso = isoDe(Date.now())
+
+    // ---------- tipo ----------
+    const tipoFila = ehInstalacao
+      ? 'instalacao'
+      : tipoCru === 'preventiva'
+        ? 'preventiva'
+        : tipoCru === 'corretiva'
+          ? 'corretiva'
+          : tipoCru === 'laudo'
+            ? 'inspecao'
+            : 'peca'
+    const tipoOs = ehInstalacao
+      ? 'installation'
+      : tipoCru === 'preventiva'
+        ? 'preventiva'
+        : tipoCru === 'corretiva'
+          ? 'corrective'
+          : tipoCru === 'laudo'
+            ? 'inspection'
+            : 'preventiva'
+
+    // ---------- ocupação da agenda ----------
+    const ocupacao = {}
+    const bloqueados = {}
+    try {
+      const todas = $app.findRecordsByFilter(
+        'service_orders',
+        'scheduled_date != "" && status != {:c}',
+        '',
+        3000,
+        0,
+        { c: 'canceled' },
+      )
+      for (let i = 0; i < todas.length; i++) {
+        const o = todas[i]
+        const dia = String(o.getString('scheduled_date')).slice(0, 10)
+        if (!dia) continue
+        const tec = o.getString('technician_id') || ''
+        const k = tec + '|' + dia
+        const t = String(o.getString('service_type') || '').toLowerCase()
+        let consome = 1
+        if (t === 'installation' || t === 'instalacao' || t === 'instalação') consome = 2
+        else if (t === 'preventiva' || t === 'preventive') consome = 2
+        ocupacao[k] = Number(ocupacao[k] || 0) + consome
+        if (consome === 2 && (t === 'installation' || t === 'instalacao' || t === 'instalação')) {
+          bloqueados[tec + '|' + somarUteis(dia, 1)] = true
+        }
+      }
+    } catch (_) {}
+
+    const tecnicoId = neg.getString('responsavel_id') || ''
+
+    const acharDia = function (aPartirDe) {
+      let meioDias = 1
+      let reserva = false
+      if (tipoFila === 'instalacao') {
+        meioDias = 2
+        reserva = true
+      } else if (tipoFila === 'preventiva') {
+        meioDias = 2
+      } else if (tipoFila === 'corretiva' || tipoFila === 'inspecao') {
+        meioDias = 1
+      } else {
+        meioDias = 0.5
+      }
+
+      let ms = msDe(aPartirDe)
+      if (isNaN(ms)) ms = msDe(hojeIso)
+
+      for (let tentativa = 0; tentativa < 400; tentativa++) {
+        const dia = isoDe(ms)
+        if (ehUtil(ms)) {
+          const k = tecnicoId + '|' + dia
+          const usado = Number(ocupacao[k] || 0)
+          if (!bloqueados[k] && usado + meioDias <= 2) {
+            if (reserva) {
+              let proxMs = ms + 86400000
+              while (!ehUtil(proxMs)) proxMs = proxMs + 86400000
+              const kp = tecnicoId + '|' + isoDe(proxMs)
+              if (bloqueados[kp] || Number(ocupacao[kp] || 0) > 0) {
+                ms = ms + 86400000
+                continue
+              }
+              ocupacao[k] = usado + meioDias
+              bloqueados[kp] = true
+              return { data: dia, diaReserva: isoDe(proxMs), meioDias: meioDias }
+            }
+            ocupacao[k] = usado + meioDias
+            return { data: dia, diaReserva: '', meioDias: meioDias }
+          }
+        }
+        ms = ms + 86400000
+      }
+      return { data: isoDe(ms), diaReserva: '', meioDias: meioDias }
     }
 
-    const hoje = isoDe(Date.now())
-
-    // ---------- quantidade e modelo, do orçamento ----------
+    // ---------- quantidade e modelo ----------
     let quantidade = 1
     let modelo = ''
-    const descricao = neg.getString('titulo')
+    const descricaoNeg = neg.getString('titulo')
     try {
       const propostas = $app.findRecordsByFilter(
         'crm_propostas',
@@ -134,98 +228,25 @@ onRecordAfterUpdateSuccess((e) => {
       }
     } catch (_) {}
 
-    const dias = quantidade * 4
-
-    // ---------- FILA DE OP: começa onde a última ainda ativa termina ----------
-    let ultimoFim = ''
+    // ---------- equipamentos ----------
+    const equipamentos = []
     try {
-      const bling = $app.findRecordsByFilter('bling_ops', 'fim_real = ""', '', 500, 0)
-      for (let i = 0; i < bling.length; i++) {
-        const pf = bling[i].getString('prev_fim')
-        if (pf && pf > ultimoFim) ultimoFim = pf
-      }
-    } catch (_) {}
-    try {
-      const rota = $app.findRecordsByFilter('producao_ordens', 'fim_real = ""', '', 500, 0)
-      for (let i = 0; i < rota.length; i++) {
-        const st = rota[i].getString('status')
-        if (st === 'cancelada' || st === 'finalizada') continue
-        const pf = rota[i].getString('prev_fim')
-        if (pf && pf > ultimoFim) ultimoFim = pf
+      const regs = $app.findRecordsByFilter(
+        'crm_negociacao_equipamentos',
+        'negociacao_id = {:n}',
+        '',
+        50,
+        0,
+        { n: neg.id },
+      )
+      for (let i = 0; i < regs.length; i++) {
+        const eq = regs[i].getString('equipment_id')
+        if (eq) equipamentos.push(eq)
       }
     } catch (_) {}
 
-    const inicioFabrica = proximoUtil(ultimoFim && ultimoFim > hoje ? ultimoFim : hoje)
-    let msFab = msDe(inicioFabrica)
-    let restantes = dias - 1
-    while (restantes > 0) {
-      msFab = msFab + 86400000
-      if (ehUtil(msFab)) restantes--
-    }
-    const fimFabrica = isoDe(msFab)
-
-    // ---------- cria a OP ----------
-    if (!ordem) {
-      const colP = $app.findCollectionByNameOrId('producao_ordens')
-      ordem = new Record(colP)
-
-      let maior = 0
-      try {
-        const todas = $app.findRecordsByFilter('producao_ordens', 'id != ""', '-id', 1000, 0)
-        for (let i = 0; i < todas.length; i++) {
-          const n = parseInt(String(todas[i].getString('numero')).replace(/\D/g, ''), 10)
-          if (!isNaN(n) && n > maior) maior = n
-        }
-      } catch (_) {}
-
-      ordem.set('numero', 'OP-' + String(maior + 1).padStart(4, '0'))
-      ordem.set('origem', 'rota')
-      ordem.set('status', 'aberta')
-      ordem.set('modelo', modelo)
-      ordem.set('descricao', descricao)
-      ordem.set('observacoes', neg.getString('descricao'))
-      ordem.set('responsavel', neg.getString('responsavel_id'))
-      ordem.set('qtd', quantidade)
-      ordem.set('dias', dias)
-      ordem.set('prev_inicio', inicioFabrica)
-      ordem.set('prev_fim', fimFabrica)
-      ordem.set('criado_por_nome', 'Venda ' + neg.getString('titulo'))
-      ordem.set('negociacao_id', neg.id)
-      ordem.set('client_id', neg.getString('client_id'))
-      ordem.set('origem_ref', 'negociacao:' + neg.id)
-      $app.save(ordem)
-    }
-
-    // ---------- cria a OS de instalação, na fila de OS ----------
-    let dataInstalacao = ''
-    if (!os) {
-      // O dia da instalação é o primeiro dia útil depois do fim da fabricação
-      // com menos de 2 OS. Sábado e domingo ficam de fora.
-      let dia = proximoUtil(fimFabrica)
-      for (let tentativa = 0; tentativa < 60; tentativa++) {
-        let ocupadas = 0
-        try {
-          const noDia = $app.findRecordsByFilter(
-            'service_orders',
-            'scheduled_date = {:d} && status != {:c}',
-            '',
-            10,
-            0,
-            { d: dia, c: 'canceled' },
-          )
-          ocupadas = noDia.length
-        } catch (_) {}
-        if (ocupadas < 2) break
-        dia = somarUteis(dia, 1)
-      }
-      dataInstalacao = dia
-
-      const colOs = $app.findCollectionByNameOrId('service_orders')
-      os = new Record(colOs)
-
-      // Número da OS gerado AQUI — o hook `onRecordCreateRequest` não roda
-      // para gravação feita por dentro de outro hook (ver comentário do topo).
-      let numeroOs = ''
+    // gerador de número da OS (ver comentário do topo)
+    const novoNumeroOs = function () {
       try {
         const prefixoOs = 'OS-' + new Date().getFullYear() + '-'
         let maiorOs = 0
@@ -244,76 +265,226 @@ onRecordAfterUpdateSuccess((e) => {
           )
           if (!isNaN(nOs) && nOs > maiorOs) maiorOs = nOs
         }
-        numeroOs = prefixoOs + String(maiorOs + 1).padStart(4, '0')
+        return prefixoOs + String(maiorOs + 1).padStart(4, '0')
       } catch (_) {
-        numeroOs = 'OS-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-4)
+        return 'OS-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-4)
       }
-
-      os.set('order_number', numeroOs)
-      os.set('title', 'Instalação — ' + (modelo || descricao || neg.getString('titulo')))
-      os.set('client_id', neg.getString('client_id'))
-      os.set('scheduled_date', dia)
-      os.set('scheduled_time', '09:00')
-      os.set('service_type', 'installation')
-      os.set('status', 'open')
-      os.set('priority', 'medium')
-      os.set(
-        'description',
-        'Instalação do equipamento da OP ' +
-          ordem.getString('numero') +
-          '. Venda: ' +
-          neg.getString('titulo') +
-          '.',
-      )
-      os.set('notes', neg.getString('descricao'))
-      os.set('criado_por_nome', 'Venda ' + neg.getString('titulo'))
-      os.set('aguarda_producao', true)
-      $app.save(os)
-
-      ordem.set('os_id', os.id)
-      $app.save(ordem)
     }
 
-    // ---------- liga as pontas ----------
-    neg.set('producao_ordem_id', ordem.id)
-    if (os) neg.set('os_instalacao_id', os.id)
-    neg.set('fluxo_em', new Date().toISOString())
-    $app.save(neg)
+    // =====================================================================
+    // INSTALAÇÃO
+    // =====================================================================
+    if (ehInstalacao) {
+      let ordem = null
+      const ordemId = neg.getString('producao_ordem_id')
+      if (ordemId) {
+        try {
+          ordem = $app.findRecordById('producao_ordens', ordemId)
+        } catch (_) {}
+      }
 
-    // ---------- histórico legível na negociação ----------
-    try {
-      const colI = $app.findCollectionByNameOrId('crm_interacoes')
-      const inter = new Record(colI)
-      inter.set('negociacao_id', neg.id)
-      inter.set('tipo', 'sistema')
-      inter.set(
-        'texto',
-        'Instalação: OP ' +
-          ordem.getString('numero') +
-          ' na fila (' +
-          inicioFabrica +
-          ' a ' +
-          fimFabrica +
-          ')' +
-          (dataInstalacao ? ' · OS de instalação em ' + dataInstalacao : '') +
-          '.',
-      )
-      inter.set('autor_nome', 'Rota')
-      inter.set('quando', new Date().toISOString())
-      $app.save(inter)
-    } catch (_) {}
+      let ultimoFim = ''
+      try {
+        const bling = $app.findRecordsByFilter('bling_ops', 'fim_real = ""', '', 500, 0)
+        for (let i = 0; i < bling.length; i++) {
+          const pf = bling[i].getString('prev_fim')
+          if (pf && pf > ultimoFim) ultimoFim = pf
+        }
+      } catch (_) {}
+      try {
+        const rota = $app.findRecordsByFilter('producao_ordens', 'fim_real = ""', '', 500, 0)
+        for (let i = 0; i < rota.length; i++) {
+          const st = rota[i].getString('status')
+          if (st === 'cancelada' || st === 'finalizada') continue
+          const pf = rota[i].getString('prev_fim')
+          if (pf && pf > ultimoFim) ultimoFim = pf
+        }
+      } catch (_) {}
 
-    $app
-      .logger()
-      .info(
-        'fluxo: venda de instalacao gerou producao',
-        'negociacao',
-        neg.id,
-        'op',
-        ordem.getString('numero'),
-        'os',
-        os ? os.getString('order_number') : '',
-      )
+      const dias = quantidade * 4
+      const baseFab = ultimoFim && ultimoFim > hojeIso ? ultimoFim : hojeIso
+      const inicioFabrica = proximoUtil(baseFab)
+      const fimFabrica = somarUteis(inicioFabrica, dias - 1)
+
+      if (!ordem) {
+        const colP = $app.findCollectionByNameOrId('producao_ordens')
+        ordem = new Record(colP)
+        let maior = 0
+        try {
+          const todas = $app.findRecordsByFilter('producao_ordens', 'id != ""', '-id', 1000, 0)
+          for (let i = 0; i < todas.length; i++) {
+            const n = parseInt(String(todas[i].getString('numero')).replace(/\D/g, ''), 10)
+            if (!isNaN(n) && n > maior) maior = n
+          }
+        } catch (_) {}
+        ordem.set('numero', 'OP-' + String(maior + 1).padStart(4, '0'))
+        ordem.set('origem', 'rota')
+        ordem.set('status', 'aberta')
+        ordem.set('modelo', modelo)
+        ordem.set('descricao', descricaoNeg)
+        ordem.set('observacoes', neg.getString('descricao'))
+        ordem.set('responsavel', neg.getString('responsavel_id'))
+        ordem.set('qtd', quantidade)
+        ordem.set('dias', dias)
+        ordem.set('prev_inicio', inicioFabrica)
+        ordem.set('prev_fim', fimFabrica)
+        ordem.set('criado_por_nome', 'Venda ' + descricaoNeg)
+        ordem.set('negociacao_id', neg.id)
+        ordem.set('client_id', neg.getString('client_id'))
+        ordem.set('origem_ref', 'negociacao:' + neg.id)
+        $app.save(ordem)
+      }
+
+      let os = null
+      const osIdInst = neg.getString('os_instalacao_id')
+      if (osIdInst) {
+        try {
+          os = $app.findRecordById('service_orders', osIdInst)
+        } catch (_) {}
+      }
+      let dataInstalacao = ''
+      let diaReserva = ''
+      if (!os) {
+        const escolhido = acharDia(proximoUtil(fimFabrica))
+        dataInstalacao = escolhido.data
+        diaReserva = escolhido.diaReserva
+
+        const colOs = $app.findCollectionByNameOrId('service_orders')
+        os = new Record(colOs)
+        os.set('order_number', novoNumeroOs())
+        os.set('title', 'Instalação — ' + (modelo || descricaoNeg))
+        os.set('client_id', neg.getString('client_id'))
+        os.set('scheduled_date', dataInstalacao)
+        os.set('scheduled_time', '09:00')
+        os.set('service_type', 'installation')
+        os.set('status', 'open')
+        os.set('priority', 'medium')
+        os.set(
+          'description',
+          'Instalação do equipamento da OP ' +
+            ordem.getString('numero') +
+            '. Venda: ' +
+            descricaoNeg +
+            '.',
+        )
+        os.set('notes', neg.getString('descricao'))
+        os.set('criado_por_nome', 'Venda ' + descricaoNeg)
+        if (equipamentos.length) os.set('equipment_ids', equipamentos)
+        os.set('aguarda_producao', true)
+        $app.save(os)
+
+        ordem.set('os_id', os.id)
+        $app.save(ordem)
+      }
+
+      neg.set('producao_ordem_id', ordem.id)
+      if (os) neg.set('os_instalacao_id', os.id)
+      neg.set('fluxo_em', new Date().toISOString())
+      $app.save(neg)
+
+      try {
+        const colI = $app.findCollectionByNameOrId('crm_interacoes')
+        const inter = new Record(colI)
+        inter.set('negociacao_id', neg.id)
+        inter.set('tipo', 'sistema')
+        inter.set(
+          'texto',
+          'Instalação: OP ' +
+            ordem.getString('numero') +
+            ' na fila (' +
+            inicioFabrica +
+            ' a ' +
+            fimFabrica +
+            ')' +
+            (dataInstalacao
+              ? ' · OS de instalação em ' +
+                dataInstalacao +
+                (diaReserva ? ' (reserva ' + diaReserva + ')' : '')
+              : '') +
+            '.',
+        )
+        inter.set('autor_nome', 'Rota')
+        inter.set('quando', new Date().toISOString())
+        $app.save(inter)
+      } catch (_) {}
+
+      $app
+        .logger()
+        .info(
+          'fluxo: venda de instalacao gerou producao',
+          'negociacao',
+          neg.id,
+          'op',
+          ordem.getString('numero'),
+        )
+      return
+    }
+
+    // =====================================================================
+    // SERVIÇO (só OS)
+    // =====================================================================
+    if (ehServico) {
+      const escolhido = acharDia(hojeIso)
+      const colOs = $app.findCollectionByNameOrId('service_orders')
+      const os = new Record(colOs)
+
+      const rotulo = {
+        preventiva: 'Manutenção preventiva',
+        corretiva: 'Manutenção corretiva',
+        inspecao: 'Visita técnica',
+        peca: 'Serviço',
+      }
+      const hora =
+        tipoFila === 'preventiva' ? '08:00' : tipoFila === 'corretiva' ? '13:00' : '09:00'
+
+      os.set('order_number', novoNumeroOs())
+      os.set('title', (rotulo[tipoFila] || 'Serviço') + ' — ' + descricaoNeg)
+      os.set('client_id', neg.getString('client_id'))
+      os.set('scheduled_date', escolhido.data)
+      os.set('scheduled_time', hora)
+      os.set('service_type', tipoOs)
+      os.set('status', 'open')
+      os.set('priority', tipoFila === 'corretiva' ? 'high' : 'medium')
+      os.set('description', 'Venda: ' + descricaoNeg + (modelo ? ' — ' + modelo : '') + '.')
+      os.set('notes', neg.getString('descricao'))
+      os.set('criado_por_nome', 'Venda ' + descricaoNeg)
+      if (equipamentos.length) os.set('equipment_ids', equipamentos)
+      $app.save(os)
+
+      neg.set('os_id', os.id)
+      neg.set('fluxo_em', new Date().toISOString())
+      $app.save(neg)
+
+      try {
+        const colI = $app.findCollectionByNameOrId('crm_interacoes')
+        const inter = new Record(colI)
+        inter.set('negociacao_id', neg.id)
+        inter.set('tipo', 'os')
+        inter.set(
+          'texto',
+          'Venda de serviço: OS ' +
+            os.getString('order_number') +
+            ' (' +
+            (rotulo[tipoFila] || tipoFila) +
+            ') em ' +
+            escolhido.data +
+            '.',
+        )
+        inter.set('autor_nome', 'Rota')
+        inter.set('quando', new Date().toISOString())
+        $app.save(inter)
+      } catch (_) {}
+
+      $app
+        .logger()
+        .info(
+          'fluxo: venda de servico gerou OS',
+          'negociacao',
+          neg.id,
+          'os',
+          os.getString('order_number'),
+        )
+    }
   } catch (err) {
     // Registra, mas NUNCA impede a mudança de etapa que o vendedor já fez.
     $app.logger().error('fluxo: falha ao gerar OP/OS da venda', 'erro', String(err))
