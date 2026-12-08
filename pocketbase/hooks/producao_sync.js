@@ -528,7 +528,7 @@ cronAdd('producao_sync', '0 7,11,15,19 * * *', () => {
     let detalhes = 0
     try {
       const fila = []
-      for (let i = 0; i < atuais.length && fila.length < 4; i++) {
+      for (let i = 0; i < atuais.length && fila.length < 1; i++) {
         const reg = atuais[i]
         if (reg.getString('fim_real')) continue
         const sitTxt = String(reg.getString('situacao')).toLowerCase()
@@ -545,10 +545,10 @@ cronAdd('producao_sync', '0 7,11,15,19 * * *', () => {
         const reg = fila[i]
         const idBling = reg.getString('bling_id')
         if (!idBling) continue
-        // Teto de 3 req/s do Bling: pausa fixa de 420 ms entre as chamadas
-        // de detalhe. Sem isso o cron toma 429 e perde metade das ordens.
-        const esperarAte = Date.now() + 420
-        while (Date.now() < esperarAte) {}
+        // NÃO ESPERA AQUI. O JSVM roda hooks numa thread só: um laço de espera
+        // congela TODA requisição do sistema enquanto gira. Foi assim que o app
+        // "parou" em 08/12. O cron enriquece UMA ordem por rodada e o resto
+        // fica para a próxima (são 4 rodadas/dia, mais o botão da tela).
         const r = $http.send({
           url: BASE + '/ordens-producao/' + encodeURIComponent(idBling),
           method: 'GET',

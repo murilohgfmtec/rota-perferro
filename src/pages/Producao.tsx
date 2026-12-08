@@ -38,15 +38,22 @@ import { toast } from 'sonner'
  *  3. "a data prevista está muito pequena e escura, difícil de ler";
  *  4. "mais informações sobre a OP, como o modelo, descrição e observações".
  *
- * SOBRE A DATA (item 3): ela era 9 px em cinza escuro e ficava ilegível. Agora
- * aparece num bloco próprio, com rótulo ("Previsão", "Começou", "Terminou"),
- * fonte maior e cor de contraste alto. A data é o que diz se a OP está atrasada
- * — deixá-la apagada era esconder justamente a informação que importa.
+ * SOBRE A DATA (item 3): era 9 px em cinza escuro e ficava ilegível. Agora é um
+ * bloco próprio, com rótulo ("Previsão", "Começou", "Terminou") e fonte maior.
+ * A data é o que diz se a OP está atrasada — escondê-la era esconder o que importa.
  *
  * SOBRE OS DADOS (item 4): a listagem do Bling não traz modelo nem observações,
- * só o detalhe. Eles são buscados em lote por `producaoService.detalhes()` e
- * ficam no espelho. Enquanto não forem buscados, o cartão diz "sem detalhe" em
- * vez de fingir que a OP não tem informação.
+ * só o detalhe, uma requisição por ordem. Eles vêm pelo cron (1 por rodada) e
+ * pelo botão "Completar detalhes". Enquanto não chegam, o cartão diz "detalhe
+ * ainda não buscado" em vez de fingir que a OP não tem informação.
+ *
+ * ⚠ LIÇÃO DE 08/12/2026 — "o sistema parou de funcionar"
+ * A versão anterior pedia 12 detalhes ao abrir a tela e o backend esperava entre
+ * as chamadas ao Bling com um laço bloqueante. Como o motor roda os hooks numa
+ * thread só, o sistema inteiro ficava parado enquanto aquilo girava. Agora:
+ *  - abrir a tela NÃO fala com o Bling (só lê o espelho);
+ *  - completar detalhe é 1 ordem por requisição, no máximo 4 por clique;
+ *  - nenhum hook espera: quem não pode ser lido agora fica para a próxima.
  */
 export default function Producao() {
   const { isAdmin } = useAuth()
@@ -72,24 +79,36 @@ export default function Producao() {
   }
 
   /**
-   * Completa modelo/observação das ordens que ainda não têm.
+   * Completa modelo/observação de UMA ordem por chamada, no máximo 4 por clique.
    *
-   * É uma requisição por ordem no Bling, então roda em lote pequeno e sem
-   * bloquear a tela. Quando não há nada pendente, nem chama.
+   * Por que não pedir lote grande: a primeira versão pedia 12 de uma vez e o
+   * servidor inteiro engasgava. Aqui cada requisição é curta e a próxima só sai
+   * quando a anterior volta — o intervalo é o próprio tempo de ida ao Bling,
+   * que já respeita o limite de 3 por segundo da conta.
    */
   const detalhes = async (silencioso = true) => {
     try {
       setBuscandoDetalhes(true)
-      const r = await producaoService.detalhes(12)
-      if (r.buscadas > 0) {
+      let total = 0
+      let comModelo = 0
+      let comObs = 0
+      for (let rodada = 0; rodada < 4; rodada++) {
+        const r = await producaoService.detalhes(1)
+        if (!r.buscadas) break
+        total += r.buscadas
+        comModelo += r.com_modelo || 0
+        comObs += r.com_observacao || 0
+        if (r.ultimo_erro) break
+      }
+      if (total > 0) {
         await carregar()
         if (!silencioso) {
           toast.success(
-            `Detalhes de ${r.buscadas} ordem(ns): ${r.com_modelo} com modelo, ${r.com_observacao} com observação.`,
+            `${total} ordem(ns) completada(s): ${comModelo} com modelo, ${comObs} com observação.`,
           )
         }
       } else if (!silencioso) {
-        toast.info('Todas as ordens abertas já têm o detalhe em dia.')
+        toast.info('Nenhuma ordem pendente de detalhe agora.')
       }
     } catch (e) {
       if (!silencioso) toast.error(e instanceof Error ? e.message : 'Falha ao buscar detalhes.')
@@ -98,12 +117,10 @@ export default function Producao() {
     }
   }
 
+  /** Ao abrir: só lê o espelho. Nenhuma chamada ao Bling. */
   useEffect(() => {
     if (!isAdmin) return
-    void carregar().then(() => {
-      // Depois do primeiro desenho, completa o que falta sem travar a tela.
-      void detalhes(true)
-    })
+    void carregar()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin])
 
@@ -112,7 +129,6 @@ export default function Producao() {
       setSincronizando(true)
       const r = await producaoService.sincronizar()
       await carregar()
-      void detalhes(true)
       if (!silencioso) {
         const partes = [
           r.criadas ? `${r.criadas} nova(s)` : '',
@@ -432,15 +448,14 @@ function SecaoGrupo({
 /**
  * Cartão da OP.
  *
- * A ORDEM DE LEITURA é a ordem das perguntas que se faz na fábrica:
+ * A ORDEM DE LEITURA é a das perguntas que se faz na fábrica:
  *   1. qual é a ordem e em que etapa está (número + selo);
  *   2. o que é — modelo, e a observação quando existe;
  *   3. quem está com ela;
  *   4. quando (data, com rótulo que diz se é previsão, início ou fim).
  *
- * A data saiu do canto apagado e virou um bloco à direita, com rótulo. Era
- * 9 px em cinza-escuro e o dono não conseguia ler — e é a data que diz se a
- * ordem está atrasada.
+ * A data saiu do canto apagado e virou bloco à direita, com rótulo: era 9 px em
+ * cinza-escuro e o dono não conseguia ler.
  */
 function CartaoOp({ op }: { op: OrdemProducao }) {
   const cfg = {
