@@ -545,6 +545,10 @@ cronAdd('producao_sync', '0 7,11,15,19 * * *', () => {
         const reg = fila[i]
         const idBling = reg.getString('bling_id')
         if (!idBling) continue
+        // Teto de 3 req/s do Bling: pausa fixa de 420 ms entre as chamadas
+        // de detalhe. Sem isso o cron toma 429 e perde metade das ordens.
+        const esperarAte = Date.now() + 420
+        while (Date.now() < esperarAte) {}
         const r = $http.send({
           url: BASE + '/ordens-producao/' + encodeURIComponent(idBling),
           method: 'GET',
