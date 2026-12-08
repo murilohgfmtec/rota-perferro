@@ -3,19 +3,19 @@
 /**
  * ESTRUTURA/COMPOSICAO DE PRODUTO — 08/12/2026.
  *
- * CORRECAO DE UM ERRO MEU: eu disse ao dono que "composicao da 404 porque o
- * produto nao tem estrutura cadastrada". Ele respondeu que o CLIMATIZADOR
- * EVAPORATIVO CP1400 TEM composicao. Ele estava certo. O erro era meu em dois
- * pontos:
- *   1. Eu buscava o produto com ?pesquisa= — o parametro da API e ?nome=.
- *      A busca ignorou o termo e devolveu a lista geral (GRADE DE PROTECAO),
- *      entao eu testei a estrutura no PRODUTO ERRADO e conclui "sem cadastro".
- *   2. Nao usei o filtro ?tipo=E, que existe justamente para listar as
- *      COMPOSICOES. Ele responde a pergunta "quais produtos tem composicao"
- *      sem precisar adivinhar id.
+ * HISTORICO (importa para nao repetir): eu disse ao dono que o CP1400 "nao tem
+ * estrutura cadastrada". ESTAVA ERRADO. Dois erros meus, na ordem:
+ *   1. Buscava com ?pesquisa= — o parametro e ?nome=. A busca ignorava o termo
+ *      e devolvia a lista geral, entao eu lia a estrutura do PRODUTO ERRADO.
+ *   2. ?nome= e por PREFIXO, nao substring: "CP1400" sozinho devolve zero.
+ *      Tem que mandar "CLIMATIZADOR EVAPORATIVO CP1400".
  *
- * LICAO: 404 nao prova ausencia de dado quando a busca ja pode ter errado o
- * alvo. Antes de afirmar "nao existe", provar que achei O REGISTRO certo.
+ * O CP1400 TEM 16 componentes, tipoEstoque F (fisico), lancamentoEstoque A
+ * (baixa produto E componente). Confirmado em 08/12/2026.
+ *
+ * TERCEIRO DETALHE: o /produtos/estruturas/{id} devolve so o ID de cada
+ * componente, sem nome. Sem resolver os nomes a resposta nao serve para o dono
+ * decidir nada — entao esta rota busca os nomes em lote.
  *
  * SOMENTE LEITURA.
  */
@@ -44,10 +44,10 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
 
   const cab = { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' }
   const q = e.request.url.query()
-  const nomeBusca = String(q.get('nome') || 'CP1400')
+  const nomeBusca = String(q.get('nome') || 'CLIMATIZADOR EVAPORATIVO CP1400')
   const modo = String(q.get('modo') || 'produto')
 
-  const chamar = (caminho) => {
+  const chamar = function (caminho) {
     try {
       const r = $http.send({ url: BASE + caminho, method: 'GET', headers: cab, timeout: 30 })
       let corpo = null
@@ -62,10 +62,12 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
     }
   }
 
-  /**
-   * MODO 'lista': quais produtos TEM composicao. Usa ?tipo=E.
-   * Responder essa pergunta antes da outra evita discutir id errado.
-   */
+  const esperar = function () {
+    const pausa = Date.now() + 400
+    while (Date.now() < pausa) {}
+  }
+
+  // MODO lista: quais produtos TEM composicao. ?tipo=E e o filtro certo.
   if (modo === 'lista') {
     const r = chamar('/produtos?tipo=E&limite=100&pagina=1')
     const arr = r.corpo && Array.isArray(r.corpo.data) ? r.corpo.data : []
@@ -84,11 +86,12 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
       total_com_composicao: itens.length,
       produtos: itens,
       amostra: r.status >= 300 ? JSON.stringify(r.corpo || {}).slice(0, 300) : '',
+      aviso: '?nome= e por PREFIXO. Busque pelo inicio do nome, nao por um trecho no meio.',
       consultado_em: new Date().toISOString(),
     })
   }
 
-  // MODO 'produto': achar pelo nome e ler a estrutura.
+  // MODO produto: achar pelo nome (prefixo) e ler a estrutura.
   const busca = chamar('/produtos?nome=' + encodeURIComponent(nomeBusca) + '&limite=10')
   const lista = busca.corpo && Array.isArray(busca.corpo.data) ? busca.corpo.data : []
 
@@ -101,14 +104,14 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
   if (!achados.length) {
     return e.json(200, {
       ok: false,
-      motivo: 'Nenhum produto com esse nome',
+      motivo:
+        'Nenhum produto com esse nome. Atencao: ?nome= so casa com o INICIO do nome — mande o nome completo.',
       busca: nomeBusca,
       status_busca: busca.status,
-      amostra: busca.corpo ? JSON.stringify(busca.corpo).slice(0, 300) : '',
+      dica: 'Use modo=lista para ver todos os produtos que tem composicao.',
     })
   }
 
-  // Escolhe o achado que mais se parece com o termo buscado.
   let alvo = achados[0]
   const termo = nomeBusca.toUpperCase()
   for (let i = 0; i < achados.length; i++) {
@@ -122,20 +125,46 @@ routerAdd('GET', '/backend/v1/nox/estrutura', (e) => {
     }
   }
 
+  esperar()
   const est = chamar('/produtos/estruturas/' + alvo.id)
-  let componentes = []
-  if (est.status >= 200 && est.status < 300 && est.corpo && est.corpo.data) {
-    componentes = est.corpo.data.componentes || []
+  const brutos =
+    est.status >= 200 && est.status < 300 && est.corpo && est.corpo.data
+      ? est.corpo.data.componentes || []
+      : []
+
+  // Resolver os nomes: a estrutura so traz o id de cada componente.
+  const ids = []
+  for (let i = 0; i < brutos.length; i++) {
+    const id = (brutos[i] && brutos[i].produto && brutos[i].produto.id) || brutos[i].idProduto
+    if (id) ids.push(id)
+  }
+
+  const nomes = {}
+  const codigos = {}
+  if (ids.length) {
+    esperar()
+    let urlIds = '/produtos?limite=100&idsProdutos%5B%5D='
+    for (let i = 0; i < ids.length; i++) {
+      urlIds = urlIds + (i === 0 ? '' : '&idsProdutos%5B%5D=') + ids[i]
+    }
+    const rn = chamar(urlIds)
+    const arrn = rn.corpo && Array.isArray(rn.corpo.data) ? rn.corpo.data : []
+    for (let i = 0; i < arrn.length; i++) {
+      nomes[String(arrn[i].id)] = arrn[i].nome || ''
+      codigos[String(arrn[i].id)] = arrn[i].codigo || ''
+    }
   }
 
   const comps = []
-  for (let i = 0; i < componentes.length; i++) {
-    const c = componentes[i] || {}
+  for (let i = 0; i < brutos.length; i++) {
+    const c = brutos[i] || {}
+    const id = (c.produto && c.produto.id) || c.idProduto || null
     comps.push({
-      produto: (c.produto && c.produto.id) || c.idProduto || null,
-      nome: (c.produto && c.produto.nome) || c.nome || '',
+      produto_id: id,
+      codigo: codigos[String(id)] || '',
+      nome: nomes[String(id)] || '',
+      nome_resolvido: !!nomes[String(id)],
       quantidade: c.quantidade,
-      valor: c.valor,
     })
   }
 
