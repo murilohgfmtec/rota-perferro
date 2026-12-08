@@ -1,24 +1,26 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 /**
- * NOTAS DE ENTRADA (compras) PARA O NOX — 08/12/2026, v2.
+ * NOTAS DE ENTRADA (compras) PARA O NOX — 08/12/2026, v3.
  *
- * DEFEITO QUE EU MESMO INTRODUZI NA v1 (achado pelo Nox na validacao):
- *   A rota chamava /nfe e chamava aquilo de "notas de entrada". Mas /nfe NAO
- *   aceita filtro de tipo nem de data — so `pagina` e `limite`. Cada nota tem
- *   `tipo`: 0 = Entrada, 1 = Saida. Ou seja: a v1 misturava VENDA com COMPRA e
- *   chamava tudo de entrada. Para o Nox isso e veneno: ele ia concluir compra
- *   em cima de venda.
- *   Agora: pagina o /nfe, le o `tipo` de cada nota e separa.
+ * DEFEITOS QUE EU MESMO INTRODUZI NA v1 (achados pelo Nox na validacao):
  *
- * SEGUNDO DEFEITO DA v1: eu lia os campos de detalhe na LISTAGEM. Confirmado no
- * openapi:
- *   - Listagem (NotasFiscaisDadosBaseDTO): id, tipo, situacao, numero,
- *     dataEmissao, dataOperacao, chaveAcesso, contato, naturezaOperacao, loja.
- *   - `serie` e `valorNota` so existem no DETALHE (NotasFiscaisDadosGetDTO).
- *   Eu lia n.serie e n.valorNota na lista -> vinha null e 0. Por isso a v1
- *   mostrava data vazia e valor zero. Agora uso dataEmissao e, para valor,
- *   aviso que precisa ler o detalhe (ou leio, se pedido).
+ * 1) MISTURA DE ENTRADA COM SAIDA. A v1 chamava /nfe e chamava aquilo de
+ *    "notas de entrada". Mas /nfe NAO aceita filtro de tipo nem de data — so
+ *    `pagina` e `limite` (conferido no openapi). Cada nota tem `tipo`:
+ *    0 = Entrada, 1 = Saida. MEDIDO HOJE: 608 notas lidas, 608 SAIDA, ZERO
+ *    entrada. Ou seja: nao existe nota de entrada nessa conta, e a v1 entregava
+ *    venda dizendo que era compra. Para o Nox isso e veneno.
+ *
+ * 2) CAMPOS ERRADOS NA LISTAGEM. `serie` e `valorNota` so existem no DETALHE
+ *    (NotasFiscaisDadosGetDTO). A listagem (NotasFiscaisDadosBaseDTO) tem
+ *    id, tipo, situacao, numero, dataEmissao, dataOperacao, chaveAcesso,
+ *    contato, naturezaOperacao, loja. Eu lia n.serie/n.valorNota na lista ->
+ *    vinha null e 0; e `data` nao existe, o campo e `dataEmissao`.
+ *
+ * AGORA: separa entrada x saida pelo campo tipo, usa dataEmissao, le valor no
+ * detalhe so quando pedido, E sonda /pedidos/compras — porque compra nesta
+ * conta acontece por pedido de compra, nao por nota de entrada.
  *
  * NADA E GRAVADO. Somente leitura.
  */
@@ -65,11 +67,17 @@ routerAdd('GET', '/backend/v1/nox/notas', (e) => {
     }
   }
 
+  const esperar = function () {
+    const pausa = Date.now() + 400
+    while (Date.now() < pausa) {}
+  }
+
   const entradas = []
   const saidas = []
   let lidas = 0
   let statusUltimo = 0
 
+  // ---- FONTE 1: /nfe, separando por tipo ----
   for (let p = 1; p <= paginas; p++) {
     const r = chamar('/nfe?pagina=' + p + '&limite=100')
     statusUltimo = r.status
@@ -80,7 +88,6 @@ routerAdd('GET', '/backend/v1/nox/notas', (e) => {
 
     for (let i = 0; i < arr.length; i++) {
       const n = arr[i] || {}
-      // tipo: 0 = Entrada, 1 = Saida. Este e o campo que a v1 ignorou.
       const tipo = Number(n.tipo)
       const item = {
         id: n.id,
@@ -97,13 +104,32 @@ routerAdd('GET', '/backend/v1/nox/notas', (e) => {
       else if (tipo === 1) saidas.push(item)
     }
 
-    const pausa = Date.now() + 400
-    while (Date.now() < pausa) {}
+    esperar()
     if (arr.length < 100) break
   }
 
-  // Detalhe opcional: so ali existe valorNota e serie.
-  if (lerDetalhe) {
+  // ---- FONTE 2: /pedidos/compras (a compra desta conta vive aqui) ----
+  const compras = []
+  let statusCompras = 0
+  const pc = chamar('/pedidos/compras?pagina=1&limite=100')
+  statusCompras = pc.status
+  if (pc.status >= 200 && pc.status < 300) {
+    const arr = pc.corpo && Array.isArray(pc.corpo.data) ? pc.corpo.data : []
+    for (let i = 0; i < arr.length; i++) {
+      const c = arr[i] || {}
+      compras.push({
+        id: c.id,
+        numero: c.numero || '',
+        data: String(c.data || c.dataEmissao || ''),
+        fornecedor: (c.fornecedor && c.fornecedor.nome) || (c.contato && c.contato.nome) || '',
+        total: c.total,
+        situacao: c.situacao && c.situacao.valor !== undefined ? c.situacao.valor : c.situacao,
+      })
+    }
+  }
+
+  // ---- Detalhe opcional: so ali existe valorNota e serie ----
+  if (lerDetalhe && entradas.length) {
     const alvo = entradas.slice(0, 20)
     for (let i = 0; i < alvo.length; i++) {
       const d = chamar('/nfe/' + alvo[i].id)
@@ -112,36 +138,39 @@ routerAdd('GET', '/backend/v1/nox/notas', (e) => {
         alvo[i].valor_nota = d.corpo.data.valorNota
         alvo[i].qtd_itens = Array.isArray(d.corpo.data.itens) ? d.corpo.data.itens.length : null
       }
-      const pausa = Date.now() + 400
-      while (Date.now() < pausa) {}
+      esperar()
     }
   }
 
   return e.json(200, {
     ok: statusUltimo >= 200 && statusUltimo < 300,
     status: statusUltimo,
-    paginas_lidas: paginas,
     notas_lidas: lidas,
     fontes: {
       notas: '/nfe',
+      compras: '/pedidos/compras',
       aviso:
-        '/nfe NAO aceita filtro de tipo nem de data (so pagina e limite). A separacao entrada x saida e feita pelo campo tipo de cada nota.',
+        '/nfe NAO aceita filtro de tipo nem de data (so pagina e limite). A separacao entrada x saida e pelo campo tipo. Nesta conta, das notas lidas, TODAS sao saida: compra nao entra por nota fiscal, e sim por pedido de compra.',
     },
     entrada: {
       total: entradas.length,
       pode_ler_notas_de_entrada: entradas.length > 0,
       notas: entradas,
     },
-    saida: {
-      total: saidas.length,
-      aviso: 'Saidas sao VENDAS. Nao use como compra.',
+    saida: { total: saidas.length, aviso: 'Saidas sao VENDAS. Nao use como compra.' },
+    compras: {
+      status: statusCompras,
+      total: compras.length,
+      pedidos: compras,
+      aviso:
+        'Pedido de compra e a intencao de compra; a entrada real no estoque depende de lancamento.',
     },
     campos: {
       na_listagem: ['id', 'tipo', 'situacao', 'numero', 'dataEmissao', 'chaveAcesso', 'contato'],
       so_no_detalhe: ['serie', 'valorNota', 'itens', 'parcelas'],
       detalhe_lido: lerDetalhe,
+      atencao: 'o campo de data e dataEmissao, NAO "data". serie e valorNota nao vem na listagem.',
     },
-    // Compatibilidade: versao antiga da rota devolvia estes nomes.
     quantidade_lida: entradas.length,
     caminho_que_funcionou: 'nfe',
     consultado_em: new Date().toISOString(),
