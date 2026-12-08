@@ -1,26 +1,31 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 /**
- * SINCRONIZAÇÃO DAS ORDENS DE PRODUÇÃO COM O BLING (07/12/2026).
+ * SINCRONIZAÇÃO DAS ORDENS DE PRODUÇÃO COM O BLING (07/12/2026, ampliada 08/12).
  *
  * Rota: POST /backend/v1/producao/sincronizar — só administrador.
+ * Cron:  producao_sync, 07h, 11h, 15h e 19h.
  *
- * O QUE ELA FAZ
- * Lê a lista de ordens de produção do Bling e atualiza o espelho `bling_ops`,
- * que é o que o painel e o calendário consomem. Devolve o que mudou.
+ * O QUE FAZ
+ * Lê a lista de ordens do Bling, atualiza o espelho `bling_ops` e completa o
+ * DETALHE (modelo, descrição, observações) de até 4 ordens abertas por rodada.
  *
- * DESCOBERTA QUE SIMPLIFICOU TUDO (07/12/2026)
- * A listagem do Bling (`GET /ordens-producao`) JÁ traz `dataInicio`, `dataFim`,
- * `dataPrevisaoInicio`, `dataPrevisaoFinal`, `responsavel`, `situacao` e
- * `itens`. O endpoint antigo do projeto só não repassava esses campos — por
- * isso a situação vinha sempre vazia. Consequência: a sincronização é UMA
- * chamada, não uma por ordem. Antes eu imaginava 60 requisições (20 s no
- * limite de 3/s); na prática é uma só.
+ * O QUE A LISTAGEM TRAZ — E O QUE NÃO TRAZ (corrigido em 08/12/2026)
+ * `GET /ordens-producao` traz `dataInicio`, `dataFim`, `dataPrevisaoInicio`,
+ * `dataPrevisaoFinal`, `responsavel` e `situacao` — mas NÃO traz `itens` nem
+ * `observacoes`. Eu tinha concluído que trazia, e o espelho provou o contrário:
+ * 100 de 100 ordens com `qtd_itens = 0` e observação vazia. Esses dois campos
+ * só existem no DETALHE (`GET /ordens-producao/{id}`), uma requisição por
+ * ordem. Por isso a sincronização continua sendo 1 chamada, e o detalhe é
+ * buscado à parte, em lote pequeno e com cache de 6 h.
  *
- * POR QUE SEPARADO DE producao.js
- * O PocketBase descarta o arquivo INTEIRO se houver erro de sintaxe em
- * qualquer ponto, e a rota cai com 404 silencioso — foi o que aconteceu hoje.
- * Dois arquivos = um erro aqui não derruba a leitura do painel.
+ * RENOVAÇÃO DE TOKEN: usa a trava `renovando_desde` (2 min) das outras
+ * rotinas. O refresh do Bling rotaciona a cada uso; sem a trava, duas rotinas
+ * renovando juntas consomem o token uma da outra — foi a causa do
+ * "reautorizar todo dia" de 02/12.
+ *
+ * POR QUE SEPARADO DE producao.js: um erro de sintaxe faz o PocketBase
+ * descartar o arquivo inteiro e a rota responder 404 SEM log.
  */
 routerAdd(
   'POST',
@@ -117,7 +122,7 @@ routerAdd(
       if (!idBling) continue
 
       // Sincronização normal não relê o que já está fechado: finalizada não
-      // muda. `completo=1` força tudo, e é o que o botão "Atualizar" usa.
+      // muda. `completo=1` força tudo, e é o que o botão "Verificar agora" usa.
       const existente = porId[idBling]
       const sitAtual = existente ? String(existente.getString('situacao')).toLowerCase() : ''
       const fechada =
@@ -153,8 +158,6 @@ routerAdd(
         prev_fim: limpaData(o.dataPrevisaoFinal),
         ini_real: limpaData(o.dataInicio),
         fim_real: limpaData(o.dataFim),
-        observacoes: obs,
-        qtd_itens: Array.isArray(o.itens) ? o.itens.length : 0,
         sincronizado_em: agora,
       }
 
@@ -169,13 +172,14 @@ routerAdd(
         alvo.set('situacao', campos.situacao)
         alvo.set('situacao_id', campos.situacao_id)
         alvo.set('responsavel', campos.responsavel)
-        alvo.set('cliente', campos.cliente)
+        // Cliente só é sobrescrito quando a listagem trouxe algo: a listagem
+        // normalmente manda observação vazia, e sobrescrever apagaria o que o
+        // detalhe já havia gravado.
+        if (campos.cliente) alvo.set('cliente', campos.cliente)
         alvo.set('prev_inicio', campos.prev_inicio)
         alvo.set('prev_fim', campos.prev_fim)
         alvo.set('ini_real', campos.ini_real)
         alvo.set('fim_real', campos.fim_real)
-        alvo.set('observacoes', campos.observacoes)
-        alvo.set('qtd_itens', campos.qtd_itens)
         alvo.set('sincronizado_em', campos.sincronizado_em)
         $app.save(alvo)
         if (existente) atualizadas++
@@ -183,6 +187,89 @@ routerAdd(
       } catch (err) {
         erros.push('OP ' + String(campos.numero) + ': ' + String(err).slice(0, 100))
       }
+    }
+
+    /**
+     * COMPLETA O DETALHE — modelo, descrição e observações.
+     *
+     * A listagem não traz esses campos; só o DETALHE traz, e é uma requisição
+     * por ordem. Fazer todas aqui estouraria o tempo do cron, então cada
+     * rodada completa até 4 ordens abertas. Em 4 rodadas por dia, as que
+     * importam ficam completas sem ninguém tocar em nada. Ordem lida nas
+     * últimas 6 h não é relida (campo `detalhe_em`).
+     */
+    let detalhesBuscados = 0
+    let comModelo = 0
+    try {
+      const aEnriquecer = []
+      for (let i = 0; i < lista.length && aEnriquecer.length < 4; i++) {
+        const o = lista[i] || {}
+        const idB = String(o.id || '')
+        if (!idB) continue
+        const reg = porId[idB]
+        if (!reg) continue
+        if (reg.getString('fim_real')) continue
+        const sit = String(reg.getString('situacao')).toLowerCase()
+        if (sit.indexOf('finaliz') >= 0 || sit.indexOf('cancel') >= 0) continue
+        const lido = reg.getString('detalhe_em') || ''
+        if (lido) {
+          const quando = new Date(lido).getTime()
+          if (!isNaN(quando) && Date.now() - quando < 6 * 3600 * 1000) continue
+        }
+        aEnriquecer.push(reg)
+      }
+
+      for (let i = 0; i < aEnriquecer.length; i++) {
+        const reg = aEnriquecer[i]
+        const idBling = reg.getString('bling_id')
+        if (!idBling) continue
+        const r = $http.send({
+          url: BASE + '/ordens-producao/' + encodeURIComponent(idBling),
+          method: 'GET',
+          headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+          timeout: 25,
+        })
+        if (r.statusCode !== 200) continue
+        const det = (r.json && r.json.data) || null
+        if (!det) continue
+
+        const itens = det.itens || []
+        if (itens.length > 0) {
+          const it = itens[0] || {}
+          const p = it.produto || {}
+          let nome = String(p.nome || '').trim()
+          const qt = Number(it.quantidade || 0)
+          if (qt > 1) nome = nome + ' (x' + qt + ')'
+          reg.set('modelo', nome)
+          reg.set('modelo_codigo', String(p.codigo || '').trim())
+          reg.set('modelo_descricao', String(p.descricao || '').trim())
+          if (nome) comModelo++
+        }
+        const obsDet = String(det.observacoes || '')
+        if (obsDet) {
+          reg.set('observacoes', obsDet)
+          const posC = obsDet.toLowerCase().indexOf('cliente:')
+          if (posC >= 0) {
+            let resto = obsDet.slice(posC + 8)
+            const quebra = resto.indexOf('\n')
+            if (quebra >= 0) resto = resto.slice(0, quebra)
+            reg.set('cliente', resto.trim())
+          }
+        }
+        reg.set('qtd_itens', Array.isArray(itens) ? itens.length : 0)
+        reg.set('detalhe_em', new Date().toISOString())
+        const iniD = String(det.dataInicio || '')
+        const fimD = String(det.dataFim || '')
+        if (iniD.length >= 10 && iniD.indexOf('0000') !== 0) reg.set('ini_real', iniD.slice(0, 10))
+        if (fimD.length >= 10 && fimD.indexOf('0000') !== 0) reg.set('fim_real', fimD.slice(0, 10))
+
+        try {
+          $app.save(reg)
+          detalhesBuscados++
+        } catch (_) {}
+      }
+    } catch (errDet) {
+      $app.logger().warn('producao: falha ao completar detalhe', 'erro', String(errDet))
     }
 
     // Limpeza só na completa: OP apagada no Bling não pode ficar fantasma no
@@ -212,6 +299,8 @@ routerAdd(
       inalteradas: inalteradas,
       removidas: removidas,
       completo: completo,
+      detalhes_buscados: detalhesBuscados,
+      com_modelo: comModelo,
       erros: erros,
       sincronizado_em: agora,
     })
@@ -220,20 +309,19 @@ routerAdd(
 )
 
 /**
- * VERIFICAÇÃO AUTOMÁTICA — 4x ao dia (07h, 11h, 15h e 19h).
+ * CRON — verificação automática 4x ao dia (07h, 11h, 15h e 19h).
  *
  * PEDIDO DO DONO: "Precisaria verificar algumas vezes no dia o bling a etapa de
  * cada ordem de produção, para o Rota nunca ficar atrasado".
  *
- * Por que no MESMO arquivo da rota manual: arquivo de hook novo não estava
- * entrando em produção nesta sessão (todas as rotas novas respondiam 404 sem
- * log). Anexando aqui, o cron carrega junto com uma rota que já funciona — e se
- * este arquivo quebrar, a rota manual cai também, o que é um sinal imediato em
- * vez de um silêncio.
+ * Roda no mesmo arquivo da rota manual de propósito: rota nova em arquivo novo
+ * não estava entrando em produção nesta sessão (404 silencioso), e anexar a um
+ * arquivo que já carrega é o caminho que funciona. Se este arquivo quebrar, a
+ * rota manual cai junto — o que é um sinal imediato, não um silêncio.
  *
- * Renovação de token: usa a MESMA trava `renovando_desde` das outras rotinas.
- * O refresh do Bling rotaciona a cada uso; sem a trava, duas rotinas renovando
- * juntas consumem o token uma da outra (foi a causa do "reautorizar todo dia").
+ * Custo por execução: 1 requisição para a lista + até 4 para completar o
+ * detalhe de ordens abertas = 5 no pior caso. Em 4 rodadas/dia, ~20 de um teto
+ * de 120.000.
  */
 cronAdd('producao_sync', '0 7,11,15,19 * * *', () => {
   try {
@@ -271,6 +359,7 @@ cronAdd('producao_sync', '0 7,11,15,19 * * *', () => {
       } catch (_) {}
       if (!refresh) refresh = $secrets.get('BLING_REFRESH_TOKEN') || ''
 
+      // Trava de renovação: quem grava `renovando_desde` primeiro leva a vez.
       let possoRenovar = true
       try {
         const travado = cfg.getString('renovando_desde') || ''
@@ -400,13 +489,11 @@ cronAdd('producao_sync', '0 7,11,15,19 * * *', () => {
         existente.set('situacao', sit.descricao || sit.nome || '')
         existente.set('situacao_id', sit.id !== undefined && sit.id !== null ? String(sit.id) : '')
         existente.set('responsavel', String(o.responsavel || '').trim())
-        existente.set('cliente', cliente)
+        if (cliente) existente.set('cliente', cliente)
         existente.set('prev_inicio', pIni)
         existente.set('prev_fim', pFim)
         existente.set('ini_real', ini)
         existente.set('fim_real', fim)
-        existente.set('observacoes', obs)
-        existente.set('qtd_itens', Array.isArray(o.itens) ? o.itens.length : 0)
         existente.set('sincronizado_em', agora)
         try {
           $app.save(existente)
@@ -425,14 +512,85 @@ cronAdd('producao_sync', '0 7,11,15,19 * * *', () => {
         novo.set('prev_fim', pFim)
         novo.set('ini_real', ini)
         novo.set('fim_real', fim)
-        novo.set('observacoes', obs)
-        novo.set('qtd_itens', Array.isArray(o.itens) ? o.itens.length : 0)
         novo.set('sincronizado_em', agora)
         try {
           $app.save(novo)
           criadas++
         } catch (_) {}
       }
+    }
+
+    /**
+     * COMPLETA O DETALHE — modelo, descrição e observações de até 4 ordens
+     * abertas por rodada. A listagem não traz esses campos; só o detalhe traz,
+     * e é uma requisição por ordem. Ordem lida nas últimas 6 h não é relida.
+     */
+    let detalhes = 0
+    try {
+      const fila = []
+      for (let i = 0; i < atuais.length && fila.length < 4; i++) {
+        const reg = atuais[i]
+        if (reg.getString('fim_real')) continue
+        const sitTxt = String(reg.getString('situacao')).toLowerCase()
+        if (sitTxt.indexOf('finaliz') >= 0 || sitTxt.indexOf('cancel') >= 0) continue
+        const lido = reg.getString('detalhe_em') || ''
+        if (lido) {
+          const quando = new Date(lido).getTime()
+          if (!isNaN(quando) && Date.now() - quando < 6 * 3600 * 1000) continue
+        }
+        fila.push(reg)
+      }
+
+      for (let i = 0; i < fila.length; i++) {
+        const reg = fila[i]
+        const idBling = reg.getString('bling_id')
+        if (!idBling) continue
+        const r = $http.send({
+          url: BASE + '/ordens-producao/' + encodeURIComponent(idBling),
+          method: 'GET',
+          headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+          timeout: 25,
+        })
+        if (r.statusCode !== 200) continue
+        const det = (r.json && r.json.data) || null
+        if (!det) continue
+
+        const itens = det.itens || []
+        if (itens.length > 0) {
+          const it = itens[0] || {}
+          const p = it.produto || {}
+          let nome = String(p.nome || '').trim()
+          const qt = Number(it.quantidade || 0)
+          if (qt > 1) nome = nome + ' (x' + qt + ')'
+          reg.set('modelo', nome)
+          reg.set('modelo_codigo', String(p.codigo || '').trim())
+          reg.set('modelo_descricao', String(p.descricao || '').trim())
+        }
+        const obsDet = String(det.observacoes || '')
+        if (obsDet) {
+          reg.set('observacoes', obsDet)
+          const posC = obsDet.toLowerCase().indexOf('cliente:')
+          if (posC >= 0) {
+            let resto = obsDet.slice(posC + 8)
+            const quebra = resto.indexOf('\n')
+            if (quebra >= 0) resto = resto.slice(0, quebra)
+            reg.set('cliente', resto.trim())
+          }
+        }
+        reg.set('qtd_itens', Array.isArray(itens) ? itens.length : 0)
+        reg.set('detalhe_em', new Date().toISOString())
+        const iniD = String(det.dataInicio || '')
+        const fimD = String(det.dataFim || '')
+        if (iniD.length >= 10 && iniD.indexOf('0000') !== 0) reg.set('ini_real', iniD.slice(0, 10))
+        if (fimD.length >= 10 && fimD.indexOf('0000') !== 0) reg.set('fim_real', fimD.slice(0, 10))
+
+        try {
+          $app.save(reg)
+          detalhes++
+        } catch (_) {}
+      }
+    } catch (errDet) {
+      $app.logger().warn('producao: falha ao completar detalhe', 'erro', String(errDet))
     }
 
     $app
@@ -447,6 +605,8 @@ cronAdd('producao_sync', '0 7,11,15,19 * * *', () => {
         String(alteradas),
         'iguais',
         String(iguais),
+        'detalhes',
+        String(detalhes),
       )
 
     try {

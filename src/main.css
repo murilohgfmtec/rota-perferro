@@ -194,6 +194,47 @@
   }
 
   /* ============================================================
+     PISO DE CONTRASTE — campos, painéis e textos secundários.
+     ------------------------------------------------------------
+     RECLAMAÇÃO DO DONO (08/12/2026): "Está muito escuro, principalmente abas
+     de pesquisa que se mistura com o fundo e fica difícil de identificar".
+
+     MEDIDO, NÃO ACHADO: o campo de busca de Clientes tinha fundo rgb(15,23,42)
+     dentro de um cartão rgb(15,23,42) — mesma cor, contraste ZERO no limite do
+     campo. A borda rgb(51,65,85) sobre esse fundo dá 1,45:1, muito abaixo do
+     3:1 que a WCAG pede para elemento de interface. Não era impressão: o campo
+     era invisível.
+
+     A CORREÇÃO VALE PARA O SISTEMA INTEIRO, de propósito. Corrigir tela por
+     tela garante que a próxima que alguém criar nasça apagada de novo — foi a
+     mesma razão do piso de fonte e do alvo de toque.
+     ============================================================ */
+  /* Campo escuro sobre painel escuro = invisível. Fundo para #1b2537 e borda
+     para #3f5677: o limite do campo passa a se destacar dos dois lados. */
+  input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='range']),
+  select,
+  textarea {
+    background-color: #1b2537;
+    border-color: #3f5677;
+    border-width: 1.5px;
+    color: #e8eef8;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #94a8c4;
+    opacity: 1;
+  }
+
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    border-color: #81c64d;
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(129, 198, 77, 0.22);
+  }
+
+  /* ============================================================
      SELO DA PLATAFORMA FORA DO CONTEÚDO (celular).
      ------------------------------------------------------------
      O `.skip-badge` é injetado pelo Skip, é `position: fixed`, tem 62 px de

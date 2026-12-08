@@ -2,10 +2,11 @@
  * Ordens de produção do Bling, para o painel do Rota.
  *
  * O calendário NÃO chama o Bling: ele lê o espelho `bling_ops` pela rota
- * `/producao/ops`. O Bling é consultado de dois jeitos:
- *  - automaticamente 4x ao dia (07h, 11h, 15h e 19h), pelo cron do backend —
- *    é isso que impede o Rota de mostrar etapa de ontem;
- *  - sob demanda, quando o administrador aperta "Atualizar do Bling".
+ * `/producao/ops`. O Bling é consultado de três jeitos:
+ *  - automaticamente 4x ao dia (07h, 11h, 15h e 19h), pelo cron do backend;
+ *  - sob demanda, quando o administrador aperta "Verificar agora";
+ *  - em `detalhes()`, que busca modelo/descrição/observações de poucas ordens
+ *    por vez — a listagem do Bling não traz esses campos, só o detalhe.
  *
  * Por que essa separação: desenhar um mês inteiro chamando o Bling gastaria a
  * cota da conta (3 req/s, 120 mil/dia) a cada troca de mês, por cada usuário.
@@ -35,6 +36,17 @@ export interface OrdemProducao {
   fim_real: string
   qtd_itens: number
   observacoes: string
+  /**
+   * Campos do DETALHE do Bling (08/12/2026). A listagem não os traz; eles são
+   * buscados por `detalhes()` e ficam vazios enquanto não forem buscados.
+   *  - `modelo`: nome do produto da OP (o "modelo": CP1500, CP2800...)
+   *  - `modelo_codigo`: código/SKU do produto
+   *  - `modelo_descricao`: descrição complementar do item
+   */
+  modelo: string
+  modelo_codigo: string
+  modelo_descricao: string
+  detalhe_em: string
   sincronizado_em: string
 }
 
@@ -55,6 +67,8 @@ export interface RespostaOps {
   conferencia_mais_antiga: string
   /** Minutos desde a última conferência. null = nunca sincronizou. */
   idade_minutos: number | null
+  /** Quantas ordens ainda não tiveram o detalhe (modelo/observação) buscado. */
+  sem_detalhe: number
   ops: OrdemProducao[]
 }
 
@@ -66,6 +80,15 @@ export interface ResultadoSincronizacao {
   inalteradas: number
   removidas: number
   sincronizado_em: string
+}
+
+export interface ResultadoDetalhes {
+  ok: boolean
+  na_fila: number
+  buscadas: number
+  com_modelo: number
+  com_observacao: number
+  detalhe_em: string
 }
 
 export const producaoService = {
@@ -106,6 +129,27 @@ export const producaoService = {
     }
     return corpo as ResultadoSincronizacao
   },
+
+  /**
+   * Completa modelo/descrição/observações das ordens ABERTAS e EM EXECUÇÃO.
+   *
+   * Uma requisição por ordem no Bling (a listagem não traz esses dados), por
+   * isso é em lote pequeno e com cache de 6 h do lado do servidor. Chamado
+   * quando o painel abre e quando o administrador pede.
+   */
+  async detalhes(limite = 12): Promise<ResultadoDetalhes> {
+    const res = await fetch(`${baseUrl}/backend/v1/producao/detalhes?limite=${limite}`, {
+      method: 'POST',
+      headers: { Authorization: pb.authStore.token },
+    })
+    const corpo = (await res.json().catch(() => ({}))) as {
+      error?: string
+    } & Partial<ResultadoDetalhes>
+    if (!res.ok) {
+      throw new Error(corpo.error || 'Não foi possível buscar os detalhes das ordens.')
+    }
+    return corpo as ResultadoDetalhes
+  },
 }
 
 /** Rótulo curto do grupo, para chip e legenda. */
@@ -128,9 +172,40 @@ export function idadeDoDado(min: number | null): { texto: string; alerta: boolea
   if (min < 2) return { texto: 'agora mesmo', alerta: false }
   if (min < 60) return { texto: `há ${min} min`, alerta: false }
   const horas = Math.round(min / 60)
-  // O cron roda de 4 em 4 horas: até 5 h é o normal entre duas verificações.
   if (horas <= 5) return { texto: `há ${horas} h`, alerta: false }
   if (horas < 24) return { texto: `há ${horas} h — verifique o Bling`, alerta: true }
   const dias = Math.round(horas / 24)
   return { texto: `há ${dias} dia(s) — verifique o Bling`, alerta: true }
+}
+
+/** Data BR curta a partir de YYYY-MM-DD. '' quando não há data. */
+export function dataBr(iso: string): string {
+  if (!iso || iso.length < 10) return ''
+  const p = iso.slice(0, 10).split('-')
+  if (p.length !== 3) return ''
+  return `${p[2]}/${p[1]}`
+}
+
+/**
+ * Limpa a observação crua do Bling para exibição.
+ *
+ * O padrão da Perferro é "CLIENTE: NOME" seguido de "N° DE SÉRIE: XXX" — isso
+ * já é mostrado nos campos próprios (cliente), então repetir na observação só
+ * gasta linha. O que sobra é a informação de verdade ("boca reduzida",
+ * "Exaustor 60cm") e é isso que aparece.
+ */
+export function observacaoUtil(obs: string): string {
+  if (!obs) return ''
+  const linhas = obs.split('\n')
+  const restantes: string[] = []
+  for (let i = 0; i < linhas.length; i++) {
+    const l = linhas[i].trim()
+    if (!l) continue
+    const baixa = l.toLowerCase()
+    if (baixa.indexOf('cliente:') === 0) continue
+    if (baixa.indexOf('n° de série') === 0 || baixa.indexOf('nº de série') === 0) continue
+    if (baixa.indexOf('numero de serie') === 0 || baixa.indexOf('número de série') === 0) continue
+    restantes.push(l)
+  }
+  return restantes.join(' · ').trim()
 }

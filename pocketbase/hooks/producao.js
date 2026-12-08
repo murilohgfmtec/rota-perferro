@@ -1,26 +1,26 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 /**
- * LEITURA DAS ORDENS DE PRODUÇÃO (07/12/2026).
+ * LEITURA DAS ORDENS DE PRODUÇÃO (07/12/2026, ampliada em 08/12/2026).
  *
- * PEDIDO DO DONO: painel simples de OP no calendário, junto das OS e das
- * atividades comerciais, mostrando as abertas, as em execução com o nome do
- * colaborador responsável, e as finalizadas. Só administrador vê.
+ * PEDIDO DO DONO: painel de OP no calendário, junto das OS e das atividades
+ * comerciais, com abertas / em execução (com o responsável) / finalizadas, só
+ * para administrador. Depois: "mais informações sobre a OP, como o modelo,
+ * descrição e observações".
  *
  * ESTA ROTA NÃO FALA COM O BLING. Ela lê o espelho `bling_ops`, que a
- * sincronização mantém (producao_sync.js, sob demanda, e producao_cron.js,
- * automática 4x ao dia). Motivo: o calendário desenha um mês inteiro de uma
- * vez, e chamar o Bling a cada troca de mês, por cada usuário, gastaria a cota
- * da conta (3 req/s) e deixaria a tela lenta. Assim responde em milissegundos
- * e continua de pé com o Bling fora do ar.
+ * sincronização mantém (producao_sync.js). Motivo: o calendário desenha um mês
+ * inteiro de uma vez, e chamar o Bling a cada troca de mês, por cada usuário,
+ * gastaria a cota da conta (3 req/s) e deixaria a tela lenta. Assim responde em
+ * milissegundos e continua de pé com o Bling fora do ar.
  *
  * ARMADILHA DO JSVM: `findRecordsByFilter` com filtro vazio devolve lista
  * vazia FALSA — por isso `'id != ""'`. E sort só com campo real; a ordenação
  * por data é feita em memória.
  *
  * LIÇÃO DE 07/12/2026: um erro de sintaxe em qualquer ponto faz o PocketBase
- * descartar o arquivo inteiro e a rota responder 404 SEM log. Por isso as
- * rotas de OP ficam em arquivos separados: um erro não derruba os outros.
+ * descartar o arquivo inteiro e a rota responder 404 SEM log. Por isso cada
+ * rota de OP vive no seu arquivo: um erro não derruba os outros.
  */
 routerAdd(
   'GET',
@@ -146,6 +146,12 @@ routerAdd(
         fim_real: fim,
         qtd_itens: r.get('qtd_itens') || 0,
         observacoes: r.getString('observacoes'),
+        // Campos novos (08/12/2026): o que o Bling só manda no DETALHE, buscado
+        // por producao_detalhe.js e guardado no espelho.
+        modelo: r.getString('modelo') || '',
+        modelo_codigo: r.getString('modelo_codigo') || '',
+        modelo_descricao: r.getString('modelo_descricao') || '',
+        detalhe_em: r.getString('detalhe_em') || '',
         sincronizado_em: carimbo,
       })
     }
@@ -168,6 +174,13 @@ routerAdd(
       if (!isNaN(quando)) idadeMin = Math.round((Date.now() - quando) / 60000)
     }
 
+    // Quantas ainda estão sem o detalhe (modelo/observações). O painel usa
+    // para oferecer "completar detalhes" em vez de fingir que não falta nada.
+    let semDetalhe = 0
+    for (let i = 0; i < ops.length; i++) {
+      if (!ops[i].detalhe_em) semDetalhe++
+    }
+
     return e.json(200, {
       total: ops.length,
       resumo: {
@@ -180,6 +193,7 @@ routerAdd(
       ultima_sincronizacao: maisNova,
       conferencia_mais_antiga: maisAntiga,
       idade_minutos: idadeMin,
+      sem_detalhe: semDetalhe,
       ops: ops,
     })
   },
