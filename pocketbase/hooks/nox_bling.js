@@ -101,7 +101,7 @@ routerAdd('GET', '/backend/v1/nox/diagnostico', (e) => {
   let idProdutoExemplo = 0
   try {
     const rp = $http.send({
-      url: BASE + '/produtos?pagina=1&limite=1',
+      url: BASE + '/produtos?tipo=E&pagina=1&limite=1',
       method: 'GET',
       headers: cab,
       timeout: 25,
@@ -127,8 +127,8 @@ routerAdd('GET', '/backend/v1/nox/diagnostico', (e) => {
       caminho: idProdutoExemplo ? '/produtos/estruturas/' + idProdutoExemplo : '',
     },
     // Notas de entrada (compra) — o dono pediu explicitamente.
-    { recurso: 'notas_entrada', caminho: '/notas/entradas?pagina=1&limite=5' },
-    { recurso: 'notas_entrada_alt', caminho: '/nfe/recebidas?pagina=1&limite=5' },
+    { recurso: 'nfe', caminho: '/nfe?pagina=1&limite=5' },
+    { recurso: 'pedidos_compra', caminho: '/pedidos/compras?pagina=1&limite=5' },
   ]
 
   const respostas = []
@@ -209,6 +209,8 @@ routerAdd('GET', '/backend/v1/nox/diagnostico', (e) => {
       ordens_de_producao: funcionam.indexOf('ordens_producao') >= 0,
       pedidos_de_venda: funcionam.indexOf('pedidos_venda') >= 0,
       estrutura_de_produto: funcionam.indexOf('estruturas_produto') >= 0,
+      notas_de_entrada: funcionam.indexOf('nfe') >= 0,
+      composicao_por_produto: funcionam.indexOf('estrutura_produto') >= 0,
     },
     consultado_em: new Date().toISOString(),
   })
