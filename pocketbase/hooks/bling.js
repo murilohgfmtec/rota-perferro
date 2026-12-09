@@ -2155,7 +2155,7 @@ cronAdd('bling_pedidos_sync', '*/15 * * * *', () => {
  *    renovação consome um refresh (o Bling rotaciona), então renovar sem
  *    necessidade é criar chance de perder a rotação sem ganhar nada.
  */
-cronAdd('bling_token_automatico', '0 */3 * * *', () => {
+cronAdd('bling_token_automatico', '*/20 * * * *', () => {
   try {
     const BASE = 'https://api.bling.com.br/Api/v3'
     const segredoToken = $secrets.get('BLING_CLIENT_SECRET') || ''
@@ -2176,9 +2176,18 @@ cronAdd('bling_token_automatico', '0 */3 * * *', () => {
     if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
 
     // ── renovação (mesma regra do sincronizar) ──
+    // JANELA DE 60 MIN — corrigido em 09/12/2026.
+    //
+    // BUG REAL (causa do "preciso reautorizar todo dia"): a janela era de 10
+    // minutos e o cron rodava de 3 em 3 horas. Na imensa maioria dos ciclos a
+    // data dizia "ainda vale 2h", a condição era falsa e a rotina saía sem
+    // renovar NUNCA. O token morria por volta das 6h de vida e ninguém o
+    // renovava até o dono clicar em algo. Com 60 min de janela, todo ciclo
+    // horário acha o token dentro do prazo e renova de verdade.
+    const JANELA_RENOVACAO_MS = 60 * 60 * 1000
     const expiraAtual = cfgToken.getString('expira_em') || ''
     const vencendo = expiraAtual
-      ? Date.now() > new Date(expiraAtual).getTime() - 10 * 60 * 1000
+      ? Date.now() > new Date(expiraAtual).getTime() - JANELA_RENOVACAO_MS
       : false
 
     let refresh = ''
@@ -2454,10 +2463,15 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
     }
   }
 
+  // JANELA DE 60 MIN — corrigido em 09/12/2026 (mesmo motivo do cron).
+  // Com 10 minutos, a sincronização quase sempre encontrava o token "ainda
+  // válido" e saía sem renovar; o token morria e ninguém renovava.
+  const JANELA_SYNC_MS = 60 * 60 * 1000
   const expiraAtual = cfgToken.getString('expira_em') || ''
   const vencendo = expiraAtual
-    ? Date.now() > new Date(expiraAtual).getTime() - 10 * 60 * 1000
+    ? Date.now() > new Date(expiraAtual).getTime() - JANELA_SYNC_MS
     : false
+
   /**
    * TENTAR RENOVAR ANTES DE USAR — mesmo que a data diga que ainda vale.
    *
