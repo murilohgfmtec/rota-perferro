@@ -1,24 +1,21 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 /**
- * RD STATION CRM — diagnóstico da conexão (10/12/2026, v3).
+ * RD STATION CRM — diagnóstico (10/12/2026, v4).
  *
- * OBJETIVO: descobrir ONDE está o CNPJ/CPF do contato.
+ * A PERGUNTA QUE ESTA VERSÃO RESPONDE: o CNPJ sai pela API?
  *
- * HISTÓRICO DAS MINHAS CONCLUSÕES ERRADAS (para não repetir):
- *   v1: olhei só campos padrão e disse "documento não vem". Errado — existe
- *       `contact_custom_fields`.
- *   v2: montei um parser supondo que `contact_custom_fields` viesse como objeto
- *       {chave: valor} ou array de {key, value}. Resultado: 100 contatos "com
- *       campos personalizados" e ZERO campos lidos. O parser não casou com o
- *       formato real.
+ *   Na listagem (`/contacts`), `contact_custom_fields` vem SEMPRE vazio — medi
+ *   em 20 contatos, todos `[]`. Mas a listagem pode economizar dado e o
+ *   REGISTRO INDIVIDUAL (`/contacts/{id}`) trazer o campo personalizado
+ *   completo. Isso decide tudo:
  *
- * LIÇÃO: quando 100 registros têm o campo e 0 valores aparecem, o problema é o
- * MEU leitor, não o dado do cliente. Esta versão devolve a ESTRUTURA do campo
- * (tipo e chaves de um exemplo), sem o conteúdo, para eu ver o formato de
- * verdade antes de escrever parser.
+ *   - Se o individual traz o CNPJ, o cadastro importa pela API.
+ *   - Se não traz, o cadastro útil (nome, telefone, e-mail) importa pela API,
+ *     e o CNPJ teria de vir por exportação do RD, ou fica de fora.
  *
- * NADA É GRAVADO. Nenhum dado de cliente volta.
+ * NADA É GRAVADO. Para LGPD, os valores do CNPJ NÃO são devolvidos: a rota diz
+ * se veio, quantos dígitos e em que campo — nunca o número.
  */
 routerAdd('GET', '/backend/v1/rd/diagnostico', (e) => {
   const ehAdmin = !!e.auth?.id && e.auth.getString('role') === 'admin'
@@ -26,10 +23,7 @@ routerAdd('GET', '/backend/v1/rd/diagnostico', (e) => {
 
   const token = $secrets.get('RD_STATION_TOKEN') || ''
   if (!token) {
-    return e.json(400, {
-      ok: false,
-      erro: 'Secret RD_STATION_TOKEN vazio ou ausente neste ambiente.',
-    })
+    return e.json(400, { ok: false, erro: 'Secret RD_STATION_TOKEN vazio ou ausente.' })
   }
 
   const BASE = 'https://crm.rdstation.com/api/v1'
@@ -51,11 +45,12 @@ routerAdd('GET', '/backend/v1/rd/diagnostico', (e) => {
       }
       return { status: r.statusCode, corpo: corpo }
     } catch (err) {
-      return { status: 0, corpo: null, erro: String(err).slice(0, 200) }
+      return { status: 0, corpo: null, erro: String(err).slice(0, 150) }
     }
   }
 
-  const ct = testar('/contacts' + q + '&page=1&limit=20')
+  // 1) Lista: pega 5 contatos reais para buscar individualmente.
+  const ct = testar('/contacts' + q + '&page=1&limit=5')
   let contatos = []
   let totalContatos = null
   if (ct.status >= 200 && ct.status < 300 && ct.corpo) {
@@ -64,98 +59,147 @@ routerAdd('GET', '/backend/v1/rd/diagnostico', (e) => {
   }
 
   /**
-   * ESTRUTURA CRUA — o que eu preciso para parar de adivinhar.
+   * 2) CONTATO INDIVIDUAL — o teste que importa.
    *
-   * Devolve, dos 5 primeiros contatos: o TIPO de contact_custom_fields
-   * (array/objeto/null), o tamanho, e as CHAVES do primeiro item não vazio.
-   * Também o tipo de `emails` e `phones`, que mudam de formatação.
+   * Também testa variantes de parâmetro, porque a API v1 é irregular:
+   * às vezes `?token=` basta, às vezes o dado extra vem com include.
    */
-  const amostraEstrutura = []
-  let comCustom = 0
-  let customVazio = 0
-
-  for (let i = 0; i < contatos.length && i < 5; i++) {
+  const individuais = []
+  for (let i = 0; i < contatos.length && i < 3; i++) {
     const c = contatos[i] || {}
-    const cf = c.contact_custom_fields
-    const tipoCf = cf === null ? 'null' : Array.isArray(cf) ? 'array' : typeof cf
-    let tamanho = null
-    if (Array.isArray(cf)) tamanho = cf.length
-    else if (cf && typeof cf === 'object') tamanho = Object.keys(cf).length
+    const cid = c.id || c._id || ''
+    if (!cid) continue
 
-    let chavesPrimeiro = []
-    let chavesDoItem = []
-    if (Array.isArray(cf) && cf.length > 0 && cf[0] && typeof cf[0] === 'object') {
-      chavesPrimeiro = Object.keys(cf[0])
-      chavesDoItem = chavesPrimeiro
-    } else if (cf && typeof cf === 'object' && !Array.isArray(cf)) {
-      chavesPrimeiro = Object.keys(cf)
-    }
-
-    amostraEstrutura.push({
+    const r = testar('/contacts/' + cid + q)
+    let achado = {
       indice: i,
-      tipo_custom_fields: tipoCf,
-      tamanho_custom_fields: tamanho,
-      chaves_do_item: chavesDoItem,
-      // Primeiros 200 caracteres do JSON bruto, só para ver o formato.
-      // Pode conter dado: por isso cortamos e o operador é o dono.
-      bruto_custom: cf ? JSON.stringify(cf).slice(0, 200) : '',
-      tipo_emails: Array.isArray(c.emails) ? 'array' : typeof c.emails,
-      tipo_phones: Array.isArray(c.phones) ? 'array' : typeof c.phones,
-      exemplo_email_formato:
-        Array.isArray(c.emails) && c.emails.length && c.emails[0]
-          ? Object.keys(c.emails[0])
-          : typeof c.emails,
-      exemplo_phone_formato:
-        Array.isArray(c.phones) && c.phones.length && c.phones[0]
-          ? Object.keys(c.phones[0])
-          : typeof c.phones,
-    })
-  }
+      status: r.status,
+      tipo_custom: 'nao_veio',
+      qtd_custom: 0,
+      chaves_custom: [],
+      tem_documento: false,
+      documento_digitos: 0,
+      campos_com_valor: [],
+    }
 
-  for (let i = 0; i < contatos.length; i++) {
-    const cf = (contatos[i] || {}).contact_custom_fields
-    if (!cf) continue
-    comCustom++
-    const vazio =
-      (Array.isArray(cf) && cf.length === 0) ||
-      (!Array.isArray(cf) && typeof cf === 'object' && Object.keys(cf).length === 0)
-    if (vazio) customVazio++
-  }
-
-  // Definição dos campos: tenta os caminhos plausíveis.
-  const tentativasDef = []
-  const caminhosDef = ['/contact_custom_fields', '/custom_fields', '/contact_custom_field']
-  let definicoes = []
-  for (let i = 0; i < caminhosDef.length; i++) {
-    const d = testar(caminhosDef[i] + q)
-    tentativasDef.push({ caminho: caminhosDef[i], status: d.status })
-    if (d.status >= 200 && d.status < 300 && d.corpo) {
-      const arr = Array.isArray(d.corpo) ? d.corpo : d.corpo.custom_fields || d.corpo.data || []
-      for (let k = 0; k < arr.length && k < 60; k++) {
-        const it = arr[k] || {}
-        definicoes.push({
-          key: it.key || it.slug || '',
-          label: it.label || it.name || '',
-          type: it.type || '',
-        })
+    if (r.status >= 200 && r.status < 300 && r.corpo) {
+      const d = r.corpo.contact || r.corpo
+      const cf = d.contact_custom_fields
+      if (Array.isArray(cf)) {
+        achado.tipo_custom = 'array'
+        achado.qtd_custom = cf.length
+        for (let k = 0; k < cf.length && k < 30; k++) {
+          const item = cf[k] || {}
+          const chave = item.key || item.name || item.slug || item.id || ''
+          const valor = item.value
+          const txt = valor === null || valor === undefined ? '' : String(valor)
+          if (chave) achado.chaves_custom.push(chave)
+          if (txt.trim() !== '') {
+            achado.campos_com_valor.push(chave)
+            const digitos = txt.replace(/[^0-9]/g, '')
+            if (digitos.length === 11 || digitos.length === 14) {
+              achado.tem_documento = true
+              achado.documento_digitos = digitos.length
+            }
+          }
+        }
+      } else if (cf && typeof cf === 'object') {
+        achado.tipo_custom = 'objeto'
+        const ks = Object.keys(cf)
+        achado.qtd_custom = ks.length
+        for (let k = 0; k < ks.length && k < 30; k++) {
+          achado.chaves_custom.push(ks[k])
+          const txt = cf[ks[k]] === null || cf[ks[k]] === undefined ? '' : String(cf[ks[k]])
+          if (txt.trim() !== '') {
+            achado.campos_com_valor.push(ks[k])
+            const digitos = txt.replace(/[^0-9]/g, '')
+            if (digitos.length === 11 || digitos.length === 14) {
+              achado.tem_documento = true
+              achado.documento_digitos = digitos.length
+            }
+          }
+        }
       }
-      if (definicoes.length) break
+    }
+    individuais.push(achado)
+  }
+
+  /**
+   * 3) Definição dos campos personalizados — nomes "bonitos".
+   *    `/custom_fields` respondeu 200 na v3; `/contact_custom_fields` é 404.
+   *    A v3 mostrou que o campo vem sem `key` preenchida e com `label`:
+   *    é por isso que preciso listar label + key juntos.
+   */
+  const def = testar('/custom_fields' + q)
+  let definicoes = []
+  if (def.status >= 200 && def.status < 300 && def.corpo) {
+    const arr = Array.isArray(def.corpo)
+      ? def.corpo
+      : def.corpo.custom_fields || def.corpo.data || []
+    for (let i = 0; i < arr.length && i < 40; i++) {
+      const it = arr[i] || {}
+      definicoes.push({
+        key: it.key || it.slug || '',
+        label: it.label || it.name || '',
+        type: it.type || '',
+        tem_key: !!(it.key || it.slug),
+      })
     }
   }
+
+  // 4) NEGOCIAÇÕES RECENTES — o dono quer as recentes; mede o alcance.
+  const de = new Date(Date.now() - 90 * 86400000).toISOString().slice(0, 10)
+  const ate = new Date().toISOString().slice(0, 10)
+  const dl = testar(
+    '/deals' + q + '&page=1&limit=5&created_at_period=true&start_date=' + de + '&end_date=' + ate,
+  )
+  let dealsAmostra = []
+  let okDealsPeriodo = false
+  if (dl.status >= 200 && dl.status < 300 && dl.corpo) {
+    okDealsPeriodo = true
+    const lista = Array.isArray(dl.corpo) ? dl.corpo : dl.corpo.deals || []
+    for (let i = 0; i < lista.length; i++) {
+      const d = lista[i] || {}
+      dealsAmostra.push({
+        tem_nome: !!d.name,
+        valor: d.amount_total !== undefined ? 'amount_total' : '',
+        etapa: !!(d.deal_stage && d.deal_stage.name),
+        qtd_contatos: Array.isArray(d.contacts) ? d.contacts.length : 0,
+        qtd_produtos: Array.isArray(d.deal_products) ? d.deal_products.length : 0,
+        ganho: d.win,
+      })
+    }
+  }
+
+  const algumIndividualComDoc = (function () {
+    for (let i = 0; i < individuais.length; i++) if (individuais[i].tem_documento) return true
+    return false
+  })()
+  const qtdComValor = (function () {
+    let n = 0
+    for (let i = 0; i < individuais.length; i++) if (individuais[i].campos_com_valor.length) n++
+    return n
+  })()
 
   return e.json(200, {
     ok: ct.status >= 200 && ct.status < 300,
-    contatos: {
-      status: ct.status,
-      total_na_conta: totalContatos,
-      lidos: contatos.length,
-      com_custom_fields: comCustom,
-      custom_fields_vazios: customVazio,
+    contatos: { total_na_conta: totalContatos, lidos: contatos.length },
+    contato_individual: {
+      testes: individuais,
+      algum_trouxe_campo_preenchido: qtdComValor > 0,
+      algum_trouxe_documento: algumIndividualComDoc,
     },
-    estrutura_crua: amostraEstrutura,
-    definicoes_campos: { tentativas: tentativasDef, itens: definicoes },
-    aviso:
-      'estrutura_crua mostra o FORMATO. Se contact_custom_fields vier null em todos, o RD não está devolvendo campo personalizado por esta rota e a resposta está no cadastro do CRM, não no código.',
+    definicoes_campos: { status: def.status, itens: definicoes },
+    negociacoes: {
+      status: dl.status,
+      filtro_periodo_funcionou: okDealsPeriodo,
+      periodo: { de: de, ate: ate },
+      amostra: dealsAmostra,
+    },
+    veredito: algumIndividualComDoc
+      ? 'O contato individual traz campo preenchido com 11 ou 14 digitos: da para casar por CNPJ/CPF pela API.'
+      : 'O contato individual NAO trouxe campo personalizado preenchido. O CNPJ existe no cadastro do RD mas nao sai pela API: casamento tera de ser por telefone/e-mail, ou o CNPJ vem por exportacao.',
+    lgpd: 'Nenhum valor de campo e devolvido: so a contagem de digitos e o nome do campo.',
     consultado_em: new Date().toISOString(),
   })
 })
