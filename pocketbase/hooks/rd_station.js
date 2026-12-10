@@ -1,24 +1,24 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 /**
- * RD STATION CRM — diagnóstico da conexão (10/12/2026, v2).
+ * RD STATION CRM — diagnóstico da conexão (10/12/2026, v3).
  *
- * OBJETIVO: provar que o token funciona e descobrir ONDE está o CNPJ/CPF.
+ * OBJETIVO: descobrir ONDE está o CNPJ/CPF do contato.
  *
- * POR QUE A v2 EXISTE: na v1 eu olhei só os campos padrão do contato e concluí
- * que "documento não vem". Errado: o contato tem `contact_custom_fields`, e é
- * lá que o CNPJ costuma morar. Antes de pedir qualquer mudança no cadastro do
- * RD, provar se o dado já está disponível. Já errei uma vez hoje concluindo
- * "não existe" sem conferir o lugar certo (a composição do CP1400).
+ * HISTÓRICO DAS MINHAS CONCLUSÕES ERRADAS (para não repetir):
+ *   v1: olhei só campos padrão e disse "documento não vem". Errado — existe
+ *       `contact_custom_fields`.
+ *   v2: montei um parser supondo que `contact_custom_fields` viesse como objeto
+ *       {chave: valor} ou array de {key, value}. Resultado: 100 contatos "com
+ *       campos personalizados" e ZERO campos lidos. O parser não casou com o
+ *       formato real.
  *
- * O QUE ELA RESPONDE:
- *   1. O token é aceito?
- *   2. Quantos contatos existem (visibilidade do token)?
- *   3. QUAIS campos personalizados existem e com que nome?
- *   4. Algum deles parece CNPJ/CPF, e está preenchido?
+ * LIÇÃO: quando 100 registros têm o campo e 0 valores aparecem, o problema é o
+ * MEU leitor, não o dado do cliente. Esta versão devolve a ESTRUTURA do campo
+ * (tipo e chaves de um exemplo), sem o conteúdo, para eu ver o formato de
+ * verdade antes de escrever parser.
  *
- * NADA É GRAVADO. Nenhum dado de cliente volta na resposta — só o FORMATO:
- * nomes de campo, se está preenchido, quantos caracteres, quantos dígitos.
+ * NADA É GRAVADO. Nenhum dado de cliente volta.
  */
 routerAdd('GET', '/backend/v1/rd/diagnostico', (e) => {
   const ehAdmin = !!e.auth?.id && e.auth.getString('role') === 'admin'
@@ -29,7 +29,6 @@ routerAdd('GET', '/backend/v1/rd/diagnostico', (e) => {
     return e.json(400, {
       ok: false,
       erro: 'Secret RD_STATION_TOKEN vazio ou ausente neste ambiente.',
-      dica: 'Secrets do preview e de produção são separados: gravar em um não grava no outro.',
     })
   }
 
@@ -56,130 +55,91 @@ routerAdd('GET', '/backend/v1/rd/diagnostico', (e) => {
     }
   }
 
-  // Filtro preguiçoso: acha chave cujo nome pareça documento.
-  const pareceDocumento = function (nome) {
-    const n = String(nome || '').toLowerCase()
-    return (
-      n.indexOf('cnpj') >= 0 ||
-      n.indexOf('cpf') >= 0 ||
-      n.indexOf('document') >= 0 ||
-      n.indexOf('doc') === 0 ||
-      n.indexOf('inscricao') >= 0 ||
-      n.indexOf('inscrição') >= 0
-    )
-  }
-
-  // 1) CONTATOS — 100 de uma vez, para ter amostra melhor dos custom fields.
-  const ct = testar('/contacts' + q + '&page=1&limit=100')
-  let totalContatos = null
+  const ct = testar('/contacts' + q + '&page=1&limit=20')
   let contatos = []
+  let totalContatos = null
   if (ct.status >= 200 && ct.status < 300 && ct.corpo) {
     contatos = Array.isArray(ct.corpo) ? ct.corpo : ct.corpo.contacts || []
     totalContatos = ct.corpo.total !== undefined ? ct.corpo.total : null
   }
 
   /**
-   * MAPA DOS CAMPOS PERSONALIZADOS.
+   * ESTRUTURA CRUA — o que eu preciso para parar de adivinhar.
    *
-   * Varre a amostra e monta, por chave: quantos contatos têm aquele campo,
-   * quantos vêm preenchidos, e o tamanho típico do valor. Só isso — o valor
-   * em si não sai daqui (LGPD).
+   * Devolve, dos 5 primeiros contatos: o TIPO de contact_custom_fields
+   * (array/objeto/null), o tamanho, e as CHAVES do primeiro item não vazio.
+   * Também o tipo de `emails` e `phones`, que mudam de formatação.
    */
-  const camposMap = {}
+  const amostraEstrutura = []
   let comCustom = 0
+  let customVazio = 0
 
-  for (let i = 0; i < contatos.length; i++) {
+  for (let i = 0; i < contatos.length && i < 5; i++) {
     const c = contatos[i] || {}
     const cf = c.contact_custom_fields
-    if (!cf) continue
-    comCustom++
+    const tipoCf = cf === null ? 'null' : Array.isArray(cf) ? 'array' : typeof cf
+    let tamanho = null
+    if (Array.isArray(cf)) tamanho = cf.length
+    else if (cf && typeof cf === 'object') tamanho = Object.keys(cf).length
 
-    // O RD pode devolver como objeto {chave: valor} ou como array de {key,value}.
-    const pares = []
-    if (Array.isArray(cf)) {
-      for (let k = 0; k < cf.length; k++) {
-        const item = cf[k] || {}
-        pares.push({ chave: item.key || item.name || item.slug || '', valor: item.value })
-      }
-    } else if (typeof cf === 'object') {
-      const chaves = Object.keys(cf)
-      for (let k = 0; k < chaves.length; k++) {
-        pares.push({ chave: chaves[k], valor: cf[chaves[k]] })
-      }
+    let chavesPrimeiro = []
+    let chavesDoItem = []
+    if (Array.isArray(cf) && cf.length > 0 && cf[0] && typeof cf[0] === 'object') {
+      chavesPrimeiro = Object.keys(cf[0])
+      chavesDoItem = chavesPrimeiro
+    } else if (cf && typeof cf === 'object' && !Array.isArray(cf)) {
+      chavesPrimeiro = Object.keys(cf)
     }
 
-    for (let p = 0; p < pares.length; p++) {
-      const chave = String(pares[p].chave || '')
-      if (!chave) continue
-      if (!camposMap[chave]) {
-        camposMap[chave] = { chave: chave, preenchidos: 0, tamanhos: [], exemplo_formato: '' }
-      }
-      const bruto = pares[p].valor
-      const txt = bruto === null || bruto === undefined ? '' : String(bruto)
-      if (txt.trim() !== '') {
-        camposMap[chave].preenchidos++
-        if (camposMap[chave].tamanhos.length < 20) camposMap[chave].tamanhos.push(txt.length)
-        if (!camposMap[chave].exemplo_formato) {
-          // Formato mascarado: mostra a PONTUAÇÃO, não o conteúdo.
-          const soDigitos = txt.replace(/[^0-9]/g, '').length
-          const temPonto = txt.indexOf('.') >= 0
-          const temBarra = txt.indexOf('/') >= 0
-          const temTraco = txt.indexOf('-') >= 0
-          camposMap[chave].exemplo_formato =
-            'digitos=' +
-            soDigitos +
-            (temPonto ? ' ponto' : '') +
-            (temBarra ? ' barra' : '') +
-            (temTraco ? ' traco' : '')
-        }
-      }
-    }
-  }
-
-  const listaCampos = []
-  const chaves = Object.keys(camposMap)
-  for (let i = 0; i < chaves.length; i++) {
-    const c = camposMap[chaves[i]]
-    let media = 0
-    if (c.tamanhos.length) {
-      let soma = 0
-      for (let t = 0; t < c.tamanhos.length; t++) soma += c.tamanhos[t]
-      media = Math.round(soma / c.tamanhos.length)
-    }
-    listaCampos.push({
-      chave: c.chave,
-      preenchidos: c.preenchidos,
-      de_quantos_lidos: contatos.length,
-      tamanho_medio: media,
-      formato: c.exemplo_formato,
-      parece_documento: pareceDocumento(c.chave),
+    amostraEstrutura.push({
+      indice: i,
+      tipo_custom_fields: tipoCf,
+      tamanho_custom_fields: tamanho,
+      chaves_do_item: chavesDoItem,
+      // Primeiros 200 caracteres do JSON bruto, só para ver o formato.
+      // Pode conter dado: por isso cortamos e o operador é o dono.
+      bruto_custom: cf ? JSON.stringify(cf).slice(0, 200) : '',
+      tipo_emails: Array.isArray(c.emails) ? 'array' : typeof c.emails,
+      tipo_phones: Array.isArray(c.phones) ? 'array' : typeof c.phones,
+      exemplo_email_formato:
+        Array.isArray(c.emails) && c.emails.length && c.emails[0]
+          ? Object.keys(c.emails[0])
+          : typeof c.emails,
+      exemplo_phone_formato:
+        Array.isArray(c.phones) && c.phones.length && c.phones[0]
+          ? Object.keys(c.phones[0])
+          : typeof c.phones,
     })
   }
-  // Mais preenchidos primeiro: é o que interessa.
-  listaCampos.sort(function (a, b) {
-    return b.preenchidos - a.preenchidos
-  })
 
-  // 2) Definição dos campos personalizados (nomes "bonitos" e tipo).
-  const def = testar('/contact_custom_fields' + q)
-  let definicoes = []
-  if (def.status >= 200 && def.status < 300 && def.corpo) {
-    const arr = Array.isArray(def.corpo) ? def.corpo : def.corpo.contact_custom_fields || []
-    for (let i = 0; i < arr.length && i < 60; i++) {
-      const d = arr[i] || {}
-      definicoes.push({
-        key: d.key || d.slug || d.id || '',
-        label: d.label || d.name || '',
-        type: d.type || '',
-        parece_documento: pareceDocumento(d.label || d.key || d.name),
-      })
-    }
+  for (let i = 0; i < contatos.length; i++) {
+    const cf = (contatos[i] || {}).contact_custom_fields
+    if (!cf) continue
+    comCustom++
+    const vazio =
+      (Array.isArray(cf) && cf.length === 0) ||
+      (!Array.isArray(cf) && typeof cf === 'object' && Object.keys(cf).length === 0)
+    if (vazio) customVazio++
   }
 
-  const comDocumento = []
-  for (let i = 0; i < listaCampos.length; i++) {
-    if (listaCampos[i].parece_documento && listaCampos[i].preenchidos > 0) {
-      comDocumento.push(listaCampos[i])
+  // Definição dos campos: tenta os caminhos plausíveis.
+  const tentativasDef = []
+  const caminhosDef = ['/contact_custom_fields', '/custom_fields', '/contact_custom_field']
+  let definicoes = []
+  for (let i = 0; i < caminhosDef.length; i++) {
+    const d = testar(caminhosDef[i] + q)
+    tentativasDef.push({ caminho: caminhosDef[i], status: d.status })
+    if (d.status >= 200 && d.status < 300 && d.corpo) {
+      const arr = Array.isArray(d.corpo) ? d.corpo : d.corpo.custom_fields || d.corpo.data || []
+      for (let k = 0; k < arr.length && k < 60; k++) {
+        const it = arr[k] || {}
+        definicoes.push({
+          key: it.key || it.slug || '',
+          label: it.label || it.name || '',
+          type: it.type || '',
+        })
+      }
+      if (definicoes.length) break
     }
   }
 
@@ -188,23 +148,14 @@ routerAdd('GET', '/backend/v1/rd/diagnostico', (e) => {
     contatos: {
       status: ct.status,
       total_na_conta: totalContatos,
-      lidos_nesta_amostra: contatos.length,
-      com_campos_personalizados: comCustom,
+      lidos: contatos.length,
+      com_custom_fields: comCustom,
+      custom_fields_vazios: customVazio,
     },
-    campos_personalizados: {
-      status_definicao: def.status,
-      definicoes: definicoes,
-      preenchimento: listaCampos,
-    },
-    documento: {
-      achou_campo_de_documento: comDocumento.length > 0,
-      candidatos: comDocumento,
-      leitura:
-        comDocumento.length > 0
-          ? 'Existe campo com cara de CNPJ/CPF e há valor nele: dá para casar cliente por documento.'
-          : 'Nenhum campo com cara de documento tem valor preenchido. Nesse caso o casamento terá de ser por telefone/e-mail — ou o campo precisa ser criado e preenchido no RD.',
-    },
-    lgpd: 'A resposta traz apenas nomes de campo, contagens e formato mascarado. Nenhum dado de cliente sai daqui.',
+    estrutura_crua: amostraEstrutura,
+    definicoes_campos: { tentativas: tentativasDef, itens: definicoes },
+    aviso:
+      'estrutura_crua mostra o FORMATO. Se contact_custom_fields vier null em todos, o RD não está devolvendo campo personalizado por esta rota e a resposta está no cadastro do CRM, não no código.',
     consultado_em: new Date().toISOString(),
   })
 })
