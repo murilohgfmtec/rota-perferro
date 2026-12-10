@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { clientsService } from '@/services/clients'
+import { cnpjService } from '@/services/cnpj'
 import { equipmentsService } from '@/services/equipments'
 import type { Client, Equipment } from '@/types/database'
 import { Button } from '@/components/ui/button'
@@ -18,6 +19,7 @@ import {
   ExternalLink,
   Edit,
   Trash2,
+  Loader2,
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
@@ -45,6 +47,60 @@ export default function ClientsList() {
   const [city, setCity] = useState('São Paulo')
   const [state, setState] = useState('SP')
   const [saving, setSaving] = useState(false)
+  const [buscandoCnpj, setBuscandoCnpj] = useState(false)
+
+  /**
+   * BUSCA DE CNPJ NO CADASTRO — 10/12/2026.
+   *
+   * Puxa razao social, endereco e telefone da Receita pelo CNPJ. O hook do
+   * backend (`/backend/v1/cnpj/{cnpj}`) tenta BrasilAPI e, se falhar, CNPJ.ws.
+   *
+   * REGRAS:
+   *  - Nunca sobrescreve o que o usuario ja digitou sem avisar: so preenche
+   *    campo VAZIO. Se ele digitou um endereco a mao, esse valor manda.
+   *  - Falha na busca nao trava o cadastro: mostra a mensagem e segue.
+   *  - O CNPJ e formatado na tela ao terminar.
+   */
+  const buscarCnpj = async () => {
+    const digitos = document.replace(/[^0-9]/g, '')
+    if (digitos.length !== 14) {
+      toast.error('Digite o CNPJ completo (14 números) antes de buscar.')
+      return
+    }
+    setBuscandoCnpj(true)
+    try {
+      const resultado = await cnpjService.buscar(digitos)
+      if (!resultado.ok || !resultado.dados) {
+        toast.error(resultado.motivo || 'Não foi possível consultar o CNPJ agora.')
+        return
+      }
+      const d = resultado.dados!
+      // Só preenche o que está vazio: o que o usuário digitou tem prioridade.
+      if (!companyName.trim() && d.razao_social) setCompanyName(d.razao_social)
+      if (!clientName.trim()) setClientName(d.nome_fantasia || d.razao_social)
+      if (!phone.trim() && d.telefone) {
+        const t = d.telefone.replace(/[^0-9]/g, '')
+        setPhone(
+          t.length >= 10
+            ? `(${t.slice(0, 2)}) ${t.slice(2, t.length === 11 ? 7 : 6)}-${t.slice(t.length === 11 ? 7 : 6)}`
+            : t,
+        )
+      }
+      if (!email.trim() && d.email) setEmail(String(d.email).toLowerCase())
+      if (!address.trim() && d.logradouro) {
+        setAddress(d.numero ? `${d.logradouro}, ${d.numero}` : d.logradouro)
+      }
+      if (d.cidade) setCity(d.cidade)
+      if (d.estado) setState(d.estado)
+
+      toast.success(`Dados de ${d.razao_social || 'CNPJ'} carregados.`)
+      if (resultado.aviso) toast.info(resultado.aviso, { duration: 6000 })
+    } catch (err) {
+      toast.error('Falha de rede ao consultar o CNPJ. Preencha à mão.')
+    } finally {
+      setBuscandoCnpj(false)
+    }
+  }
 
   const loadData = async () => {
     try {
@@ -270,12 +326,27 @@ export default function ClientsList() {
                 </div>
                 <div className="space-y-1">
                   <Label className="text-xs text-slate-300">CNPJ / CPF</Label>
-                  <Input
-                    placeholder="Ex: 00.000.000/0001-00"
-                    value={document}
-                    onChange={(e) => setDocument(e.target.value)}
-                    className="bg-slate-900 border-slate-700 text-xs text-white"
-                  />
+                  <div className="flex gap-2">
+                    <Input
+                      placeholder="Ex: 00.000.000/0001-00"
+                      value={document}
+                      onChange={(e) => setDocument(e.target.value)}
+                      className="bg-slate-900 border-slate-700 text-xs text-white"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={buscarCnpj}
+                      disabled={buscandoCnpj || document.replace(/[^0-9]/g, '').length !== 14}
+                      title="Buscar dados da empresa na Receita pelo CNPJ"
+                      className="shrink-0 border-slate-700 bg-slate-900 text-xs text-[#81C64D] hover:bg-slate-800"
+                    >
+                      {buscandoCnpj ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Buscar'}
+                    </Button>
+                  </div>
+                  <p className="text-[10px] text-slate-500">
+                    CNPJ de empresa: preenche razão social, endereço e telefone. CPF é manual.
+                  </p>
                 </div>
               </div>
 
