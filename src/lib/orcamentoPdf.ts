@@ -267,13 +267,42 @@ export function gerarHtmlOrcamento(d: DadosOrcamento & { emitente?: DadosEmitent
     </div>`
     : ''
 
-  // --------------------------------------------------- página de anexos
+  /**
+   * PRANCHA DO PROJETO — abaixo das observações, acima do fecho.
+   *
+   * PEDIDO DO DONO (09/12/2026): "Coloque essa foto de como ficaria os
+   * equipamentos no imóvel. Abaixo do campo observações, logo acima do
+   * atenciosamente."
+   *
+   * Então a PRANCHA DO PROJETO (a primeira imagem anexada à proposta) sai da
+   * página de anexos do fim do documento e passa a aparecer aqui, entre as
+   * observações e o fecho. Ela fica grande, de largura cheia, porque é a
+   * ilustração que vende o serviço — e `page-break-inside:avoid` mantém a
+   * imagem inteira na mesma folha do fecho quando cabe.
+   *
+   * Só a primeira imagem entra aqui: se o dono anexar mais de uma, as demais
+   * continuam na página de anexos, para o documento não virar álbum.
+   */
   const anexosImagem = d.anexos.filter((a) => /\.(jpe?g|png|webp)$/i.test(a.nome))
   const anexosDoc = d.anexos.filter((a) => !/\.(jpe?g|png|webp)$/i.test(a.nome))
-  const paginaAnexos = d.anexos.length
-    ? `<div style="page-break-before:always">
-      ${tituloSecao('Anexos')}
-      ${anexosImagem
+  const pranchaProjeto = anexosImagem[0]
+  const anexosImagemRestantes = anexosImagem.slice(1)
+
+  const secaoProjeto = pranchaProjeto
+    ? `<div style="margin-top:14px;page-break-inside:avoid">
+      <div style="border:1px solid ${CINZA_LINHA};border-radius:8px;overflow:hidden">
+        <div style="background:${CINZA_FUNDO};border-bottom:1px solid ${CINZA_LINHA};padding:6px 10px;font-size:7.5pt;color:${AZUL};font-weight:700;text-transform:uppercase;letter-spacing:.7px">Como ficam os equipamentos no imóvel</div>
+        <img src="${absoluta(pranchaProjeto.url)}" style="display:block;width:100%;max-height:430px;object-fit:contain;background:#ffffff" />
+      </div>
+    </div>`
+    : ''
+
+  // --------------------------------------------------- página de anexos
+  const paginaAnexos =
+    anexosImagemRestantes.length || anexosDoc.length
+      ? `<div style="page-break-before:always">
+      ${anexosImagemRestantes.length ? tituloSecao('Anexos') : tituloSecao('Documentos anexados')}
+      ${anexosImagemRestantes
         .map(
           (a) => `<div style="margin-bottom:12px;page-break-inside:avoid">
           <img src="${absoluta(a.url)}" style="width:100%;max-height:470px;object-fit:contain;border:1px solid ${CINZA_LINHA};border-radius:8px" />
@@ -287,7 +316,7 @@ export function gerarHtmlOrcamento(d: DadosOrcamento & { emitente?: DadosEmitent
           : ''
       }
     </div>`
-    : ''
+      : ''
 
   // --------------------------------------- SEÇÃO DO PARCEIRO COMERCIAL
   // Pedido do dono: o revendedor precisa de seção PRÓPRIA, com a logo e as
@@ -489,6 +518,9 @@ ${
     </div>`
     : ''
 }
+
+<!-- ==================== PRANCHA DO PROJETO ==================== -->
+${secaoProjeto}
 
 <!-- ==================== FECHO ==================== -->
 <!--

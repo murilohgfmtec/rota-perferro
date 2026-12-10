@@ -692,6 +692,11 @@ export default function OrcamentoEditor() {
       if (dados.revendedor?.id) setRevendedorId(dados.revendedor.id)
       setProposta({ id: dados.proposta.id, numero: dados.proposta.numero })
       setNumero(dados.proposta.numero || '')
+      // Anexos já gravados: aparecem na lista ao reabrir o orçamento. Antes a
+      // lista só era preenchida no momento do envio, então ao reabrir a seção
+      // "Anexos" parecia vazia mesmo com arquivos gravados (e o usuário
+      // reenviava o mesmo projeto, duplicando).
+      setAnexosAtuais((dados.anexos || []).map((a) => ({ nome: a.nome })))
       // Guarda o registro carregado: salvar ATUALIZA este orçamento.
       setOrcamentoExistenteId(dados.proposta.id)
       if (!silencioso) {
