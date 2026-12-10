@@ -28,9 +28,9 @@ routerAdd('GET', '/backend/v1/cnpj/{cnpj}', (e) => {
   // Exige login: consulta de CNPJ é recurso interno, não público.
   if (!e.auth?.id) return e.unauthorizedError('Precisa estar logado.')
 
-  const bruto = String(e.request.url.query().get('cnpj') || '')
-  const soDigitos = bruto.replace(/[^0-9]/g, '')
-
+  // pathParam não existe neste runtime: extraio o CNPJ do caminho da URL.
+  const bruto = String(e.request.url.path || '')
+  const soDigitos = (bruto.split('/').pop() || '').replace(/[^0-9]/g, '')
   if (soDigitos.length !== 14) {
     return e.json(400, {
       ok: false,
