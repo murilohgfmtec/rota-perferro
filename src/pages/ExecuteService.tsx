@@ -54,6 +54,7 @@ import {
   PauseCircle,
   PlayCircle,
   Image as ImageIcon,
+  RotateCcw,
   ZoomIn,
   Wrench,
 } from 'lucide-react'
@@ -1618,7 +1619,181 @@ export default function ExecuteService() {
         </div>
       )}
 
-      {/* Parecer Técnico Geral apenas para OS sem equipamentos vinculados (se tiver equipamentos, o parecer fica dentro de cada cartão) */}
+      {/* FOTOS DO SERVICO — OS SEM EQUIPAMENTO (pedido do dono, 09/12/2026).
+
+          PROBLEMA: quando a OS nao tem equipamento vinculado, a tela cai no
+          bloco de fallback (pecas + parecer geral) e as fotos simplesmente nao
+          apareciam — o tecnico nao tinha como anexar nada. Isso e justamente o
+          caso em que a foto MAIS importa: sem equipamento cadastrado, ninguem
+          sabe o modelo nem a quantidade, e a imagem e o unico registro do que
+          foi encontrado.
+
+          POR QUE NAO REUSAR O EquipmentExecutionCard: ele e por aparelho (tem
+          questionario, pecas e fotos daquele equipamento). Aqui nao existe
+          aparelho: a foto e do SERVICO como um todo.
+
+          COMO SALVA: sem equipmentId. O save ja trata isso — as fotos vao para
+          report.photos e o PDF as mostra no bloco "Registro Fotografico Geral
+          da OS", que ja existia (src/lib/pdfReport.ts). Ou seja: o dado ja
+          estava certo; faltava a porta de entrada.
+
+          DUAS ENTRADAS, igual as outras OS: camera (capture) e galeria (sem
+          capture). O tecnico nao precisa adivinhar o que o aparelho vai abrir. */}
+      {orderEquipments.length === 0 && (
+        <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div>
+              <h2 className="text-sm font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                <span className="flex items-center justify-center w-5 h-5 rounded-full bg-[#81C64D] text-[#121926] text-xs font-bold">
+                  2
+                </span>
+                <Camera className="w-4 h-4 text-[#81C64D]" />
+                Fotos do Servico
+              </h2>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Registro fotografico geral desta OS. Use quando o equipamento nao foi identificado
+                ou quando a foto e do local/servico como um todo.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-lg bg-[#121926] border border-slate-800 text-[#81C64D] font-medium text-xs">
+              {existingPhotos.length - deletedPhotos.length + newPhotos.length}/10 fotos
+            </span>
+          </div>
+
+          {!(order.status === 'finished' && !isAdmin) && (
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap gap-2">
+                <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 hover:border-[#81C64D]/60">
+                  <Camera className="w-3.5 h-3.5 text-[#81C64D]" />
+                  Tirar foto
+                  <input
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    multiple
+                    disabled={
+                      processingPhoto ||
+                      existingPhotos.length - deletedPhotos.length + newPhotos.length >= 10
+                    }
+                    className="hidden"
+                    onChange={(e) => handlePhotoSelect(e)}
+                  />
+                </label>
+                <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-200 hover:border-[#81C64D]/60">
+                  <ImageIcon className="w-3.5 h-3.5 text-[#81C64D]" />
+                  Escolher da galeria
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*"
+                    multiple
+                    disabled={
+                      processingPhoto ||
+                      existingPhotos.length - deletedPhotos.length + newPhotos.length >= 10
+                    }
+                    className="hidden"
+                    onChange={(e) => handlePhotoSelect(e)}
+                  />
+                </label>
+              </div>
+              {processingPhoto && (
+                <span className="text-[11px] text-[#81C64D] flex items-center gap-1.5">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Otimizando imagem...
+                </span>
+              )}
+            </div>
+          )}
+
+          {existingPhotos.length - deletedPhotos.length + newPhotos.length === 0 ? (
+            <div className="text-center py-6 text-slate-500 text-xs border border-dashed border-slate-800 rounded-xl">
+              Nenhuma foto anexada a este servico ainda.
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+              {existingPhotos.map((photoName) => {
+                const marcadaParaExcluir = deletedPhotos.includes(photoName)
+                const url = existingReport
+                  ? serviceReportsService.getFileUrl(existingReport, photoName)
+                  : ''
+                return (
+                  <div
+                    key={photoName}
+                    className={`relative group rounded-xl overflow-hidden border ${
+                      marcadaParaExcluir
+                        ? 'border-rose-900/60 opacity-40 bg-rose-950/20'
+                        : 'border-slate-800 bg-slate-950'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => url && setPreviewModalUrl(url)}
+                      className="aspect-video w-full overflow-hidden bg-slate-950 flex items-center justify-center"
+                    >
+                      {url ? (
+                        <img
+                          src={url}
+                          alt="Foto do servico"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ImageIcon className="w-5 h-5 text-slate-600" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        marcadaParaExcluir
+                          ? handleUndoRemoveExistingPhoto(photoName)
+                          : handleRemoveExistingPhoto(photoName)
+                      }
+                      className="absolute top-1 right-1 rounded-md bg-slate-900/90 p-1 text-slate-300 hover:text-white"
+                      title={marcadaParaExcluir ? 'Desfazer remocao' : 'Remover foto'}
+                    >
+                      {marcadaParaExcluir ? (
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+                )
+              })}
+
+              {newPhotos.map((p, idx) => (
+                <div
+                  key={`nova-${idx}`}
+                  className="relative group rounded-xl overflow-hidden border border-[#81C64D]/40 bg-slate-950"
+                >
+                  <button
+                    type="button"
+                    onClick={() => p.previewUrl && setPreviewModalUrl(p.previewUrl)}
+                    className="aspect-video w-full overflow-hidden bg-slate-950 flex items-center justify-center"
+                  >
+                    <img
+                      src={p.previewUrl}
+                      alt="Nova foto"
+                      className="w-full h-full object-cover"
+                    />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveNewPhoto(idx)}
+                    className="absolute top-1 right-1 rounded-md bg-slate-900/90 p-1 text-slate-300 hover:text-white"
+                    title="Remover foto"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="absolute bottom-1 left-1 rounded bg-[#81C64D] px-1.5 py-0.5 text-[9px] font-bold text-[#121926]">
+                    nova
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Parecer Tecnico Geral apenas para OS sem equipamentos vinculados */}
       {orderEquipments.length === 0 && (
         <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 space-y-4">
           <div className="flex items-center justify-between border-b border-slate-800 pb-3">
