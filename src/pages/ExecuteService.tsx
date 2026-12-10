@@ -1648,11 +1648,11 @@ export default function ExecuteService() {
                   2
                 </span>
                 <Camera className="w-4 h-4 text-[#81C64D]" />
-                Fotos do Servico
+                Fotos do Serviço
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Registro fotografico geral desta OS. Use quando o equipamento nao foi identificado
-                ou quando a foto e do local/servico como um todo.
+                Registro fotográfico geral desta OS. Use quando o equipamento não foi identificado
+                ou quando a foto é do local ou do serviço como um todo.
               </p>
             </div>
             <span className="px-2.5 py-1 rounded-lg bg-[#121926] border border-slate-800 text-[#81C64D] font-medium text-xs">
@@ -1706,7 +1706,7 @@ export default function ExecuteService() {
 
           {existingPhotos.length - deletedPhotos.length + newPhotos.length === 0 ? (
             <div className="text-center py-6 text-slate-500 text-xs border border-dashed border-slate-800 rounded-xl">
-              Nenhuma foto anexada a este servico ainda.
+              Nenhuma foto anexada a este serviço ainda.
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
