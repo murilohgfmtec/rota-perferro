@@ -587,27 +587,15 @@ export default function ExecuteService() {
     const files = e.target.files
     if (!files || files.length === 0) return
 
-    const totalCurrentPhotos = existingPhotos.length - deletedPhotos.length + newPhotos.length
-
-    if (totalCurrentPhotos >= 10) {
-      toast.error('Limite máximo de 10 fotos por ordem de serviço atingido.')
-      e.target.value = ''
-      return
-    }
-
+    // Sem teto de fotos por OS: o limite que existia (10) foi retirado em
+    // 10/12/2026 a pedido do dono. O banco aceita ate 500. O unico limite
+    // pratico agora e o espaco do aparelho no modo offline, e esse e avisado.
     setProcessingPhoto(true)
     let addedCount = 0
 
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i]
-        const currentCount =
-          existingPhotos.length - deletedPhotos.length + newPhotos.length + addedCount
-
-        if (currentCount >= 10) {
-          toast.warning('Limite de 10 fotos atingido. Algumas imagens adicionais foram ignoradas.')
-          break
-        }
 
         // Validação inicial de extensão e tamanho
         const validation = validateImageFile(file)
@@ -1421,7 +1409,7 @@ export default function ExecuteService() {
                 {usedItems.length} peça(s) no total
               </span>
               <span className="px-2.5 py-1 rounded-lg bg-[#121926] border border-slate-800 text-[#81C64D] font-medium">
-                {existingPhotos.length - deletedPhotos.length + newPhotos.length}/10 fotos
+                {existingPhotos.length - deletedPhotos.length + newPhotos.length} foto(s) nesta OS
               </span>
             </div>
           </div>
@@ -1478,7 +1466,7 @@ export default function ExecuteService() {
                   totalGlobalPhotos={
                     existingPhotos.length - deletedPhotos.length + newPhotos.length
                   }
-                  maxPhotos={10}
+                  maxPhotos={500}
                   disabled={order.status === 'finished' && !isAdmin}
                 />
               )
@@ -1656,7 +1644,7 @@ export default function ExecuteService() {
               </p>
             </div>
             <span className="px-2.5 py-1 rounded-lg bg-[#121926] border border-slate-800 text-[#81C64D] font-medium text-xs">
-              {existingPhotos.length - deletedPhotos.length + newPhotos.length}/10 fotos
+              {existingPhotos.length - deletedPhotos.length + newPhotos.length} foto(s)
             </span>
           </div>
 
@@ -1671,10 +1659,7 @@ export default function ExecuteService() {
                     accept="image/*"
                     capture="environment"
                     multiple
-                    disabled={
-                      processingPhoto ||
-                      existingPhotos.length - deletedPhotos.length + newPhotos.length >= 10
-                    }
+                    disabled={processingPhoto}
                     className="hidden"
                     onChange={(e) => handlePhotoSelect(e)}
                   />
@@ -1686,10 +1671,7 @@ export default function ExecuteService() {
                     type="file"
                     accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*"
                     multiple
-                    disabled={
-                      processingPhoto ||
-                      existingPhotos.length - deletedPhotos.length + newPhotos.length >= 10
-                    }
+                    disabled={processingPhoto}
                     className="hidden"
                     onChange={(e) => handlePhotoSelect(e)}
                   />

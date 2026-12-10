@@ -584,8 +584,7 @@ export function EquipmentExecutionCard({
               Fotos deste {eqNoun.toLowerCase()} ({equipment.code || equipment.name})
             </Label>
             <span className="text-[11px] text-slate-400">
-              {totalPhotosThisEquip} foto(s) deste aparelho ({totalGlobalPhotos}/{maxPhotos} no
-              total da OS)
+              {totalPhotosThisEquip} foto(s) deste aparelho ({totalGlobalPhotos} no total da OS)
             </span>
           </div>
 
@@ -593,7 +592,7 @@ export function EquipmentExecutionCard({
             <div className="flex flex-wrap items-center gap-3">
               <label
                 className={`flex items-center gap-2 px-3.5 py-2.5 rounded-xl border border-dashed text-xs cursor-pointer transition-colors ${
-                  processingPhoto || totalGlobalPhotos >= maxPhotos
+                  processingPhoto
                     ? 'border-slate-800 bg-slate-900/50 text-slate-500 cursor-not-allowed'
                     : 'border-[#81C64D]/40 bg-[#81C64D]/10 hover:bg-[#81C64D]/20 text-[#81C64D]'
                 }`}
@@ -642,7 +641,7 @@ export function EquipmentExecutionCard({
                     accept="image/*"
                     capture="environment"
                     multiple
-                    disabled={processingPhoto || totalGlobalPhotos >= maxPhotos}
+                    disabled={processingPhoto}
                     className="hidden"
                     onChange={(e) => onSelectPhotos(e, equipment.id)}
                   />
@@ -654,7 +653,7 @@ export function EquipmentExecutionCard({
                     type="file"
                     accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/*"
                     multiple
-                    disabled={processingPhoto || totalGlobalPhotos >= maxPhotos}
+                    disabled={processingPhoto}
                     className="hidden"
                     onChange={(e) => onSelectPhotos(e, equipment.id)}
                   />
