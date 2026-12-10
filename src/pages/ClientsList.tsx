@@ -209,7 +209,20 @@ export default function ClientsList() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Clientes & Equipamentos</h1>
-        </div>
+          <p className="text-xs text-slate-400 mt-1">
+            {search.trim() || typeFilter !== 'todos' ? (
+              <>
+                Mostrando <strong className="text-[#81C64D]">{filtered.length}</strong> de{' '}
+                {clients.length} clientes
+              </>
+            ) : (
+              <>
+                <strong className="text-[#81C64D]">{clients.length}</strong>{' '}
+                {clients.length === 1 ? 'cliente cadastrado' : 'clientes cadastrados'}
+              </>
+            )}
+          </p>
+        </div>{' '}
         {canCreateClient && (
           <Button
             onClick={() => setShowNewModal(true)}
@@ -236,7 +249,7 @@ export default function ClientsList() {
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-              Tipo de equipamento
+              Filtrar por tipo de equipamento ({equipments.length})
             </span>
             {typeFilter !== 'todos' && (
               <button
