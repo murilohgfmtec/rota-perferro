@@ -16,32 +16,31 @@
  * O QUE ISSO CUSTA, e é preciso ser honesto: o Nox passa a falar com o backend
  * do Rota. A separação é feita por AUTORIZAÇÃO, não por infraestrutura:
  *
- *   - as três rotas daqui exigem o header `X-Nox-Token` (secret NOX_TOKEN);
+ *   - as rotas daqui exigem o header `X-Nox-Token` (secret NOX_TOKEN);
  *   - NÃO exigem sessão de usuário, então o Nox não precisa de conta;
  *   - nenhuma rota daqui lê coleção do Rota: só o token do Bling e o ERP;
- *   - nenhuma rota daqui escreve no Bling nem devolve dado pessoal de cliente
- *     além do nome que já vem no pedido.
+ *   - nenhuma rota daqui devolve dado pessoal de cliente além do nome que já
+ *     vem no pedido.
  *
- * Ou seja: o Nox vê PRODUTO E ESTOQUE, não vê o Rota. Se o token vazar, o
- * estrago é leitura de catálogo — e para isso o dono troca o NOX_TOKEN.
+ * ESCRITA (14/12/2026): o dono autorizou escrita de PRODUTO e COMPOSIÇÃO para
+ * o Nox. O escopo é fechado de propósito: pedido de venda, ordem de produção e
+ * situação de pedido continuam só em `bling_escrita.js`, com login de admin —
+ * são operações fiscais. Toda escrita do Nox grava em `bling_escritas` com
+ * usuario_nome "Nox (token)", e a simulação continua obrigatória.
  *
  * SE UM DIA houver projeto próprio, este arquivo é o que se leva: sem coleção
  * do Rota, sem tela, sem regra de negócio de OS.
  *
  * DECISÕES DE PROJETO
- *  - NADA É GRAVADO EM COLEÇÃO. Tudo é lido na hora. Cache viraria mais uma
- *    coisa para dessincronizar, e o problema que o Nox investiga é justamente
- *    dado velho/duplicado no ERP.
- *  - NADA É ESCRITO NO BLING. Nenhuma rota daqui cria, altera ou apaga. O Nox
- *    propõe; quem executa é o dono.
+ *  - AS ROTAS DE LEITURA NÃO GRAVAM EM COLEÇÃO. Tudo é lido na hora. Cache
+ *    viraria mais uma coisa para dessincronizar, e o problema que o Nox
+ *    investiga é justamente dado velho/duplicado no ERP.
  *  - TODA RESPOSTA DIZ O QUE NÃO CONSEGUIU. Endpoint que falha devolve o status
  *    real em `problemas`, nunca lista vazia silenciosa — lista vazia parece
  *    "não existe" e é a mentira mais cara neste tipo de trabalho.
  *
  * ARMADILHAS DO JSVM QUE ESTE ARQUIVO RESPEITA
  *  - função no topo do arquivo NÃO é visível dentro do callback: tudo inline;
- *  - `$sleep` não existe: espera por laço de relógio;
- *  - `findRecordsByFilter` com filtro vazio devolve lista vazia falsa;
  *  - `pathParam` não existe: parâmetro vem por query string.
  */
 
@@ -96,7 +95,7 @@ routerAdd('GET', '/backend/v1/nox/diagnostico', (e) => {
    * listagem. Estava errado, e o teste provou:
    *   - `/estoques/saldos` EXIGE `idsProdutos[]` (sem ele responde 400, não 404);
    *   - composição é POR PRODUTO: `/produtos/estruturas/{id}`.
-   * Supor endpoint é o mesmo erro de supor dado. O id vem de um produto real.
+   * Supor endpoint é o mesmo erro de supor dado.
    */
   let idProdutoExemplo = 0
   try {
@@ -126,7 +125,6 @@ routerAdd('GET', '/backend/v1/nox/diagnostico', (e) => {
       recurso: 'estrutura_produto',
       caminho: idProdutoExemplo ? '/produtos/estruturas/' + idProdutoExemplo : '',
     },
-    // Notas de entrada (compra) — o dono pediu explicitamente.
     { recurso: 'nfe', caminho: '/nfe?pagina=1&limite=5' },
     { recurso: 'pedidos_compra', caminho: '/pedidos/compras?pagina=1&limite=5' },
   ]
@@ -174,9 +172,6 @@ routerAdd('GET', '/backend/v1/nox/diagnostico', (e) => {
                 : 'Ver a amostra para o motivo real.',
       })
     }
-    // 3 req/s por conta: pausa entre sondas para não estourar.
-    const alvo = Date.now() + 400
-    while (Date.now() < alvo) {}
   }
 
   const funcionam = respostas
@@ -217,23 +212,6 @@ routerAdd('GET', '/backend/v1/nox/diagnostico', (e) => {
 
 /**
  * PRODUTOS DO BLING AO VIVO — com agrupamento de duplicados.
- *
- * O Nox precisa responder "o que está duplicado", e para isso a comparação tem
- * de ser feita sobre o dado real do ERP, não sobre um espelho. Esta rota
- * pagina o /produtos e agrupa os sinais de duplicidade.
- *
- * CRITÉRIOS DE DUPLICADO (nesta ordem de confiança):
- *   1. mesmo CÓDIGO — quase sempre cadastro repetido de verdade;
- *   2. mesmo NOME COMPACTO (sem espaço, pontuação, acento e caixa) — pega
- *      "CORREIA A 57" e "CORREIA A57", que é o caso real da Perferro;
- *   3. mesma DESCRIÇÃO CURTA — quando o nome é genérico ("PLACA EVAPORATIVA")
- *      e o que difere está na descrição.
- *
- * IMPORTANTE: nomes parecidos NÃO são duplicados. "1,20 X 0,60 X 0,15" e
- * "1,20 X 0,60 X 0,20" são peças DIFERENTES — confundir isso já trocou peça de
- * R$ 380 por uma de R$ 111. Por isso o grupo só se forma com igualdade exata
- * depois de normalizar, e a resposta traz as medidas de cada item para o Nox
- * poter mostrar ao dono POR QUE agrupou.
  */
 routerAdd('GET', '/backend/v1/nox/produtos', (e) => {
   const segredoNox = $secrets.get('NOX_TOKEN') || ''
@@ -274,13 +252,6 @@ routerAdd('GET', '/backend/v1/nox/produtos', (e) => {
   const compactar = function (txt) {
     return normalizar(txt).replace(/[^A-Z0-9]/g, '')
   }
-  /**
-   * MEDIDAS EM SEQUÊNCIA, em centímetros.
-   *
-   * "1,20 X 0,60 X 0,15" -> [120, 60, 15]. É o que separa duas placas que o
-   * nome quase igual esconde. Devolver isso junto do produto permite ao Nox
-   * explicar ao dono por que dois itens parecidos NÃO são o mesmo.
-   */
   const medidas = function (txt) {
     const n = normalizar(txt)
     const partes = n.split(/\s*X\s*/)
@@ -321,11 +292,12 @@ routerAdd('GET', '/backend/v1/nox/produtos', (e) => {
     }
 
     if (r.statusCode === 429) {
-      // 3 req/s por conta: espera e repete a MESMA página.
-      const alvo = Date.now() + 1500
-      while (Date.now() < alvo) {}
-      pagina--
-      continue
+      problemas.push({
+        onde: 'produtos pagina ' + pagina,
+        status: 429,
+        erro: 'Limite do Bling: repetir em alguns segundos.',
+      })
+      break
     }
     if (r.statusCode === 401) {
       problemas.push({ onde: 'produtos', status: 401, erro: 'Token recusado: reautorize.' })
@@ -365,7 +337,6 @@ routerAdd('GET', '/backend/v1/nox/produtos', (e) => {
         descricao_norm: compactar(desc),
         medidas: medidas(nome + ' ' + desc),
       }
-      // filtro de busca opcional, sobre nome e código
       if (busca) {
         const alvo = compactar(nome + ' ' + String(p.codigo || ''))
         if (alvo.indexOf(busca.replace(/[^A-Z0-9]/g, '')) < 0) continue
@@ -373,12 +344,8 @@ routerAdd('GET', '/backend/v1/nox/produtos', (e) => {
       produtos.push(item)
     }
     if (dados.length < 100) break
-
-    const pausa = Date.now() + 400
-    while (Date.now() < pausa) {}
   }
 
-  // ---- agrupamento de duplicados
   const gruposCodigo = {}
   const gruposNome = {}
   const gruposDescricao = {}
@@ -415,8 +382,6 @@ routerAdd('GET', '/backend/v1/nox/produtos', (e) => {
           medidas_cm: p.medidas,
         })
       }
-      // Sinal honesto: se as medidas diferem, NÃO é o mesmo item, ainda que o
-      // código ou o nome batam — vale avisar antes de alguém apagar o errado.
       let medidasDivergem = false
       for (let i = 1; i < itens.length; i++) {
         const a = itens[0].medidas_cm.join('-')
@@ -444,7 +409,6 @@ routerAdd('GET', '/backend/v1/nox/produtos', (e) => {
   const dupNome = montarGrupos(gruposNome, 'nome_igual')
   const dupDesc = montarGrupos(gruposDescricao, 'descricao_igual')
 
-  // Itens repetidos em mais de um critério contam uma vez só no total.
   const vistos = {}
   let itensDuplicados = 0
   const todos = dupCodigo.concat(dupNome).concat(dupDesc)
@@ -495,20 +459,6 @@ routerAdd('GET', '/backend/v1/nox/produtos', (e) => {
 
 /**
  * BAIXA DE ESTOQUE — pedidos de venda e ordens de produção, um por um.
- *
- * A PERGUNTA DO DONO (08/12/2026): "como as ordens de produção e pedidos de
- * venda estão dando baixa no estoque ou não".
- *
- * O QUE EU JÁ SEI e está provado na conta dele: **OP NÃO movimenta estoque** —
- * das 100 ordens analisadas, 73 vinham sem itens e 0 tinham depósito. Quem baixa
- * é o PEDIDO DE VENDA, conforme o depósito dele. Esta rota confirma isso sobre
- * o dado de hoje em vez de repetir a conclusão do passado.
- *
- * Para cada documento devolve os sinais objetivos:
- *   - pedido: tem `deposito`? tem itens? quantos?
- *   - OP: tem `idDestino`? tem itens?
- * Sem esses campos, não há como o ERP baixar saldo — e é isso que a resposta
- * diz, com o campo `motivo_provavel`.
  */
 routerAdd('GET', '/backend/v1/nox/baixas', (e) => {
   const segredoNox = $secrets.get('NOX_TOKEN') || ''
@@ -544,7 +494,6 @@ routerAdd('GET', '/backend/v1/nox/baixas', (e) => {
 
   const problemas = []
 
-  // ---------- 1) PEDIDOS DE VENDA ----------
   const pedidos = []
   for (let pagina = 1; pagina <= 10; pagina++) {
     let r = null
@@ -567,10 +516,8 @@ routerAdd('GET', '/backend/v1/nox/baixas', (e) => {
       break
     }
     if (r.statusCode === 429) {
-      const alvo = Date.now() + 1500
-      while (Date.now() < alvo) {}
-      pagina--
-      continue
+      problemas.push({ onde: 'pedidos pagina ' + pagina, status: 429, erro: 'Limite do Bling.' })
+      break
     }
     if (r.statusCode < 200 || r.statusCode >= 300) {
       problemas.push({ onde: 'pedidos', status: r.statusCode })
@@ -580,11 +527,8 @@ routerAdd('GET', '/backend/v1/nox/baixas', (e) => {
     if (!arr.length) break
     for (let i = 0; i < arr.length; i++) pedidos.push(arr[i])
     if (arr.length < 100) break
-    const pausa = Date.now() + 400
-    while (Date.now() < pausa) {}
   }
 
-  // Detalhe só dos primeiros: cada detalhe é 1 requisição contra 3 req/s.
   const pedidosSaida = []
   for (let i = 0; i < pedidos.length; i++) {
     const p = pedidos[i]
@@ -628,13 +572,10 @@ routerAdd('GET', '/backend/v1/nox/baixas', (e) => {
       } catch (err) {
         item.motivo_provavel = 'Falha ao ler detalhe: ' + String(err)
       }
-      const pausa = Date.now() + 400
-      while (Date.now() < pausa) {}
     }
     pedidosSaida.push(item)
   }
 
-  // ---------- 2) ORDENS DE PRODUÇÃO ----------
   const ops = []
   for (let pagina = 1; pagina <= 5; pagina++) {
     let r = null
@@ -650,10 +591,8 @@ routerAdd('GET', '/backend/v1/nox/baixas', (e) => {
       break
     }
     if (r.statusCode === 429) {
-      const alvo = Date.now() + 1500
-      while (Date.now() < alvo) {}
-      pagina--
-      continue
+      problemas.push({ onde: 'ordens-producao', status: 429, erro: 'Limite do Bling.' })
+      break
     }
     if (r.statusCode < 200 || r.statusCode >= 300) {
       problemas.push({ onde: 'ordens-producao', status: r.statusCode })
@@ -679,11 +618,8 @@ routerAdd('GET', '/backend/v1/nox/baixas', (e) => {
       })
     }
     if (arr.length < 100) break
-    const pausa = Date.now() + 400
-    while (Date.now() < pausa) {}
   }
 
-  // ---------- resumo honesto ----------
   const pedidosComDeposito = pedidosSaida.filter(function (x) {
     return x.tem_deposito
   }).length
@@ -724,3 +660,442 @@ routerAdd('GET', '/backend/v1/nox/baixas', (e) => {
     consultado_em: new Date().toISOString(),
   })
 })
+
+// ===========================================================================
+// 4) ESCRITA NO BLING PELO NOX — liberada pelo dono em 14/12/2026
+// ===========================================================================
+//
+// O QUE MUDOU: ate aqui o Nox era SOMENTE LEITURA, e por isso ele respondeu ao
+// dono que "nao estava habilitado" para alterar a composicao do CP1400. Estava
+// certo: a rota nao existia. O dono autorizou a liberacao.
+//
+// COMO O NOX SE IDENTIFICA: header X-Nox-Token, igual as rotas de leitura dele.
+// Ele NAO tem conta no Rota e nao deve ter — escrita de ERP por bot so faz
+// sentido com escopo fechado e auditoria.
+//
+// ESCOPO FECHADO: produto e composicao. Pedido de venda, ordem de producao e
+// situacao de pedido continuam so em bling_escrita.js, exigindo login de
+// administrador. Sao operacoes fiscais; nao entram aqui.
+//
+// AUDITORIA: toda chamada grava em bling_escritas com usuario_nome
+// "Nox (token)", deu certo ou nao. E como o dono sabera o que o Nox mexeu.
+//
+// SIMULACAO CONTINUA OBRIGATORIA: sem confirmar:true nada vai ao Bling.
+// Vale para o Nox tambem — e a mesma regra do admin, nao punicao.
+
+routerAdd(
+  'POST',
+  '/backend/v1/nox/produto',
+  (e) => {
+    const segredoNox = $secrets.get('NOX_TOKEN') || ''
+    const veioDoNox = segredoNox !== '' && e.request.header.get('X-Nox-Token') === segredoNox
+    const ehAdmin = !!e.auth?.id && e.auth.getString('role') === 'admin'
+    if (!veioDoNox && !ehAdmin) {
+      return e.forbiddenError(
+        'Escrita no Bling: apresente o token do Nox ou entre como administrador.',
+      )
+    }
+
+    const BASE_BLING = 'https://api.bling.com.br/Api/v3'
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    const chave = $security.sha256(segredo).slice(0, 32)
+    let accessToken = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) accessToken = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+
+    const registrar = function (dados) {
+      try {
+        const col = $app.findCollectionByNameOrId('bling_escritas')
+        const reg = new Record(col)
+        reg.set('tipo', 'produto_nox')
+        reg.set('referencia', String(dados.referencia || '').slice(0, 120))
+        reg.set('status', dados.status || 'erro')
+        reg.set('bling_id', String(dados.bling_id || ''))
+        reg.set('bling_numero', '')
+        reg.set('bling_situacao', '')
+        reg.set('erro', String(dados.erro || '').slice(0, 1000))
+        reg.set('criado_em', new Date().toISOString())
+        reg.set('usuario_id', veioDoNox ? 'nox_token' : e.auth.id)
+        reg.set('usuario_nome', veioDoNox ? 'Nox (token)' : e.auth.getString('name') || '')
+        reg.set('confirmado_pelo_usuario', !!dados.confirmado)
+        try {
+          reg.set('payload', dados.payload || {})
+        } catch (_) {}
+        try {
+          reg.set('resposta', dados.resposta || {})
+        } catch (_) {}
+        $app.save(reg)
+      } catch (erro) {
+        $app.logger().error('nox produto: falha ao registrar', 'erro', String(erro))
+      }
+    }
+
+    const body = e.requestInfo().body || {}
+    const codigo = String(body.codigo || '').trim()
+    const nome = String(body.nome || '').trim()
+    const confirmar = body.confirmar === true
+
+    if (!codigo) return e.json(400, { error: 'Informe o codigo do produto.' })
+    if (!nome) return e.json(400, { error: 'Informe o nome do produto.' })
+
+    const corpo = {
+      nome: nome,
+      codigo: codigo,
+      tipo: String(body.tipo || 'P'),
+      situacao: String(body.situacao || 'A'),
+      formato: String(body.formato || 'S'),
+    }
+    if (body.preco !== undefined && body.preco !== null && body.preco !== '') {
+      corpo.preco = Number(body.preco) || 0
+    }
+    if (body.unidade) corpo.unidade = String(body.unidade)
+    if (body.descricao_curta) corpo.descricaoCurta = String(body.descricao_curta)
+    if (body.peso_liquido !== undefined && body.peso_liquido !== null) {
+      corpo.pesoLiquido = Number(body.peso_liquido) || 0
+    }
+
+    // Confere o codigo antes de criar: duplicata de produto e sujeira permanente.
+    let existente = null
+    if (accessToken) {
+      try {
+        const r = $http.send({
+          url: BASE_BLING + '/produtos?codigo=' + encodeURIComponent(codigo) + '&limite=5',
+          method: 'GET',
+          headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+          timeout: 30,
+        })
+        const arr = r.json && Array.isArray(r.json.data) ? r.json.data : []
+        for (let i = 0; i < arr.length; i++) {
+          if (String(arr[i].codigo) === codigo) {
+            existente = { id: arr[i].id, codigo: arr[i].codigo, nome: arr[i].nome }
+            break
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (existente) {
+      return e.json(409, {
+        ok: false,
+        error: 'Ja existe produto com esse codigo no Bling.',
+        existente: existente,
+        dica: 'Nao crie outro. Se a intencao era alterar composicao, use PUT /nox/composicao.',
+      })
+    }
+
+    if (!confirmar) {
+      return e.json(200, {
+        ok: true,
+        simulacao: true,
+        metodo: 'POST',
+        url: '/produtos',
+        corpo_enviado: corpo,
+        aviso: 'NADA foi enviado ao Bling. Repita com confirmar:true.',
+        conferido: { codigo_livre_no_bling: true },
+      })
+    }
+
+    if (!accessToken) {
+      return e.json(400, { error: 'Bling sem token. Reautorize em /bling/autorizar.' })
+    }
+
+    let resposta = null
+    let status = 0
+    let textoErro = ''
+    try {
+      const r = $http.send({
+        url: BASE_BLING + '/produtos',
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + accessToken,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(corpo),
+        timeout: 40,
+      })
+      status = r.statusCode
+      resposta = r.json || null
+      if (status >= 300) textoErro = JSON.stringify(resposta || {}).slice(0, 900)
+    } catch (err) {
+      textoErro = String(err)
+    }
+
+    const criado = resposta && resposta.data ? resposta.data : null
+    const ok = status >= 200 && status < 300
+
+    registrar({
+      referencia: 'criar produto ' + codigo,
+      status: ok ? 'ok' : 'erro',
+      bling_id: criado && criado.id ? String(criado.id) : '',
+      erro: textoErro,
+      confirmado: true,
+      payload: corpo,
+      resposta: resposta || {},
+    })
+
+    if (!ok) {
+      return e.json(400, {
+        ok: false,
+        status_bling: status,
+        error: 'O Bling recusou a criacao do produto.',
+        detalhe: textoErro,
+        aviso:
+          'NAO repita este POST. O produto pode ter sido criado mesmo com erro. Confira GET /produtos?codigo=' +
+          encodeURIComponent(codigo) +
+          ' antes.',
+      })
+    }
+
+    return e.json(200, { ok: true, simulacao: false, criado: criado, status_bling: status })
+  },
+  $apis.requireAuth(),
+)
+
+// ---------------------------------------------------------------------------
+// 5) PUT DE COMPOSICAO PELO NOX
+// ---------------------------------------------------------------------------
+// O PUT SUBSTITUI a lista inteira. E de proposito: 30 POSTs seguidos sao 30
+// chances de falhar no meio e deixar a composicao pela metade. A simulacao
+// devolve o diff com `removidos` para ninguem perder componente sem ver.
+
+routerAdd(
+  'PUT',
+  '/backend/v1/nox/composicao',
+  (e) => {
+    const segredoNox = $secrets.get('NOX_TOKEN') || ''
+    const veioDoNox = segredoNox !== '' && e.request.header.get('X-Nox-Token') === segredoNox
+    const ehAdmin = !!e.auth?.id && e.auth.getString('role') === 'admin'
+    if (!veioDoNox && !ehAdmin) {
+      return e.forbiddenError(
+        'Escrita no Bling: apresente o token do Nox ou entre como administrador.',
+      )
+    }
+
+    const BASE_BLING = 'https://api.bling.com.br/Api/v3'
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    const chave = $security.sha256(segredo).slice(0, 32)
+    let accessToken = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) accessToken = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+
+    const registrar = function (dados) {
+      try {
+        const col = $app.findCollectionByNameOrId('bling_escritas')
+        const reg = new Record(col)
+        reg.set('tipo', 'composicao_nox')
+        reg.set('referencia', String(dados.referencia || '').slice(0, 120))
+        reg.set('status', dados.status || 'erro')
+        reg.set('bling_id', String(dados.bling_id || ''))
+        reg.set('bling_numero', '')
+        reg.set('bling_situacao', '')
+        reg.set('erro', String(dados.erro || '').slice(0, 1000))
+        reg.set('criado_em', new Date().toISOString())
+        reg.set('usuario_id', veioDoNox ? 'nox_token' : e.auth.id)
+        reg.set('usuario_nome', veioDoNox ? 'Nox (token)' : e.auth.getString('name') || '')
+        reg.set('confirmado_pelo_usuario', !!dados.confirmado)
+        try {
+          reg.set('payload', dados.payload || {})
+        } catch (_) {}
+        try {
+          reg.set('resposta', dados.resposta || {})
+        } catch (_) {}
+        $app.save(reg)
+      } catch (erro) {
+        $app.logger().error('nox composicao: falha ao registrar', 'erro', String(erro))
+      }
+    }
+
+    const body = e.requestInfo().body || {}
+    const produtoId = String(body.produto_id || '').trim()
+    const confirmar = body.confirmar === true
+    const componentes = Array.isArray(body.componentes) ? body.componentes : []
+
+    if (!produtoId) return e.json(400, { error: 'Informe produto_id.' })
+    if (!componentes.length) {
+      return e.json(400, { error: 'Informe componentes: [{ produto_id, quantidade }].' })
+    }
+    if (!accessToken) {
+      return e.json(400, { error: 'Bling sem token. Reautorize em /bling/autorizar.' })
+    }
+
+    const problemas = []
+    const vistos = {}
+    const limpos = []
+    for (let i = 0; i < componentes.length; i++) {
+      const c = componentes[i] || {}
+      const cid = String(c.produto_id || '').trim()
+      const qtd = Number(c.quantidade)
+      if (!cid) {
+        problemas.push('Item ' + (i + 1) + ': sem produto_id.')
+        continue
+      }
+      if (cid === produtoId) {
+        problemas.push('Item ' + (i + 1) + ': o produto nao pode ser componente dele mesmo.')
+        continue
+      }
+      if (isNaN(qtd) || qtd <= 0) {
+        problemas.push('Item ' + (i + 1) + ' (' + cid + '): quantidade precisa ser maior que zero.')
+        continue
+      }
+      vistos[cid] = (vistos[cid] || 0) + 1
+      limpos.push({ produto_id: cid, quantidade: qtd })
+    }
+
+    if (problemas.length) {
+      return e.json(400, { ok: false, error: 'A lista tem problema.', problemas: problemas })
+    }
+
+    const repetidos = []
+    for (const k in vistos) {
+      if (vistos[k] > 1) repetidos.push({ produto_id: k, vezes: vistos[k] })
+    }
+
+    const cab = { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' }
+
+    let atuais = []
+    let statusAtual = 0
+    try {
+      const r = $http.send({
+        url: BASE_BLING + '/produtos/estruturas/' + encodeURIComponent(produtoId),
+        method: 'GET',
+        headers: cab,
+        timeout: 30,
+      })
+      statusAtual = r.statusCode
+      const est = r.json && r.json.data ? r.json.data : null
+      const brutos = est && est.componentes ? est.componentes : []
+      for (let i = 0; i < brutos.length; i++) {
+        const c = brutos[i] || {}
+        const cid = (c.produto && c.produto.id) || c.idProduto || null
+        if (cid) atuais.push({ produto_id: String(cid), quantidade: Number(c.quantidade) || 0 })
+      }
+    } catch (_) {}
+
+    // Compara por SOMATORIA: o mesmo componente aparece em varias linhas quando
+    // entra por conjuntos diferentes. Linha a linha daria alteracao falsa.
+    const somaAtual = {}
+    for (let i = 0; i < atuais.length; i++) {
+      const k = atuais[i].produto_id
+      somaAtual[k] = (somaAtual[k] || 0) + atuais[i].quantidade
+    }
+    const somaNova = {}
+    for (let i = 0; i < limpos.length; i++) {
+      const k = limpos[i].produto_id
+      somaNova[k] = (somaNova[k] || 0) + limpos[i].quantidade
+    }
+
+    const adicionados = []
+    const alterados = []
+    const removidos = []
+    let mantidos = 0
+    for (const k in somaNova) {
+      if (somaAtual[k] === undefined) {
+        adicionados.push({ produto_id: k, de: 0, para: somaNova[k] })
+      } else if (Math.abs(somaAtual[k] - somaNova[k]) > 0.000001) {
+        alterados.push({ produto_id: k, de: somaAtual[k], para: somaNova[k] })
+      } else {
+        mantidos++
+      }
+    }
+    for (const k in somaAtual) {
+      if (somaNova[k] === undefined) removidos.push({ produto_id: k, de: somaAtual[k], para: 0 })
+    }
+
+    const corpo = {
+      componentes: limpos.map(function (c) {
+        return { produto: { id: c.produto_id }, quantidade: c.quantidade }
+      }),
+      tipoEstoque: String(body.tipo_estoque || 'F'),
+      lancamentoEstoque: String(body.lancamento_estoque || 'A'),
+    }
+
+    const diff = {
+      linhas_antes: atuais.length,
+      linhas_depois: limpos.length,
+      adicionados: adicionados,
+      alterados: alterados,
+      removidos: removidos,
+      mantidos: mantidos,
+      repetidos_na_lista: repetidos,
+    }
+
+    if (!confirmar) {
+      return e.json(200, {
+        ok: true,
+        simulacao: true,
+        metodo: 'PUT',
+        url: '/produtos/estruturas/' + produtoId,
+        status_leitura_atual: statusAtual,
+        corpo_enviado: corpo,
+        diff: diff,
+        aviso:
+          'NADA foi enviado ao Bling. O PUT SUBSTITUI a lista inteira: confira `removidos`. Repita com confirmar:true para gravar.',
+      })
+    }
+
+    let status = 0
+    let textoErro = ''
+    try {
+      const r = $http.send({
+        url: BASE_BLING + '/produtos/estruturas/' + encodeURIComponent(produtoId),
+        method: 'PUT',
+        headers: {
+          Authorization: 'Bearer ' + accessToken,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(corpo),
+        timeout: 60,
+      })
+      status = r.statusCode
+      if (status >= 300) textoErro = JSON.stringify(r.json || {}).slice(0, 900)
+    } catch (err) {
+      textoErro = String(err)
+    }
+
+    const ok = status === 204 || (status >= 200 && status < 300)
+
+    registrar({
+      referencia: 'composicao produto ' + produtoId + ' (' + limpos.length + ' itens)',
+      status: ok ? 'ok' : 'erro',
+      bling_id: produtoId,
+      erro: textoErro,
+      confirmado: true,
+      payload: corpo,
+      resposta: { status: status },
+    })
+
+    if (!ok) {
+      return e.json(400, {
+        ok: false,
+        status_bling: status,
+        error: 'O Bling recusou a alteracao da composicao.',
+        detalhe: textoErro,
+        diff: diff,
+        aviso:
+          'A composicao pode ter mudado parcialmente. NAO repita: leia GET /nox/estrutura?id=' +
+          produtoId +
+          ' e compare antes.',
+      })
+    }
+
+    return e.json(200, {
+      ok: true,
+      simulacao: false,
+      status_bling: status,
+      produto_id: produtoId,
+      diff: diff,
+      aviso: 'Confirme lendo GET /nox/estrutura?id=' + produtoId,
+    })
+  },
+  $apis.requireAuth(),
+)
