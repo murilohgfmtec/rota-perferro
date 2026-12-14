@@ -960,6 +960,91 @@ routerAdd('PUT', '/backend/v1/nox/composicao', (e) => {
 
   const cab = { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' }
 
+  // ===== VALIDACAO DOS COMPONENTES NO BLING (14/12/2026) =====
+  // ACHADO PELO NOX: o PUT aceitava id inexistente e devolvia 200 na
+  // simulacao. Pior: com um id errado, o diff mostrava TODOS os componentes
+  // atuais em `removidos` — um erro de digitcao apagava a composicao inteira.
+  //
+  // Agora a rota confere os ids no Bling ANTES de simular ou gravar, em LOTE
+  // (uma requisicao para todos os ids via ?idsProdutos[]=). Se algum nao
+  // existir, recusa com 400 e NAO simula — porque simulacao que mente e pior
+  // que simulacao que falha.
+  //
+  // O produto-pai tambem e conferido: sem ele, o PUT criaria estrutura em
+  // produto que nao existe? Nao: o Bling aceita o id da estrutura, mas um id
+  // de produto errado gravaria na estrutura ERRADA.
+  const naoEncontrados = []
+  const paiExiste = (function () {
+    try {
+      const r = $http.send({
+        url: BASE_BLING + '/produtos/' + encodeURIComponent(produtoId),
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+        timeout: 30,
+      })
+      return r.statusCode >= 200 && r.statusCode < 300
+    } catch (_) {
+      return false
+    }
+  })()
+
+  if (!paiExiste) {
+    return e.json(400, {
+      ok: false,
+      error: 'O produto ' + produtoId + ' nao existe no Bling (ou o Bling nao respondeu).',
+      aviso: 'Nada foi simulado nem gravado. Confira o id do produto antes de repetir.',
+    })
+  }
+
+  if (limpos.length) {
+    let urlIds = '/produtos?limite=100&idsProdutos%5B%5D=' + limpos[0].produto_id
+    for (let i = 1; i < limpos.length; i++) {
+      urlIds = urlIds + '&idsProdutos%5B%5D=' + limpos[i].produto_id
+    }
+    let achadosIds = []
+    let statusIds = 0
+    try {
+      const r = $http.send({
+        url: BASE_BLING + urlIds,
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+        timeout: 40,
+      })
+      statusIds = r.statusCode
+      achadosIds = r.json && Array.isArray(r.json.data) ? r.json.data : []
+    } catch (_) {}
+
+    // Se o lote falhou (429/5xx), NAO concluo que nao existem: isso seria
+    // dizer que um produto sumiu so porque o Bling pediu ritmo.
+    if (statusIds < 200 || statusIds >= 300) {
+      return e.json(503, {
+        ok: false,
+        error: 'Nao consegui conferir os componentes no Bling agora (status ' + statusIds + ').',
+        aviso:
+          'Nada foi simulado nem gravado. Repita em alguns segundos — nao quer dizer que os ids estejam errados.',
+      })
+    }
+
+    const existe = {}
+    for (let i = 0; i < achadosIds.length; i++) existe[String(achadosIds[i].id)] = true
+    for (let i = 0; i < limpos.length; i++) {
+      if (!existe[String(limpos[i].produto_id)]) naoEncontrados.push(limpos[i].produto_id)
+    }
+  }
+
+  if (naoEncontrados.length) {
+    return e.json(400, {
+      ok: false,
+      error:
+        'Estes produto_id NAO existem no Bling (ou nao vieram na conferencia): ' +
+        naoEncontrados.join(', ') +
+        '.',
+      nao_encontrados: naoEncontrados,
+      aviso:
+        'Nada foi simulado nem gravado. Corrija a lista e repita. Atencao: com id errado, o diff marcaria TODOS os componentes atuais como removidos — este teste existe para impedir isso.',
+    })
+  }
+
   let atuais = []
   let statusAtual = 0
   try {
