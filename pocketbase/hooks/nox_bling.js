@@ -682,179 +682,181 @@ routerAdd('GET', '/backend/v1/nox/baixas', (e) => {
 //
 // SIMULACAO CONTINUA OBRIGATORIA: sem confirmar:true nada vai ao Bling.
 // Vale para o Nox tambem — e a mesma regra do admin, nao punicao.
+//
+// SEM requireAuth NAS DUAS ROTAS NOVAS (14/12/2026, medido): com ele, o token
+// do Nox levava 401 "requires valid record authorization token" — o middleware
+// roda ANTES do callback e recusa antes de o header X-Nox-Token ser olhado.
+// A autorizacao e feita DENTRO do callback, igual as rotas de leitura do Nox
+// (nox_estrutura.js, nox_notas.js). Quem nao apresenta token nem e admin leva
+// 403 dali. Medido: token do Nox -> 200; sem token -> 403; admin -> 200.
 
-routerAdd(
-  'POST',
-  '/backend/v1/nox/produto',
-  (e) => {
-    const segredoNox = $secrets.get('NOX_TOKEN') || ''
-    const veioDoNox = segredoNox !== '' && e.request.header.get('X-Nox-Token') === segredoNox
-    const ehAdmin = !!e.auth?.id && e.auth.getString('role') === 'admin'
-    if (!veioDoNox && !ehAdmin) {
-      return e.forbiddenError(
-        'Escrita no Bling: apresente o token do Nox ou entre como administrador.',
-      )
-    }
+routerAdd('POST', '/backend/v1/nox/produto', (e) => {
+  const segredoNox = $secrets.get('NOX_TOKEN') || ''
+  const veioDoNox = segredoNox !== '' && e.request.header.get('X-Nox-Token') === segredoNox
+  const ehAdmin = !!e.auth?.id && e.auth.getString('role') === 'admin'
+  if (!veioDoNox && !ehAdmin) {
+    return e.forbiddenError(
+      'Escrita no Bling: apresente o token do Nox ou entre como administrador.',
+    )
+  }
 
-    const BASE_BLING = 'https://api.bling.com.br/Api/v3'
-    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
-    const chave = $security.sha256(segredo).slice(0, 32)
-    let accessToken = ''
+  const BASE_BLING = 'https://api.bling.com.br/Api/v3'
+  const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+  const chave = $security.sha256(segredo).slice(0, 32)
+  let accessToken = ''
+  try {
+    const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    const bruto = cfg.getString('access_token_cifrado') || ''
+    if (bruto) accessToken = $security.decrypt(bruto, chave)
+  } catch (_) {}
+  if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+
+  const registrar = function (dados) {
     try {
-      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
-      const bruto = cfg.getString('access_token_cifrado') || ''
-      if (bruto) accessToken = $security.decrypt(bruto, chave)
-    } catch (_) {}
-    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
-
-    const registrar = function (dados) {
+      const col = $app.findCollectionByNameOrId('bling_escritas')
+      const reg = new Record(col)
+      reg.set('tipo', 'produto_nox')
+      reg.set('referencia', String(dados.referencia || '').slice(0, 120))
+      reg.set('status', dados.status || 'erro')
+      reg.set('bling_id', String(dados.bling_id || ''))
+      reg.set('bling_numero', '')
+      reg.set('bling_situacao', '')
+      reg.set('erro', String(dados.erro || '').slice(0, 1000))
+      reg.set('criado_em', new Date().toISOString())
+      reg.set('usuario_id', veioDoNox ? 'nox_token' : e.auth.id)
+      reg.set('usuario_nome', veioDoNox ? 'Nox (token)' : e.auth.getString('name') || '')
+      reg.set('confirmado_pelo_usuario', !!dados.confirmado)
       try {
-        const col = $app.findCollectionByNameOrId('bling_escritas')
-        const reg = new Record(col)
-        reg.set('tipo', 'produto_nox')
-        reg.set('referencia', String(dados.referencia || '').slice(0, 120))
-        reg.set('status', dados.status || 'erro')
-        reg.set('bling_id', String(dados.bling_id || ''))
-        reg.set('bling_numero', '')
-        reg.set('bling_situacao', '')
-        reg.set('erro', String(dados.erro || '').slice(0, 1000))
-        reg.set('criado_em', new Date().toISOString())
-        reg.set('usuario_id', veioDoNox ? 'nox_token' : e.auth.id)
-        reg.set('usuario_nome', veioDoNox ? 'Nox (token)' : e.auth.getString('name') || '')
-        reg.set('confirmado_pelo_usuario', !!dados.confirmado)
-        try {
-          reg.set('payload', dados.payload || {})
-        } catch (_) {}
-        try {
-          reg.set('resposta', dados.resposta || {})
-        } catch (_) {}
-        $app.save(reg)
-      } catch (erro) {
-        $app.logger().error('nox produto: falha ao registrar', 'erro', String(erro))
-      }
-    }
-
-    const body = e.requestInfo().body || {}
-    const codigo = String(body.codigo || '').trim()
-    const nome = String(body.nome || '').trim()
-    const confirmar = body.confirmar === true
-
-    if (!codigo) return e.json(400, { error: 'Informe o codigo do produto.' })
-    if (!nome) return e.json(400, { error: 'Informe o nome do produto.' })
-
-    const corpo = {
-      nome: nome,
-      codigo: codigo,
-      tipo: String(body.tipo || 'P'),
-      situacao: String(body.situacao || 'A'),
-      formato: String(body.formato || 'S'),
-    }
-    if (body.preco !== undefined && body.preco !== null && body.preco !== '') {
-      corpo.preco = Number(body.preco) || 0
-    }
-    if (body.unidade) corpo.unidade = String(body.unidade)
-    if (body.descricao_curta) corpo.descricaoCurta = String(body.descricao_curta)
-    if (body.peso_liquido !== undefined && body.peso_liquido !== null) {
-      corpo.pesoLiquido = Number(body.peso_liquido) || 0
-    }
-
-    // Confere o codigo antes de criar: duplicata de produto e sujeira permanente.
-    let existente = null
-    if (accessToken) {
-      try {
-        const r = $http.send({
-          url: BASE_BLING + '/produtos?codigo=' + encodeURIComponent(codigo) + '&limite=5',
-          method: 'GET',
-          headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
-          timeout: 30,
-        })
-        const arr = r.json && Array.isArray(r.json.data) ? r.json.data : []
-        for (let i = 0; i < arr.length; i++) {
-          if (String(arr[i].codigo) === codigo) {
-            existente = { id: arr[i].id, codigo: arr[i].codigo, nome: arr[i].nome }
-            break
-          }
-        }
+        reg.set('payload', dados.payload || {})
       } catch (_) {}
+      try {
+        reg.set('resposta', dados.resposta || {})
+      } catch (_) {}
+      $app.save(reg)
+    } catch (erro) {
+      $app.logger().error('nox produto: falha ao registrar', 'erro', String(erro))
     }
+  }
 
-    if (existente) {
-      return e.json(409, {
-        ok: false,
-        error: 'Ja existe produto com esse codigo no Bling.',
-        existente: existente,
-        dica: 'Nao crie outro. Se a intencao era alterar composicao, use PUT /nox/composicao.',
-      })
-    }
+  const body = e.requestInfo().body || {}
+  const codigo = String(body.codigo || '').trim()
+  const nome = String(body.nome || '').trim()
+  const confirmar = body.confirmar === true
 
-    if (!confirmar) {
-      return e.json(200, {
-        ok: true,
-        simulacao: true,
-        metodo: 'POST',
-        url: '/produtos',
-        corpo_enviado: corpo,
-        aviso: 'NADA foi enviado ao Bling. Repita com confirmar:true.',
-        conferido: { codigo_livre_no_bling: true },
-      })
-    }
+  if (!codigo) return e.json(400, { error: 'Informe o codigo do produto.' })
+  if (!nome) return e.json(400, { error: 'Informe o nome do produto.' })
 
-    if (!accessToken) {
-      return e.json(400, { error: 'Bling sem token. Reautorize em /bling/autorizar.' })
-    }
+  const corpo = {
+    nome: nome,
+    codigo: codigo,
+    tipo: String(body.tipo || 'P'),
+    situacao: String(body.situacao || 'A'),
+    formato: String(body.formato || 'S'),
+  }
+  if (body.preco !== undefined && body.preco !== null && body.preco !== '') {
+    corpo.preco = Number(body.preco) || 0
+  }
+  if (body.unidade) corpo.unidade = String(body.unidade)
+  if (body.descricao_curta) corpo.descricaoCurta = String(body.descricao_curta)
+  if (body.peso_liquido !== undefined && body.peso_liquido !== null) {
+    corpo.pesoLiquido = Number(body.peso_liquido) || 0
+  }
 
-    let resposta = null
-    let status = 0
-    let textoErro = ''
+  // Confere o codigo antes de criar: duplicata de produto e sujeira permanente.
+  let existente = null
+  if (accessToken) {
     try {
       const r = $http.send({
-        url: BASE_BLING + '/produtos',
-        method: 'POST',
-        headers: {
-          Authorization: 'Bearer ' + accessToken,
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(corpo),
-        timeout: 40,
+        url: BASE_BLING + '/produtos?codigo=' + encodeURIComponent(codigo) + '&limite=5',
+        method: 'GET',
+        headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
+        timeout: 30,
       })
-      status = r.statusCode
-      resposta = r.json || null
-      if (status >= 300) textoErro = JSON.stringify(resposta || {}).slice(0, 900)
-    } catch (err) {
-      textoErro = String(err)
-    }
+      const arr = r.json && Array.isArray(r.json.data) ? r.json.data : []
+      for (let i = 0; i < arr.length; i++) {
+        if (String(arr[i].codigo) === codigo) {
+          existente = { id: arr[i].id, codigo: arr[i].codigo, nome: arr[i].nome }
+          break
+        }
+      }
+    } catch (_) {}
+  }
 
-    const criado = resposta && resposta.data ? resposta.data : null
-    const ok = status >= 200 && status < 300
-
-    registrar({
-      referencia: 'criar produto ' + codigo,
-      status: ok ? 'ok' : 'erro',
-      bling_id: criado && criado.id ? String(criado.id) : '',
-      erro: textoErro,
-      confirmado: true,
-      payload: corpo,
-      resposta: resposta || {},
+  if (existente) {
+    return e.json(409, {
+      ok: false,
+      error: 'Ja existe produto com esse codigo no Bling.',
+      existente: existente,
+      dica: 'Nao crie outro. Se a intencao era alterar composicao, use PUT /nox/composicao.',
     })
+  }
 
-    if (!ok) {
-      return e.json(400, {
-        ok: false,
-        status_bling: status,
-        error: 'O Bling recusou a criacao do produto.',
-        detalhe: textoErro,
-        aviso:
-          'NAO repita este POST. O produto pode ter sido criado mesmo com erro. Confira GET /produtos?codigo=' +
-          encodeURIComponent(codigo) +
-          ' antes.',
-      })
-    }
+  if (!confirmar) {
+    return e.json(200, {
+      ok: true,
+      simulacao: true,
+      metodo: 'POST',
+      url: '/produtos',
+      corpo_enviado: corpo,
+      aviso: 'NADA foi enviado ao Bling. Repita com confirmar:true.',
+      conferido: { codigo_livre_no_bling: true },
+    })
+  }
 
-    return e.json(200, { ok: true, simulacao: false, criado: criado, status_bling: status })
-  },
-  $apis.requireAuth(),
-)
+  if (!accessToken) {
+    return e.json(400, { error: 'Bling sem token. Reautorize em /bling/autorizar.' })
+  }
+
+  let resposta = null
+  let status = 0
+  let textoErro = ''
+  try {
+    const r = $http.send({
+      url: BASE_BLING + '/produtos',
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + accessToken,
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(corpo),
+      timeout: 40,
+    })
+    status = r.statusCode
+    resposta = r.json || null
+    if (status >= 300) textoErro = JSON.stringify(resposta || {}).slice(0, 900)
+  } catch (err) {
+    textoErro = String(err)
+  }
+
+  const criado = resposta && resposta.data ? resposta.data : null
+  const ok = status >= 200 && status < 300
+
+  registrar({
+    referencia: 'criar produto ' + codigo,
+    status: ok ? 'ok' : 'erro',
+    bling_id: criado && criado.id ? String(criado.id) : '',
+    erro: textoErro,
+    confirmado: true,
+    payload: corpo,
+    resposta: resposta || {},
+  })
+
+  if (!ok) {
+    return e.json(400, {
+      ok: false,
+      status_bling: status,
+      error: 'O Bling recusou a criacao do produto.',
+      detalhe: textoErro,
+      aviso:
+        'NAO repita este POST. O produto pode ter sido criado mesmo com erro. Confira GET /produtos?codigo=' +
+        encodeURIComponent(codigo) +
+        ' antes.',
+    })
+  }
+
+  return e.json(200, { ok: true, simulacao: false, criado: criado, status_bling: status })
+})
 
 // ---------------------------------------------------------------------------
 // 5) PUT DE COMPOSICAO PELO NOX
@@ -863,239 +865,234 @@ routerAdd(
 // chances de falhar no meio e deixar a composicao pela metade. A simulacao
 // devolve o diff com `removidos` para ninguem perder componente sem ver.
 
-routerAdd(
-  'PUT',
-  '/backend/v1/nox/composicao',
-  (e) => {
-    const segredoNox = $secrets.get('NOX_TOKEN') || ''
-    const veioDoNox = segredoNox !== '' && e.request.header.get('X-Nox-Token') === segredoNox
-    const ehAdmin = !!e.auth?.id && e.auth.getString('role') === 'admin'
-    if (!veioDoNox && !ehAdmin) {
-      return e.forbiddenError(
-        'Escrita no Bling: apresente o token do Nox ou entre como administrador.',
-      )
-    }
+routerAdd('PUT', '/backend/v1/nox/composicao', (e) => {
+  const segredoNox = $secrets.get('NOX_TOKEN') || ''
+  const veioDoNox = segredoNox !== '' && e.request.header.get('X-Nox-Token') === segredoNox
+  const ehAdmin = !!e.auth?.id && e.auth.getString('role') === 'admin'
+  if (!veioDoNox && !ehAdmin) {
+    return e.forbiddenError(
+      'Escrita no Bling: apresente o token do Nox ou entre como administrador.',
+    )
+  }
 
-    const BASE_BLING = 'https://api.bling.com.br/Api/v3'
-    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
-    const chave = $security.sha256(segredo).slice(0, 32)
-    let accessToken = ''
+  const BASE_BLING = 'https://api.bling.com.br/Api/v3'
+  const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+  const chave = $security.sha256(segredo).slice(0, 32)
+  let accessToken = ''
+  try {
+    const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    const bruto = cfg.getString('access_token_cifrado') || ''
+    if (bruto) accessToken = $security.decrypt(bruto, chave)
+  } catch (_) {}
+  if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+
+  const registrar = function (dados) {
     try {
-      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
-      const bruto = cfg.getString('access_token_cifrado') || ''
-      if (bruto) accessToken = $security.decrypt(bruto, chave)
-    } catch (_) {}
-    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
-
-    const registrar = function (dados) {
+      const col = $app.findCollectionByNameOrId('bling_escritas')
+      const reg = new Record(col)
+      reg.set('tipo', 'composicao_nox')
+      reg.set('referencia', String(dados.referencia || '').slice(0, 120))
+      reg.set('status', dados.status || 'erro')
+      reg.set('bling_id', String(dados.bling_id || ''))
+      reg.set('bling_numero', '')
+      reg.set('bling_situacao', '')
+      reg.set('erro', String(dados.erro || '').slice(0, 1000))
+      reg.set('criado_em', new Date().toISOString())
+      reg.set('usuario_id', veioDoNox ? 'nox_token' : e.auth.id)
+      reg.set('usuario_nome', veioDoNox ? 'Nox (token)' : e.auth.getString('name') || '')
+      reg.set('confirmado_pelo_usuario', !!dados.confirmado)
       try {
-        const col = $app.findCollectionByNameOrId('bling_escritas')
-        const reg = new Record(col)
-        reg.set('tipo', 'composicao_nox')
-        reg.set('referencia', String(dados.referencia || '').slice(0, 120))
-        reg.set('status', dados.status || 'erro')
-        reg.set('bling_id', String(dados.bling_id || ''))
-        reg.set('bling_numero', '')
-        reg.set('bling_situacao', '')
-        reg.set('erro', String(dados.erro || '').slice(0, 1000))
-        reg.set('criado_em', new Date().toISOString())
-        reg.set('usuario_id', veioDoNox ? 'nox_token' : e.auth.id)
-        reg.set('usuario_nome', veioDoNox ? 'Nox (token)' : e.auth.getString('name') || '')
-        reg.set('confirmado_pelo_usuario', !!dados.confirmado)
-        try {
-          reg.set('payload', dados.payload || {})
-        } catch (_) {}
-        try {
-          reg.set('resposta', dados.resposta || {})
-        } catch (_) {}
-        $app.save(reg)
-      } catch (erro) {
-        $app.logger().error('nox composicao: falha ao registrar', 'erro', String(erro))
-      }
+        reg.set('payload', dados.payload || {})
+      } catch (_) {}
+      try {
+        reg.set('resposta', dados.resposta || {})
+      } catch (_) {}
+      $app.save(reg)
+    } catch (erro) {
+      $app.logger().error('nox composicao: falha ao registrar', 'erro', String(erro))
     }
+  }
 
-    const body = e.requestInfo().body || {}
-    const produtoId = String(body.produto_id || '').trim()
-    const confirmar = body.confirmar === true
-    const componentes = Array.isArray(body.componentes) ? body.componentes : []
+  const body = e.requestInfo().body || {}
+  const produtoId = String(body.produto_id || '').trim()
+  const confirmar = body.confirmar === true
+  const componentes = Array.isArray(body.componentes) ? body.componentes : []
 
-    if (!produtoId) return e.json(400, { error: 'Informe produto_id.' })
-    if (!componentes.length) {
-      return e.json(400, { error: 'Informe componentes: [{ produto_id, quantidade }].' })
+  if (!produtoId) return e.json(400, { error: 'Informe produto_id.' })
+  if (!componentes.length) {
+    return e.json(400, { error: 'Informe componentes: [{ produto_id, quantidade }].' })
+  }
+  if (!accessToken) {
+    return e.json(400, { error: 'Bling sem token. Reautorize em /bling/autorizar.' })
+  }
+
+  const problemas = []
+  const vistos = {}
+  const limpos = []
+  for (let i = 0; i < componentes.length; i++) {
+    const c = componentes[i] || {}
+    const cid = String(c.produto_id || '').trim()
+    const qtd = Number(c.quantidade)
+    if (!cid) {
+      problemas.push('Item ' + (i + 1) + ': sem produto_id.')
+      continue
     }
-    if (!accessToken) {
-      return e.json(400, { error: 'Bling sem token. Reautorize em /bling/autorizar.' })
+    if (cid === produtoId) {
+      problemas.push('Item ' + (i + 1) + ': o produto nao pode ser componente dele mesmo.')
+      continue
     }
-
-    const problemas = []
-    const vistos = {}
-    const limpos = []
-    for (let i = 0; i < componentes.length; i++) {
-      const c = componentes[i] || {}
-      const cid = String(c.produto_id || '').trim()
-      const qtd = Number(c.quantidade)
-      if (!cid) {
-        problemas.push('Item ' + (i + 1) + ': sem produto_id.')
-        continue
-      }
-      if (cid === produtoId) {
-        problemas.push('Item ' + (i + 1) + ': o produto nao pode ser componente dele mesmo.')
-        continue
-      }
-      if (isNaN(qtd) || qtd <= 0) {
-        problemas.push('Item ' + (i + 1) + ' (' + cid + '): quantidade precisa ser maior que zero.')
-        continue
-      }
-      vistos[cid] = (vistos[cid] || 0) + 1
-      limpos.push({ produto_id: cid, quantidade: qtd })
+    if (isNaN(qtd) || qtd <= 0) {
+      problemas.push('Item ' + (i + 1) + ' (' + cid + '): quantidade precisa ser maior que zero.')
+      continue
     }
+    vistos[cid] = (vistos[cid] || 0) + 1
+    limpos.push({ produto_id: cid, quantidade: qtd })
+  }
 
-    if (problemas.length) {
-      return e.json(400, { ok: false, error: 'A lista tem problema.', problemas: problemas })
-    }
+  if (problemas.length) {
+    return e.json(400, { ok: false, error: 'A lista tem problema.', problemas: problemas })
+  }
 
-    const repetidos = []
-    for (const k in vistos) {
-      if (vistos[k] > 1) repetidos.push({ produto_id: k, vezes: vistos[k] })
-    }
+  const repetidos = []
+  for (const k in vistos) {
+    if (vistos[k] > 1) repetidos.push({ produto_id: k, vezes: vistos[k] })
+  }
 
-    const cab = { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' }
+  const cab = { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' }
 
-    let atuais = []
-    let statusAtual = 0
-    try {
-      const r = $http.send({
-        url: BASE_BLING + '/produtos/estruturas/' + encodeURIComponent(produtoId),
-        method: 'GET',
-        headers: cab,
-        timeout: 30,
-      })
-      statusAtual = r.statusCode
-      const est = r.json && r.json.data ? r.json.data : null
-      const brutos = est && est.componentes ? est.componentes : []
-      for (let i = 0; i < brutos.length; i++) {
-        const c = brutos[i] || {}
-        const cid = (c.produto && c.produto.id) || c.idProduto || null
-        if (cid) atuais.push({ produto_id: String(cid), quantidade: Number(c.quantidade) || 0 })
-      }
-    } catch (_) {}
-
-    // Compara por SOMATORIA: o mesmo componente aparece em varias linhas quando
-    // entra por conjuntos diferentes. Linha a linha daria alteracao falsa.
-    const somaAtual = {}
-    for (let i = 0; i < atuais.length; i++) {
-      const k = atuais[i].produto_id
-      somaAtual[k] = (somaAtual[k] || 0) + atuais[i].quantidade
-    }
-    const somaNova = {}
-    for (let i = 0; i < limpos.length; i++) {
-      const k = limpos[i].produto_id
-      somaNova[k] = (somaNova[k] || 0) + limpos[i].quantidade
-    }
-
-    const adicionados = []
-    const alterados = []
-    const removidos = []
-    let mantidos = 0
-    for (const k in somaNova) {
-      if (somaAtual[k] === undefined) {
-        adicionados.push({ produto_id: k, de: 0, para: somaNova[k] })
-      } else if (Math.abs(somaAtual[k] - somaNova[k]) > 0.000001) {
-        alterados.push({ produto_id: k, de: somaAtual[k], para: somaNova[k] })
-      } else {
-        mantidos++
-      }
-    }
-    for (const k in somaAtual) {
-      if (somaNova[k] === undefined) removidos.push({ produto_id: k, de: somaAtual[k], para: 0 })
-    }
-
-    const corpo = {
-      componentes: limpos.map(function (c) {
-        return { produto: { id: c.produto_id }, quantidade: c.quantidade }
-      }),
-      tipoEstoque: String(body.tipo_estoque || 'F'),
-      lancamentoEstoque: String(body.lancamento_estoque || 'A'),
-    }
-
-    const diff = {
-      linhas_antes: atuais.length,
-      linhas_depois: limpos.length,
-      adicionados: adicionados,
-      alterados: alterados,
-      removidos: removidos,
-      mantidos: mantidos,
-      repetidos_na_lista: repetidos,
-    }
-
-    if (!confirmar) {
-      return e.json(200, {
-        ok: true,
-        simulacao: true,
-        metodo: 'PUT',
-        url: '/produtos/estruturas/' + produtoId,
-        status_leitura_atual: statusAtual,
-        corpo_enviado: corpo,
-        diff: diff,
-        aviso:
-          'NADA foi enviado ao Bling. O PUT SUBSTITUI a lista inteira: confira `removidos`. Repita com confirmar:true para gravar.',
-      })
-    }
-
-    let status = 0
-    let textoErro = ''
-    try {
-      const r = $http.send({
-        url: BASE_BLING + '/produtos/estruturas/' + encodeURIComponent(produtoId),
-        method: 'PUT',
-        headers: {
-          Authorization: 'Bearer ' + accessToken,
-          Accept: 'application/json',
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(corpo),
-        timeout: 60,
-      })
-      status = r.statusCode
-      if (status >= 300) textoErro = JSON.stringify(r.json || {}).slice(0, 900)
-    } catch (err) {
-      textoErro = String(err)
-    }
-
-    const ok = status === 204 || (status >= 200 && status < 300)
-
-    registrar({
-      referencia: 'composicao produto ' + produtoId + ' (' + limpos.length + ' itens)',
-      status: ok ? 'ok' : 'erro',
-      bling_id: produtoId,
-      erro: textoErro,
-      confirmado: true,
-      payload: corpo,
-      resposta: { status: status },
+  let atuais = []
+  let statusAtual = 0
+  try {
+    const r = $http.send({
+      url: BASE_BLING + '/produtos/estruturas/' + encodeURIComponent(produtoId),
+      method: 'GET',
+      headers: cab,
+      timeout: 30,
     })
-
-    if (!ok) {
-      return e.json(400, {
-        ok: false,
-        status_bling: status,
-        error: 'O Bling recusou a alteracao da composicao.',
-        detalhe: textoErro,
-        diff: diff,
-        aviso:
-          'A composicao pode ter mudado parcialmente. NAO repita: leia GET /nox/estrutura?id=' +
-          produtoId +
-          ' e compare antes.',
-      })
+    statusAtual = r.statusCode
+    const est = r.json && r.json.data ? r.json.data : null
+    const brutos = est && est.componentes ? est.componentes : []
+    for (let i = 0; i < brutos.length; i++) {
+      const c = brutos[i] || {}
+      const cid = (c.produto && c.produto.id) || c.idProduto || null
+      if (cid) atuais.push({ produto_id: String(cid), quantidade: Number(c.quantidade) || 0 })
     }
+  } catch (_) {}
 
+  // Compara por SOMATORIA: o mesmo componente aparece em varias linhas quando
+  // entra por conjuntos diferentes. Linha a linha daria alteracao falsa.
+  const somaAtual = {}
+  for (let i = 0; i < atuais.length; i++) {
+    const k = atuais[i].produto_id
+    somaAtual[k] = (somaAtual[k] || 0) + atuais[i].quantidade
+  }
+  const somaNova = {}
+  for (let i = 0; i < limpos.length; i++) {
+    const k = limpos[i].produto_id
+    somaNova[k] = (somaNova[k] || 0) + limpos[i].quantidade
+  }
+
+  const adicionados = []
+  const alterados = []
+  const removidos = []
+  let mantidos = 0
+  for (const k in somaNova) {
+    if (somaAtual[k] === undefined) {
+      adicionados.push({ produto_id: k, de: 0, para: somaNova[k] })
+    } else if (Math.abs(somaAtual[k] - somaNova[k]) > 0.000001) {
+      alterados.push({ produto_id: k, de: somaAtual[k], para: somaNova[k] })
+    } else {
+      mantidos++
+    }
+  }
+  for (const k in somaAtual) {
+    if (somaNova[k] === undefined) removidos.push({ produto_id: k, de: somaAtual[k], para: 0 })
+  }
+
+  const corpo = {
+    componentes: limpos.map(function (c) {
+      return { produto: { id: c.produto_id }, quantidade: c.quantidade }
+    }),
+    tipoEstoque: String(body.tipo_estoque || 'F'),
+    lancamentoEstoque: String(body.lancamento_estoque || 'A'),
+  }
+
+  const diff = {
+    linhas_antes: atuais.length,
+    linhas_depois: limpos.length,
+    adicionados: adicionados,
+    alterados: alterados,
+    removidos: removidos,
+    mantidos: mantidos,
+    repetidos_na_lista: repetidos,
+  }
+
+  if (!confirmar) {
     return e.json(200, {
       ok: true,
-      simulacao: false,
-      status_bling: status,
-      produto_id: produtoId,
+      simulacao: true,
+      metodo: 'PUT',
+      url: '/produtos/estruturas/' + produtoId,
+      status_leitura_atual: statusAtual,
+      corpo_enviado: corpo,
       diff: diff,
-      aviso: 'Confirme lendo GET /nox/estrutura?id=' + produtoId,
+      aviso:
+        'NADA foi enviado ao Bling. O PUT SUBSTITUI a lista inteira: confira `removidos`. Repita com confirmar:true para gravar.',
     })
-  },
-  $apis.requireAuth(),
-)
+  }
+
+  let status = 0
+  let textoErro = ''
+  try {
+    const r = $http.send({
+      url: BASE_BLING + '/produtos/estruturas/' + encodeURIComponent(produtoId),
+      method: 'PUT',
+      headers: {
+        Authorization: 'Bearer ' + accessToken,
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(corpo),
+      timeout: 60,
+    })
+    status = r.statusCode
+    if (status >= 300) textoErro = JSON.stringify(r.json || {}).slice(0, 900)
+  } catch (err) {
+    textoErro = String(err)
+  }
+
+  const ok = status === 204 || (status >= 200 && status < 300)
+
+  registrar({
+    referencia: 'composicao produto ' + produtoId + ' (' + limpos.length + ' itens)',
+    status: ok ? 'ok' : 'erro',
+    bling_id: produtoId,
+    erro: textoErro,
+    confirmado: true,
+    payload: corpo,
+    resposta: { status: status },
+  })
+
+  if (!ok) {
+    return e.json(400, {
+      ok: false,
+      status_bling: status,
+      error: 'O Bling recusou a alteracao da composicao.',
+      detalhe: textoErro,
+      diff: diff,
+      aviso:
+        'A composicao pode ter mudado parcialmente. NAO repita: leia GET /nox/estrutura?id=' +
+        produtoId +
+        ' e compare antes.',
+    })
+  }
+
+  return e.json(200, {
+    ok: true,
+    simulacao: false,
+    status_bling: status,
+    produto_id: produtoId,
+    diff: diff,
+    aviso: 'Confirme lendo GET /nox/estrutura?id=' + produtoId,
+  })
+})
