@@ -50,6 +50,21 @@ export default function ClientsList() {
   const [buscandoCnpj, setBuscandoCnpj] = useState(false)
 
   /**
+   * BUSCA AUTOMÁTICA AO SAIR DO CAMPO — 14/12/2026.
+   *
+   * Pedido do dono: "aplica na tela também". Antes só funcionava pelo botão.
+   * Agora, ao sair do campo CNPJ com 14 dígitos, consulta sozinho.
+   *
+   * CUIDADOS:
+   *  - `ultimoCnpjBuscado` evita consultar duas vezes o mesmo número (blur +
+   *    clique no botão, ou entrar e sair do campo de novo).
+   *  - Não valida DV aqui: quem valida é o servidor, que devolve a mensagem
+   *    certa. Duplicar a conta no cliente é duas chances de divergir.
+   *  - Continua sem sobrescrever campo já digitado.
+   */
+  const [ultimoCnpjBuscado, setUltimoCnpjBuscado] = useState('')
+
+  /**
    * BUSCA DE CNPJ NO CADASTRO — 10/12/2026.
    *
    * Puxa razao social, endereco e telefone da Receita pelo CNPJ. O hook do
@@ -61,12 +76,15 @@ export default function ClientsList() {
    *  - Falha na busca nao trava o cadastro: mostra a mensagem e segue.
    *  - O CNPJ e formatado na tela ao terminar.
    */
-  const buscarCnpj = async () => {
+  const buscarCnpj = async (silencioso = false) => {
     const digitos = document.replace(/[^0-9]/g, '')
     if (digitos.length !== 14) {
-      toast.error('Digite o CNPJ completo (14 números) antes de buscar.')
+      if (!silencioso) toast.error('Digite o CNPJ completo (14 números) antes de buscar.')
       return
     }
+    // Ao sair do campo, não consulta de novo o mesmo CNPJ já carregado.
+    if (silencioso && ultimoCnpjBuscado === digitos) return
+    setUltimoCnpjBuscado(digitos)
     setBuscandoCnpj(true)
     try {
       const resultado = await cnpjService.buscar(digitos)
@@ -344,12 +362,15 @@ export default function ClientsList() {
                       placeholder="Ex: 00.000.000/0001-00"
                       value={document}
                       onChange={(e) => setDocument(e.target.value)}
+                      onBlur={() => {
+                        if (document.replace(/[^0-9]/g, '').length === 14) void buscarCnpj(true)
+                      }}
                       className="bg-slate-900 border-slate-700 text-xs text-white"
                     />
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={buscarCnpj}
+                      onClick={() => void buscarCnpj(false)}
                       disabled={buscandoCnpj || document.replace(/[^0-9]/g, '').length !== 14}
                       title="Buscar dados da empresa na Receita pelo CNPJ"
                       className="shrink-0 border-slate-700 bg-slate-900 text-xs text-[#81C64D] hover:bg-slate-800"
@@ -358,7 +379,8 @@ export default function ClientsList() {
                     </Button>
                   </div>
                   <p className="text-[10px] text-slate-500">
-                    CNPJ de empresa: preenche razão social, endereço e telefone. CPF é manual.
+                    CNPJ de empresa: preenche razão social, endereço e telefone sozinho ao sair do
+                    campo. CPF é manual.
                   </p>
                 </div>
               </div>

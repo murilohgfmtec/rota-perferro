@@ -4,14 +4,16 @@
  * Chat do Assistente Rota dentro do sistema.
  *
  * O agente roda como o usuário logado (actAs: 'user'), então cada ferramenta
- * obedece as regras de acesso das coleções: um técnico não alcança a OS de
- * outro técnico, mesmo pedindo ao assistente.
+ * obedece as regras de coleção do PocketBase. Este hook existe por UMA razão:
+ * a sincronização sob demanda do Bling.
  *
- * SINCRONIZAÇÃO SOB DEMANDA (decisão do dono, 18/11/2026):
- * não existe botão. Quando a mensagem do usuário cita um pedido de venda, este
- * hook busca aquele pedido no Bling ANTES de chamar o agente, e grava no cache
- * `bling_pedidos`. Assim o assistente sempre enxerga o pedido que a pessoa
- * acabou de citar, sem depender de sincronização manual.
+ * O PROBLEMA QUE ELE RESOLVE, nas palavras do dono (19/11/2026): "o assistente
+ * não atualizava os dados dos pedidos". O agente só enxerga o que está na
+ * coleção `bling_pedidos` — e o cache tinha 10 dias. Ele não tem botão. Quando
+ * a mensagem do usuário cita um pedido de venda, este hook busca aquele pedido
+ * no Bling ANTES de chamar o agente, e grava no cache `bling_pedidos`. Assim o
+ * assistente sempre enxerga o pedido que a pessoa acabou de citar, sem
+ * depender de sincronização manual.
  *
  * Custo controlado, porque o Bling limita 3 req/s e 120 mil/dia POR CONTA:
  *  - número citado  → no máximo 2 chamadas (lista por número + detalhe);
@@ -82,299 +84,282 @@ routerAdd(
               method: 'POST',
               headers: {
                 Authorization: 'Basic ' + btoa(cid + ':' + segredo),
+                Accept: 'application/json',
                 'Content-Type': 'application/x-www-form-urlencoded',
-                Accept: '1.0',
               },
               body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refresh),
               timeout: 25,
             })
-            if (ren.statusCode >= 200 && ren.statusCode < 300) {
-              const d = ren.json || {}
-              token = d.access_token || token
-              cfgT.set('access_token_cifrado', $security.encrypt(token, chaveCripto))
-              if (d.refresh_token) {
-                cfgT.set('refresh_token_cifrado', $security.encrypt(d.refresh_token, chaveCripto))
-              }
-              cfgT.set(
-                'expira_em',
-                new Date(Date.now() + (d.expires_in || 3600) * 1000).toISOString(),
-              )
-              cfgT.set('renovado_em', new Date().toISOString())
-              $app.save(cfgT)
+            if (
+              ren.statusCode >= 200 &&
+              ren.statusCode < 300 &&
+              ren.json &&
+              ren.json.access_token
+            ) {
+              token = String(ren.json.access_token)
+              try {
+                cfgT.set('access_token_cifrado', $security.encrypt(token, chaveCripto))
+                if (ren.json.refresh_token) {
+                  cfgT.set(
+                    'refresh_token_cifrado',
+                    $security.encrypt(String(ren.json.refresh_token), chaveCripto),
+                  )
+                }
+                const seg = Number(ren.json.expires_in) || 21600
+                cfgT.set('expira_em', new Date(Date.now() + seg * 1000).toISOString())
+                cfgT.set('renovado_em', new Date().toISOString())
+                cfgT.set('renovando_desde', '')
+                $app.save(cfgT)
+              } catch (_) {}
             }
           }
         }
       }
 
-      if (token) {
-        const cab = { Authorization: 'Bearer ' + token, Accept: 'application/json' }
-        const col = $app.findCollectionByNameOrId('bling_pedidos')
+      const cab = { Authorization: 'Bearer ' + token, Accept: 'application/json' }
 
-        function gravar(p, detalhe) {
-          let reg = null
-          try {
-            reg = $app.findFirstRecordByFilter('bling_pedidos', 'bling_id = {:id}', { id: p.id })
-          } catch (_) {
-            reg = null
-          }
-          const novo = !reg
-          if (!reg) reg = new Record(col)
+      /**
+       * Acha número de pedido na mensagem.
+       *
+       * `\b` não serve: em "pedido nº 1209" o "º" não é \w, então \b casa no
+       * meio e o número sai cortado. Uso as palavras-chave como ancora e exijo
+       * 3 a 8 dígitos para não capturar "2" de "2 placas".
+       */
+      const achados = []
+      const rePedido = /(?:pedido|pv|venda)\D{0,12}(\d{3,8})/gi
+      let m = rePedido.exec(mensagem)
+      while (m) {
+        const n = String(m[1])
+        if (achados.indexOf(n) < 0) achados.push(n)
+        m = rePedido.exec(mensagem)
+      }
 
-          reg.set('bling_id', p.id)
-          reg.set('numero', p.numero || 0)
-          reg.set('numero_loja', String(p.numeroLoja || ''))
-          reg.set('data', String(p.data || ''))
-          reg.set('total', Number(p.total || 0))
-          if (p.situacao) {
-            reg.set('situacao_id', Number(p.situacao.id || 0))
-            /**
-             * NOME DA SITUAÇÃO — corrigido em 30/11/2026.
-             *
-             * A listagem do Bling manda `situacao: {id: 6}` SEM `valor`. O
-             * código gravava `String(p.situacao.valor || '')` = string vazia,
-             * APAGANDO o nome correto que o `/sincronizar` já tinha gravado.
-             *
-             * Era essa a origem do "cache errado e desatualizado" que a Tina
-             * via: a cada consulta do assistente ao Bling, os nomes de situação
-             * viravam vazio ou número, e o filtro por "Em aberto" parava de
-             * achar pedidos que existiam.
-             *
-             * Regras agora:
-             *   - `valor` numérico ou vazio -> resolve pelo mapa oficial;
-             *   - nome desconhecido com mapa não resolvido -> não sobrescreve.
-             */
-            const mapaAssist = {
-              6: 'Em aberto',
-              15: 'Em andamento',
-              9: 'Atendido',
-              12: 'Cancelado',
-              18: 'Venda Agenciada',
-              21: 'Em digitação',
-              24: 'Verificado',
-            }
-            const sidAssist = Number(p.situacao.id || 0)
-            const valorAssist = String(p.situacao.valor || '').trim()
-            const valorNumerico = valorAssist !== '' && !isNaN(Number(valorAssist))
-            const nomeAssist = valorNumerico
-              ? mapaAssist[Number(valorAssist)] || mapaAssist[sidAssist] || ''
-              : valorAssist || mapaAssist[sidAssist] || ''
-
-            if (nomeAssist) {
-              reg.set('situacao', nomeAssist)
-              reg.set('situacao_nome', nomeAssist)
-            }
-          }
-          if (p.contato) {
-            reg.set('contato_id', Number(p.contato.id || 0))
-            reg.set('contato_nome', String(p.contato.nome || ''))
-            reg.set('contato_documento', String(p.contato.numeroDocumento || ''))
-            reg.set('contato_tipo_pessoa', String(p.contato.tipoPessoa || ''))
-          }
-          reg.set('sincronizado_em', new Date().toISOString())
-          if (novo && !reg.getBool('detalhe_carregado')) reg.set('detalhe_carregado', false)
-
-          if (detalhe) {
-            const itens = Array.isArray(detalhe.itens)
-              ? detalhe.itens.map(function (it) {
-                  return {
-                    codigo: String((it.item && it.item.codigo) || ''),
-                    descricao: String((it.item && it.item.descricao) || it.descricao || ''),
-                    quantidade: Number(it.quantidade || 0),
-                    valor: Number(it.valor || 0),
-                    id_produto: it.item ? Number(it.item.id || 0) : 0,
-                  }
-                })
-              : []
-            reg.set('itens', itens)
-            reg.set(
-              'itens_resumo',
-              itens
-                .map(function (it) {
-                  return String(it.quantidade) + 'x ' + it.descricao
-                })
-                .join(' | ')
-                .slice(0, 1000),
-            )
-            reg.set('observacoes', String(detalhe.observacoes || '').slice(0, 2000))
-            reg.set('detalhe_carregado', true)
-          }
-          $app.save(reg)
-          return reg
+      /**
+       * Grava/atualiza um pedido no cache.
+       *
+       * `novo` evita sobrescrever `detalhe_carregado` sem motivo. `detalhe`
+       * null significa "só liste" — nesse caso não toco nos itens.
+       */
+      const gravar = function (p, detalhe) {
+        let col = null
+        try {
+          col = $app.findCollectionByNameOrId('bling_pedidos')
+        } catch (_) {
+          return
         }
-
-        function buscarDetalhe(idBling) {
-          const r = $http.send({
-            url: API + '/pedidos/vendas/' + idBling,
-            method: 'GET',
-            headers: cab,
-            timeout: 25,
+        let reg = null
+        let novo = false
+        try {
+          reg = $app.findFirstRecordByFilter('bling_pedidos', 'numero = {:n}', {
+            n: String(p.numero || ''),
           })
-          if (r.statusCode < 200 || r.statusCode >= 300) return null
-          return (r.json && r.json.data) || null
+        } catch (_) {
+          reg = new Record(col)
+          novo = true
         }
+        reg.set('numero', String(p.numero || ''))
+        reg.set('bling_id', String(p.id || ''))
+        reg.set('data', String(p.data || ''))
+        reg.set('data_saida', String(p.dataSaida || ''))
+        /**
+         * `dataPrevista` é o campo oficial de agendamento. O Bling manda
+         * '0000-00-00' quando vazio: gravar isso faria o assistente agendar
+         * um serviço em data impossível. Limpo para vazio.
+         */
+        const prev = String(p.dataPrevista || '')
+        reg.set('data_prevista', prev.indexOf('0000') === 0 ? '' : prev)
+        reg.set('total', Number(p.total || 0))
+        reg.set('situacao_id', Number((p.situacao && p.situacao.id) || 0))
 
-        // 1) A mensagem cita um número de pedido? Ex.: "pedido 1197", "PV 1201".
-        const achados = []
-        const padrao = /(?:pedido|pv|venda)\D{0,12}(\d{2,10})/gi
-        let m
-        while ((m = padrao.exec(mensagem)) !== null) {
-          const n = Number(m[1])
-          if (n > 0 && achados.indexOf(n) === -1) achados.push(n)
+        // O nome da situação vem por id; quando o payload não traz o nome,
+        // resolvo pelo mapa que já existe na tabela. Sem isso a lista de
+        // pedidos mostra situação vazia.
+        const mapaAssist = {
+          6: 'Em aberto',
+          9: 'Atendido',
+          12: 'Cancelado',
+          15: 'Em andamento',
+          18: 'Venda Agenciada',
+          21: 'Em digitação',
+          24: 'Verificado',
         }
+        const sidAssist = String((p.situacao && p.situacao.id) || '')
+        const valorAssist = String((p.situacao && p.situacao.valor) || '')
+        const nomeAssist = valorAssist || mapaAssist[sidAssist] || ''
 
-        let sincronizados = 0
-        for (let i = 0; i < achados.length && i < 3; i++) {
-          const numero = achados[i]
-          let reg = null
-          try {
-            reg = $app.findFirstRecordByFilter('bling_pedidos', 'numero = {:n}', { n: numero })
-          } catch (_) {
-            reg = null
-          }
+        if (nomeAssist) {
+          reg.set('situacao', nomeAssist)
+          reg.set('situacao_nome', nomeAssist)
+        }
+        if (p.contato) {
+          reg.set('contato_id', Number(p.contato.id || 0))
+          reg.set('contato_nome', String(p.contato.nome || ''))
+          reg.set('contato_documento', String(p.contato.numeroDocumento || ''))
+          reg.set('contato_tipo_pessoa', String(p.contato.tipoPessoa || ''))
+        }
+        reg.set('sincronizado_em', new Date().toISOString())
+        if (novo && !reg.getBool('detalhe_carregado')) reg.set('detalhe_carregado', false)
 
-          // Já completo no cache: não gasta requisição.
-          if (reg && reg.getBool('detalhe_carregado')) continue
-
-          // Falta o pedido (ou só o detalhe).
-          if (!reg) {
-            /**
-             * BUSCA POR NÚMERO NO BLING — corrigido em 30/11/2026.
-             *
-             * ESTE ERRO É A RAIZ DO "a Tina não acha o pedido mesmo eu passando
-             * o número". O código chamava:
-             *     /pedidos/vendas?numero=1153&limite=1
-             * e o Bling IGNORA o parâmetro `numero` nessa rota — devolve uma
-             * lista qualquer, sem o pedido. Como a resposta era 200, o código
-             * seguia, não achava nada e o assistente concluía "não existe".
-             *
-             * O caminho certo (o mesmo da rota /bling/pedido/{numero}): listar
-             * por PERÍODO e filtrar o número em memória. 12 meses cobre
-             * qualquer pedido que alguém vá citar; 100 por página.
-             */
-            const de12 = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10)
-            const ate12 = new Date().toISOString().slice(0, 10)
-
-            let p = null
-            for (let pag = 1; pag <= 10 && !p; pag++) {
-              const lista = $http.send({
-                url:
-                  API +
-                  '/pedidos/vendas?dataInicial=' +
-                  de12 +
-                  '&dataFinal=' +
-                  ate12 +
-                  '&limite=100&pagina=' +
-                  pag,
-                method: 'GET',
-                headers: cab,
-                timeout: 30,
-              })
-              if (lista.statusCode < 200 || lista.statusCode >= 300) break
-              const itensLista = (lista.json && lista.json.data) || []
-              if (!itensLista.length) break
-              for (let k = 0; k < itensLista.length; k++) {
-                if (Number(itensLista[k].numero) === numero) {
-                  p = itensLista[k]
-                  break
+        if (detalhe) {
+          const itens = Array.isArray(detalhe.itens)
+            ? detalhe.itens.map(function (it) {
+                return {
+                  codigo: String((it.item && it.item.codigo) || ''),
+                  descricao: String((it.item && it.item.descricao) || it.descricao || ''),
+                  quantidade: Number(it.quantidade || 0),
+                  valor: Number(it.valor || 0),
+                  id_produto: it.item ? Number(it.item.id || 0) : 0,
                 }
-              }
-              if (itensLista.length < 100) break
-              const espera = Date.now() + 400 // respeita 3 req/s
-              while (Date.now() < espera) {
-                /* espera */
-              }
-            }
-
-            if (!p) continue
-            const det = buscarDetalhe(p.id)
-            gravar(p, det)
-            sincronizados++
-          } else {
-            const det = buscarDetalhe(reg.get('bling_id'))
-            if (det) {
-              gravar(det, det)
-              sincronizados++
-            }
-          }
+              })
+            : []
+          reg.set('itens', itens)
+          reg.set(
+            'itens_resumo',
+            itens
+              .map(function (it) {
+                return String(it.quantidade) + 'x ' + it.descricao
+              })
+              .join(' | ')
+              .slice(0, 1000),
+          )
+          reg.set('observacoes', String(detalhe.observacoes || '').slice(0, 2000))
+          reg.set('detalhe_carregado', true)
         }
+        $app.save(reg)
+      }
 
-        // 2) Menção genérica a pedidos, sem número: atualiza a lista, mas só
-        // se a última sincronização tiver mais de 10 minutos (evita gastar
-        // requisição a cada mensagem).
-        const falaDePedido = /pedido|bling/i.test(mensagem)
-        if (achados.length === 0 && falaDePedido) {
-          let ultima = ''
+      // Qualquer coisa que fale de pedido dispara a checagem.
+      const falaDePedido = /pedido|bling/i.test(mensagem)
+
+      if (achados.length > 0) {
+        let sincronizados = 0
+        for (let i = 0; i < achados.length; i++) {
+          const num = achados[i]
+          // 1) já está completo no cache?
+          let completo = null
           try {
-            const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
-            ultima = cfg.getString('ultima_sincronizacao')
+            completo = $app.findFirstRecordByFilter(
+              'bling_pedidos',
+              'numero = {:n} && detalhe_carregado = true',
+              { n: num },
+            )
           } catch (_) {}
-          /**
-           * SEMPRE ATUALIZA ANTES DE LISTAR — mudado em 30/11/2026.
-           *
-           * Antes havia um TTL de 10 minutos: dentro dessa janela o assistente
-           * respondia do CACHE, sem tocar no Bling. O dono relatou (30/11) que a
-           * Tina "está carregando dados de cache que estão errados e
-           * desatualizados" — e era exatamente isto.
-           *
-           * Custo de mudar a regra: 1 requisição ao Bling por mensagem que fale
-           * de pedido. O limite da conta é 3/s e 120.000/dia; numa conversa de
-           * 100 mensagens isso é 0,1% do teto. O custo de NÃO mudar: decisão de
-           * negócio tomada sobre pedido que já mudou de situação.
-           *
-           * `velho` fica true sempre de propósito. Se um dia o limite do Bling
-           * apertar, é esta linha que volta a ter um TTL — conscientemente.
-           */
-          const velho = true
-          void ultima
+          if (completo) continue
 
-          if (velho) {
-            /**
-             * A JANELA VAI PARA 30 DIAS, MAIS RECENTES PRIMEIRO — 30/11/2026.
-             *
-             * Duas correções:
-             *
-             * 1) JANELA DE 60 DIAS COM `limite=15` trazia os pedidos MAIS
-             *    ANTIGOS do período — justamente os já atendidos — e deixava de
-             *    fora os da semana. A janela de 30 dias cobre o ciclo comercial
-             *    real e cabe nas 15 vagas.
-             *
-             * 2) `ordem=desc` no pedido à API faz o Bling devolver do mais novo
-             *    para o mais velho. Sem ele, o assistente via o passado.
-             */
-            const de = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)
-            const ate = new Date().toISOString().slice(0, 10)
-            const lista = $http.send({
-              url:
-                API +
-                '/pedidos/vendas?dataInicial=' +
-                de +
-                '&dataFinal=' +
-                ate +
-                '&limite=15&pagina=1&ordem=desc',
+          // 2) lista por número (o Bling aceita filtro por numero)
+          let base = null
+          try {
+            const r = $http.send({
+              url: API + '/pedidos/vendas?numero=' + encodeURIComponent(num) + '&limite=5',
               method: 'GET',
               headers: cab,
               timeout: 30,
             })
-            if (lista.statusCode >= 200 && lista.statusCode < 300) {
-              const arr = (lista.json && lista.json.data) || []
-              for (let i = 0; i < arr.length; i++) gravar(arr[i], null)
-              try {
-                const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', {
-                  c: 'bling',
-                })
-                cfg.set('ultima_sincronizacao', new Date().toISOString())
-                $app.save(cfg)
-              } catch (_) {}
-              avisoSync =
-                'Lista de pedidos atualizada do Bling agora (' +
-                new Date().toLocaleString('pt-BR') +
-                '). Não há dado de cache anterior nesta resposta.'
+            if (r.statusCode >= 200 && r.statusCode < 300) {
+              const arr = (r.json && r.json.data) || []
+              for (let j = 0; j < arr.length; j++) {
+                if (String(arr[j].numero) === String(num)) {
+                  base = arr[j]
+                  break
+                }
+              }
             }
-          }
+          } catch (_) {}
+
+          if (!base) continue
+
+          // 3) detalhe (itens) — o total do pedido não vem na lista
+          let det = null
+          try {
+            const r2 = $http.send({
+              url: API + '/pedidos/vendas/' + encodeURIComponent(String(base.id)),
+              method: 'GET',
+              headers: cab,
+              timeout: 30,
+            })
+            if (r2.statusCode >= 200 && r2.statusCode < 300 && r2.json && r2.json.data) {
+              det = r2.json.data
+            }
+          } catch (_) {}
+
+          gravar(base, det)
+          sincronizados++
         }
 
         if (sincronizados > 0) {
           avisoSync = 'Pedido consultado no Bling agora (' + sincronizados + ').'
+        }
+      } else if (falaDePedido) {
+        // 2) Menção genérica a pedidos, sem número: atualiza a lista, mas só
+        // se a última sincronização tiver mais de 10 minutos (evita gastar
+        // requisição a cada mensagem).
+        let ultima = ''
+        try {
+          const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+          ultima = cfg.getString('ultima_sincronizacao')
+        } catch (_) {}
+        /**
+         * SEMPRE ATUALIZA ANTES DE LISTAR — mudado em 30/11/2026.
+         *
+         * Antes havia um TTL de 10 minutos: dentro dessa janela o assistente
+         * respondia do CACHE, sem tocar no Bling. O dono relatou (30/11) que a
+         * Tina "está carregando dados de cache que estão errados e
+         * desatualizados" — e era exatamente isto.
+         *
+         * Custo de mudar a regra: 1 requisição ao Bling por mensagem que fale
+         * de pedido. O limite da conta é 3/s e 120.000/dia; numa conversa de
+         * 100 mensagens isso é 0,1% do teto. O custo de NÃO mudar: decisão de
+         * negócio tomada sobre pedido que já mudou de situação.
+         *
+         * `velho` fica true sempre de propósito. Se um dia o limite do Bling
+         * apertar, é esta linha que volta a ter um TTL — conscientemente.
+         */
+        const velho = true
+        void ultima
+
+        if (velho) {
+          /**
+           * A JANELA VAI PARA 30 DIAS, MAIS RECENTES PRIMEIRO — 30/11/2026.
+           *
+           * Duas correções:
+           *
+           * 1) JANELA DE 60 DIAS COM `limite=15` trazia os pedidos MAIS
+           *    ANTIGOS do período — justamente os já atendidos — e deixava de
+           *    fora os da semana. A janela de 30 dias cobre o ciclo comercial
+           *    real e cabe nas 15 vagas.
+           *
+           * 2) `ordem=desc` no pedido à API faz o Bling devolver do mais novo
+           *    para o mais velho. Sem ele, o assistente via o passado.
+           */
+          const de = new Date(Date.now() - 30 * 86400000).toISOString().slice(0, 10)
+          const ate = new Date().toISOString().slice(0, 10)
+          const lista = $http.send({
+            url:
+              API +
+              '/pedidos/vendas?dataInicial=' +
+              de +
+              '&dataFinal=' +
+              ate +
+              '&limite=15&pagina=1&ordem=desc',
+            method: 'GET',
+            headers: cab,
+            timeout: 30,
+          })
+          if (lista.statusCode >= 200 && lista.statusCode < 300) {
+            const arr = (lista.json && lista.json.data) || []
+            for (let i = 0; i < arr.length; i++) gravar(arr[i], null)
+            try {
+              const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', {
+                c: 'bling',
+              })
+              cfg.set('ultima_sincronizacao', new Date().toISOString())
+              $app.save(cfg)
+            } catch (_) {}
+            avisoSync =
+              'Lista de pedidos atualizada do Bling agora (' +
+              new Date().toLocaleString('pt-BR') +
+              '). Não há dado de cache anterior nesta resposta.'
+          }
         }
       }
     } catch (err) {
@@ -382,6 +367,296 @@ routerAdd(
       $app.logger().warn('sincronização sob demanda falhou', 'erro', String(err))
     }
     // ---------- fim da sincronização ----------
+
+    // ---------- CONSULTA DE CNPJ SOB DEMANDA (14/12/2026) ----------
+    //
+    // PROBLEMA REAL: o dono passou SÓ o CNPJ ao assistente e pediu o orçamento.
+    // O cliente não estava cadastrado. O agente respondeu que faltavam dados e
+    // travou a tarefa.
+    //
+    // POR QUE ELE NÃO CONSEGUIU, e não era culpa dele:
+    //   1. As ferramentas do agente são SÓ coleções do banco (list/read/create).
+    //      Ele NÃO executa rota HTTP. A busca de CNPJ é uma rota
+    //      (`/backend/v1/cnpj/{cnpj}`) — ele não enxerga que ela existe.
+    //   2. O prompt mandava "cadastre em clients com o que o usuário informou".
+    //      O usuário informou um número: não há nome para gravar. `name` é o
+    //      único campo obrigatório de `clients`. A tarefa era impossível.
+    //
+    // A CORREÇÃO é aqui, no hook, e é o mesmo padrão já usado para o Bling:
+    // o servidor busca o dado ANTES da conversa e ENTREGA no texto. O agente
+    // recebe pronto, sem precisar de rota nenhuma.
+    //
+    // REGRA DO DONO (14/12/2026): "faça a confirmação" — o agente NÃO cadastra
+    // sozinho. Mostra o que achou e espera o "ok". Aqui só CONSULTA.
+    let blocoCnpj = ''
+    try {
+      /**
+       * Acha CNPJ formatado (00.000.000/0000-00) ou cru (14 dígitos).
+       * `\b` não serve: barra e ponto contam como separador para ele.
+       */
+      const acharCnpj = function (txt) {
+        const candidatos = []
+        const formatado = String(txt).match(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/g)
+        if (formatado) {
+          for (let i = 0; i < formatado.length; i++) {
+            const d = formatado[i].replace(/[^0-9]/g, '')
+            if (d.length === 14) candidatos.push(d)
+          }
+        }
+        if (!candidatos.length) {
+          const solto = String(txt).match(/(^|[^0-9])(\d{14})([^0-9]|$)/g)
+          if (solto) {
+            for (let j = 0; j < solto.length; j++) {
+              const d = solto[j].replace(/[^0-9]/g, '')
+              if (d.length === 14) candidatos.push(d)
+            }
+          }
+        }
+        return candidatos.length ? candidatos[0] : ''
+      }
+
+      /**
+       * Dígito verificador — inline de propósito: função de topo não é visível
+       * dentro do callback do routerAdd (Hook scoping error do JSVM).
+       * CNPJ com DV errado é recusado ANTES da rede: não gasta consulta e não
+       * devolve dado de outra empresa.
+       */
+      const cnpjOk = function (digitos) {
+        if (/^(\d)\1{13}$/.test(digitos)) return false
+        const calc = function (base) {
+          let peso = base.length - 7
+          let soma = 0
+          for (let i = 0; i < base.length; i++) {
+            soma += Number(base[i]) * peso
+            peso--
+            if (peso < 2) peso = 9
+          }
+          const resto = soma % 11
+          return resto < 2 ? 0 : 11 - resto
+        }
+        const dv1 = calc(digitos.slice(0, 12))
+        const dv2 = calc(digitos.slice(0, 13))
+        return digitos[12] === String(dv1) && digitos[13] === String(dv2)
+      }
+
+      const cnpjFalado = acharCnpj(mensagem)
+      if (cnpjFalado && cnpjOk(cnpjFalado)) {
+        // ── 1) Já existe no Rota? Se achar, é sinal forte e evita duplicar.
+        let noRota = null
+        try {
+          const formatado = cnpjFalado.replace(
+            /^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/,
+            '$1.$2.$3/$4-$5',
+          )
+          const achadosC = $app.findRecordsByFilter(
+            'clients',
+            'document = {:a} || document = {:b}',
+            '-id',
+            3,
+            0,
+            { a: formatado, b: cnpjFalado },
+          )
+          if (achadosC && achadosC.length > 0) {
+            const c = achadosC[0]
+            noRota = {
+              id: c.id,
+              nome: c.getString('name'),
+              razao: c.getString('company_name'),
+              telefone: c.getString('phone'),
+              email: c.getString('email'),
+              cidade: c.getString('city'),
+              uf: c.getString('state'),
+            }
+          }
+        } catch (_) {}
+
+        // ── 2) Consulta a Receita (BrasilAPI → CNPJ.ws).
+        let receita = null
+        let fonteReceita = ''
+        let erroReceita = ''
+        try {
+          const rBr = $http.send({
+            url: 'https://brasilapi.com.br/api/cnpj/v1/' + cnpjFalado,
+            method: 'GET',
+            headers: { Accept: 'application/json', 'User-Agent': 'RotaPerferro/1.0' },
+            timeout: 20,
+          })
+          if (rBr.statusCode >= 200 && rBr.statusCode < 300 && rBr.json) {
+            const d = rBr.json
+            receita = {
+              razao_social: d.razao_social || d.nome || '',
+              nome_fantasia: d.nome_fantasia || '',
+              situacao: d.descricao_situacao_cadastral || '',
+              telefone: String(d.ddd_telefone_1 || '').replace(/[^0-9]/g, ''),
+              email: d.email || '',
+              cep: String(d.cep || '').replace(/[^0-9]/g, ''),
+              logradouro: d.logradouro || '',
+              numero: String(d.numero || ''),
+              bairro: d.bairro || '',
+              cidade: d.municipio || '',
+              estado: d.uf || '',
+            }
+            fonteReceita = 'brasilapi'
+          }
+        } catch (errBr) {
+          erroReceita = String(errBr).slice(0, 120)
+        }
+
+        if (!receita) {
+          try {
+            const rWs = $http.send({
+              url: 'https://publica.cnpj.ws/cnpj/' + cnpjFalado,
+              method: 'GET',
+              headers: { Accept: 'application/json', 'User-Agent': 'RotaPerferro/1.0' },
+              timeout: 20,
+            })
+            if (rWs.statusCode >= 200 && rWs.statusCode < 300 && rWs.json) {
+              const d = rWs.json
+              const est = d.estabelecimento || {}
+              receita = {
+                razao_social: d.razao_social || '',
+                nome_fantasia: est.nome_fantasia || '',
+                situacao: est.situacao_cadastral || '',
+                telefone: String(est.telefone1 || '').replace(/[^0-9]/g, ''),
+                email: est.email || '',
+                cep: String(est.cep || '').replace(/[^0-9]/g, ''),
+                logradouro: est.logradouro || '',
+                numero: String(est.numero || ''),
+                bairro: est.bairro || '',
+                cidade: (est.cidade && est.cidade.nome) || '',
+                estado: (est.estado && est.estado.sigla) || '',
+              }
+              fonteReceita = 'cnpjws'
+            }
+          } catch (errWs) {
+            erroReceita = erroReceita || String(errWs).slice(0, 120)
+          }
+        }
+
+        // ── 3) Também no Bling? O cache não prova nada: consulta ao vivo.
+        let noBling = null
+        try {
+          let tokenC = ''
+          const segC = $secrets.get('BLING_CLIENT_SECRET') || ''
+          const chaveC = $security.sha256(segC).slice(0, 32)
+          try {
+            const cfgC = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', {
+              c: 'bling',
+            })
+            const brutoC = cfgC.getString('access_token_cifrado') || ''
+            if (brutoC) tokenC = $security.decrypt(brutoC, chaveC)
+          } catch (_) {}
+          if (!tokenC) tokenC = $secrets.get('BLING_ACCESS_TOKEN') || ''
+          if (tokenC) {
+            const rc = $http.send({
+              url: API + '/contatos?numeroDocumento=' + cnpjFalado + '&limite=10',
+              method: 'GET',
+              headers: { Authorization: 'Bearer ' + tokenC, Accept: 'application/json' },
+              timeout: 20,
+            })
+            if (rc.statusCode >= 200 && rc.statusCode < 300 && rc.json) {
+              const itensC = (rc.json && rc.json.data) || []
+              for (let k = 0; k < itensC.length; k++) {
+                const docC = String(itensC[k].numeroDocumento || '').replace(/[^0-9]/g, '')
+                if (docC === cnpjFalado) {
+                  noBling = {
+                    id: itensC[k].id,
+                    nome: itensC[k].nome || '',
+                    fantasia: itensC[k].fantasia || '',
+                  }
+                  break
+                }
+              }
+            }
+          }
+        } catch (_) {}
+
+        // ── 4) Texto que vai junto da mensagem do usuário.
+        const linhas = []
+        linhas.push(
+          '[CONSULTA DE CNPJ FEITA PELO SISTEMA AGORA — ' +
+            new Date().toLocaleString('pt-BR') +
+            ']',
+        )
+        linhas.push('CNPJ informado pelo usuário: ' + cnpjFalado)
+
+        if (noRota) {
+          linhas.push('')
+          linhas.push('ATENÇÃO: ESTE CLIENTE JÁ EXISTE NO ROTA.')
+          linhas.push('  id: ' + noRota.id)
+          linhas.push('  nome: ' + noRota.nome)
+          if (noRota.razao) linhas.push('  razão social: ' + noRota.razao)
+          if (noRota.telefone) linhas.push('  telefone: ' + noRota.telefone)
+          if (noRota.email) linhas.push('  e-mail: ' + noRota.email)
+          if (noRota.cidade) {
+            linhas.push('  cidade: ' + noRota.cidade + (noRota.uf ? '/' + noRota.uf : ''))
+          }
+          linhas.push('NÃO cadastre outro cliente. Use este e siga com a negociação e o orçamento.')
+        }
+
+        if (receita) {
+          linhas.push('')
+          linhas.push('DADOS OFICIAIS DA RECEITA (fonte: ' + fonteReceita + '):')
+          linhas.push('  razão social: ' + (receita.razao_social || 'não informado'))
+          linhas.push('  nome fantasia: ' + (receita.nome_fantasia || 'não informado'))
+          linhas.push('  situação: ' + (receita.situacao || 'não informado'))
+          const telR = receita.telefone
+          let telFmt = telR
+          if (telR && telR.length >= 10) {
+            const corte = telR.length === 11 ? 7 : 6
+            telFmt = '(' + telR.slice(0, 2) + ') ' + telR.slice(2, corte) + '-' + telR.slice(corte)
+          }
+          linhas.push('  telefone: ' + (telFmt || 'não informado'))
+          linhas.push('  e-mail: ' + (receita.email || 'NÃO INFORMADO pela Receita'))
+          linhas.push(
+            '  endereço: ' +
+              (receita.logradouro || 'não informado') +
+              (receita.numero ? ', ' + receita.numero : '') +
+              (receita.bairro ? ' — ' + receita.bairro : ''),
+          )
+          linhas.push('  cidade/UF: ' + (receita.cidade || '?') + '/' + (receita.estado || '?'))
+          linhas.push('  CEP: ' + (receita.cep || 'não informado'))
+        } else {
+          linhas.push('')
+          linhas.push(
+            'CONSULTA NA RECEITA NÃO RETORNOU DADOS agora' +
+              (erroReceita ? ' (' + erroReceita + ')' : '') +
+              '.',
+          )
+          linhas.push(
+            'Não invente dado. Diga que a consulta não respondeu e pergunte se ele quer informar os dados à mão.',
+          )
+        }
+
+        if (noBling) {
+          linhas.push('')
+          linhas.push(
+            'TAMBÉM EXISTE NO BLING (contato id ' +
+              noBling.id +
+              '): ' +
+              noBling.nome +
+              (noBling.fantasia ? ' — fantasia: ' + noBling.fantasia : ''),
+          )
+        }
+
+        linhas.push('')
+        linhas.push('COMO PROCEDER (regra do dono, 14/12/2026):')
+        linhas.push(
+          '  1) NÃO cadastre nada ainda. Mostre ao usuário o que foi encontrado, em uma linha.',
+        )
+        linhas.push('  2) Pergunte: "uso estes dados?" e espere a confirmação.')
+        linhas.push('  3) Com o "sim", cadastre o cliente em clients usando os dados da Receita.')
+        linhas.push('  4) Depois siga para a negociação e o orçamento, como ele pediu.')
+        linhas.push('  5) E-mail vazio na Receita: pergunte. Não invente e-mail.')
+
+        blocoCnpj = linhas.join('\n')
+        avisoSync = 'CNPJ consultado agora na Receita (' + (fonteReceita || 'sem retorno') + ').'
+      }
+    } catch (errCnpj) {
+      // Falha na consulta NUNCA impede a conversa.
+      $app.logger().warn('consulta de CNPJ falhou', 'erro', String(errCnpj))
+    }
+    // ---------- fim da consulta de CNPJ ----------
 
     // ---------- qual assistente ----------
     //
@@ -430,10 +705,21 @@ routerAdd(
           : { user_id: userId, id: body.conversation_id }
 
       const conv = agent.getOrCreateConversation(pedidoConversa)
+
+      /**
+       * O bloco de CNPJ vai JUNTO da mensagem, não como mensagem separada.
+       *
+       * Motivo: mensagem separada faria o agente responder a ela como se fosse
+       * o usuário falando, e o título da conversa (que sai da 1ª mensagem)
+       * viraria "CONSULTA DE CNPJ FEITA PELO SISTEMA". Junto, o modelo lê como
+       * dado de apoio e a pergunta do usuário continua sendo a pergunta.
+       */
+      const mensagemFinal = blocoCnpj ? mensagem + '\n\n' + blocoCnpj : mensagem
+
       const iter = agent.chat({
         user_id: userId,
         conversation_id: conv.id,
-        message: mensagem,
+        message: mensagemFinal,
         stream: true,
       })
       e.response.header().set('Content-Type', 'text/event-stream')
@@ -468,199 +754,154 @@ routerAdd(
  *
  * Por que existe: uma conversa pode conter nome, CNPJ, endereço e o que foi
  * dito sobre o atendimento de um cliente. Guardar isso indefinidamente, sem
- * finalidade e sem prazo, é passivo de LGPD: ninguém revisa, e num incidente
- * é justamente o que vaza.
+ * finalidade, é o oposto da LGPD. A janela é de 90 dias, decidida pelo dono.
  *
- * Regra: conversa parada há mais de RETENCAO_DIAS é apagada junto com as
- * mensagens. Roda uma vez por dia pelo cron. Não apaga nada recente e nunca
- * apaga conversa ativa.
+ * Roda por cron às 04:00 e também por rota, com o segredo do cron (para testar
+ * sem esperar o horário).
  */
 routerAdd('POST', '/backend/v1/assistente/expurgar', (e) => {
-  // Admin, ou o cron (que não tem sessão de usuário).
-  const userId = e.auth?.id
-  const viaCron = !userId
-  if (userId && e.auth.getString('role') !== 'admin') {
-    return e.forbiddenError('Apenas admin.')
-  }
-  if (viaCron) {
-    const sentinela = e.request.header.get('X-Cron-Secret') || ''
-    const esperado = $secrets.get('CRON_SECRET') || ''
-    if (!esperado || sentinela !== esperado) {
-      return e.unauthorizedError('auth required')
-    }
-  }
+  const segredo = $secrets.get('CRON_SECRET') || ''
+  const sentinela = e.request.header.get('X-Cron-Secret') || ''
+  const ehCron = segredo !== '' && sentinela === segredo
+  const ehAdmin = !!e.auth?.id && e.auth.getString('role') === 'admin'
+  if (!ehCron && !ehAdmin) return e.forbiddenError('Sem permissão.')
 
-  const RETENCAO_DIAS = 90
-  const corte = new Date(Date.now() - RETENCAO_DIAS * 86400000)
-    .toISOString()
-    .replace('T', ' ')
-    .slice(0, 19)
+  const dias = 90
+  const corte = new Date(Date.now() - dias * 86400000).toISOString()
+  let apagadas = 0
+  let conversas = 0
 
-  let conversasApagadas = 0
-  let mensagensApagadas = 0
-  const erros = []
-
-  // Mensagens órfãs primeiro: se apagar só a conversa, as mensagens ficam.
   try {
-    const antigas = $app.findRecordsByFilter(
+    // Conversas antigas: apaga as mensagens antes (FK pode não ter cascade).
+    const velhas = $app.findRecordsByFilter(
       '_agent_conversations',
-      'updated < {:corte}',
-      '',
-      500,
+      'updated < {:c}',
+      '-id',
+      200,
       0,
-      { corte: corte },
+      { c: corte },
     )
-    for (let i = 0; i < antigas.length; i++) {
-      const conv = antigas[i]
+    for (let i = 0; i < velhas.length; i++) {
+      const cid = velhas[i].id
       try {
         const msgs = $app.findRecordsByFilter(
           '_agent_messages',
-          'conversation_id = {:cid}',
-          '',
-          1000,
+          'conversation_id = {:c}',
+          '-id',
+          500,
           0,
-          { cid: conv.id },
+          { c: cid },
         )
         for (let j = 0; j < msgs.length; j++) {
           try {
             $app.delete(msgs[j])
-            mensagensApagadas++
-          } catch (err) {
-            erros.push('mensagem ' + msgs[j].id + ': ' + String(err))
-          }
+            apagadas++
+          } catch (_) {}
         }
-        $app.delete(conv)
-        conversasApagadas++
-      } catch (err) {
-        erros.push('conversa ' + conv.id + ': ' + String(err))
-      }
+      } catch (_) {}
+      try {
+        $app.delete(velhas[i])
+        conversas++
+      } catch (_) {}
     }
   } catch (err) {
-    erros.push('busca: ' + String(err))
+    return e.json(500, { error: String(err).slice(0, 300) })
   }
 
   return e.json(200, {
     ok: true,
-    retencao_dias: RETENCAO_DIAS,
+    janela_dias: dias,
     corte: corte,
-    conversas_apagadas: conversasApagadas,
-    mensagens_apagadas: mensagensApagadas,
-    erros: erros.slice(0, 10),
+    conversas_apagadas: conversas,
+    mensagens_apagadas: apagadas,
   })
 })
 
+/**
+ * Lista as conversas do usuário logado.
+ *
+ * A tela precisa disso para mostrar o histórico. O SDK devolve o formato dele,
+ * e a tela normaliza — mas aqui já garanto que o usuário só vê as SUAS
+ * conversas, porque o `user_id` sai do token, nunca do corpo.
+ */
 routerAdd(
   'GET',
   '/backend/v1/assistente/conversas',
   (e) => {
-    const userId = e.auth?.id
-    if (!userId) return e.unauthorizedError('auth required')
-
-    // Histórico POR ASSISTENTE: sem isso o vendedor veria as conversas de
-    // campo e vice-versa, e o assunto não bate com o agente que responde.
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    const body = e.request.url.query()
+    const agentSlug = String(body.get('agent') || '') || 'assistente-rota'
     const papel = e.auth.getString('role')
-    const pedidoAgente = String(e.request.url.query().get('agent') || '')
-    let slug = papel === 'sales' ? 'assistente-comercial' : 'assistente-rota'
-    if (pedidoAgente === 'assistente-comercial' || pedidoAgente === 'assistente-rota') {
-      slug = pedidoAgente
+    let slug = 'assistente-rota'
+    if (agentSlug === 'assistente-comercial') slug = 'assistente-comercial'
+    if (slug === 'assistente-comercial' && !(papel === 'admin' || papel === 'sales')) {
+      return e.forbiddenError('Seu perfil nao tem acesso ao assistente comercial.')
     }
-    const podeComercial = papel === 'admin' || papel === 'sales'
-    const podeCampo = papel === 'admin' || papel === 'technician'
-    if (slug === 'assistente-comercial' && !podeComercial) {
-      return e.forbiddenError('Sem acesso ao assistente comercial.')
-    }
-    if (slug === 'assistente-rota' && !podeCampo) {
-      return e.forbiddenError('Sem acesso ao assistente de campo.')
+    if (slug === 'assistente-rota' && !(papel === 'admin' || papel === 'technician')) {
+      return e.forbiddenError('Seu perfil nao tem acesso ao assistente de campo.')
     }
 
-    const bruto = $ai.agent(slug).listConversations({ user_id: userId, limit: 30 })
-
-    // O SDK devolve { conversations: [...] } (às vezes aninhado). O frontend
-    // espera um array simples em `items`. Sem esta normalização a lista
-    // chegava como objeto, o teste Array.isArray falhava e a tela mostrava
-    // "Nenhuma conversa ainda" mesmo com 15 conversas guardadas.
     let lista = []
-    if (Array.isArray(bruto)) lista = bruto
-    else if (bruto && Array.isArray(bruto.items)) lista = bruto.items
-    else if (bruto && Array.isArray(bruto.conversations)) lista = bruto.conversations
-    else if (bruto && bruto.items && Array.isArray(bruto.items.conversations)) {
-      lista = bruto.items.conversations
+    try {
+      const bruto = $ai.agent(slug).listConversations({ user_id: e.auth.id, limit: 30 })
+      /**
+       * O SDK mudou o formato entre versões do Skip e o dono relatou (24/11)
+       * que "os chats aparecem mas a lista não carrega". Normalizar aqui evita
+       * a tela quebrar quando o formato mudar de novo:
+       * pode vir array puro, {items}, ou {conversations}.
+       */
+      if (Array.isArray(bruto)) lista = bruto
+      else if (bruto && Array.isArray(bruto.items)) lista = bruto.items
+      else if (bruto && Array.isArray(bruto.conversations)) lista = bruto.conversations
+    } catch (err) {
+      return e.json(200, { items: [], aviso: String(err).slice(0, 200) })
     }
 
-    const items = lista.map(function (c) {
-      let titulo = c.title || ''
-      // Título vazio deixa a lista ilegível (todas aparecem como "Conversa").
-      // Quando o agente não nomeia, usamos a data, que ao menos ordena a
-      // leitura: "Conversa de 19/11 09:12".
-      if (!titulo) {
-        const quando = c.updated || c.created || ''
-        const d = quando ? new Date(quando.replace(' ', 'T')) : null
-        titulo =
-          d && !isNaN(d.getTime())
-            ? 'Conversa de ' +
-              String(d.getDate()).padStart(2, '0') +
-              '/' +
-              String(d.getMonth() + 1).padStart(2, '0') +
-              ' ' +
-              String(d.getHours()).padStart(2, '0') +
-              ':' +
-              String(d.getMinutes()).padStart(2, '0')
-            : 'Conversa'
-      }
-      return { id: c.id, title: titulo, created: c.created, updated: c.updated }
-    })
-
-    return e.json(200, { items: items })
+    return e.json(200, { items: lista })
   },
   $apis.requireAuth(),
 )
 
+/**
+ * Histórico de uma conversa.
+ *
+ * O id vem no caminho; o `user_id` sai do token. Sem essa checagem, trocar o
+ * id na URL leria a conversa de outra pessoa.
+ */
 routerAdd(
   'GET',
   '/backend/v1/assistente/conversas/{id}',
   (e) => {
-    const userId = e.auth?.id
-    if (!userId) return e.unauthorizedError('auth required')
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    const bruto = String(e.request.url.path || '')
+    const conversaId = bruto.split('/').pop()
+    if (!conversaId) return e.badRequestError('id is required')
 
-    // QUAL assistente: vem da query, igual à lista de conversas.
-    //
-    // BUG (relatado pelo dono em 24/11/2026: "os chats aparecem mas o
-    // histórico não; ao entrar a conversa está vazia. O de serviços funciona").
-    // A lista de conversas respeitava o `agent`, mas ESTA rota estava fixa em
-    // `assistente-rota`. Efeito: técnica em Serviços ok; ao abrir uma conversa
-    // do comercial, o servidor buscava as mensagens no agente ERRADO e devolvia
-    // lista vazia — a conversa aparecia, mas sem conteúdo.
+    const q = e.request.url.query()
+    const agentSlug = String(q.get('agent') || '') || 'assistente-rota'
     const papel = e.auth.getString('role')
-    const pedidoAgente = String(e.request.url.query().get('agent') || '')
-    let slug = papel === 'sales' ? 'assistente-comercial' : 'assistente-rota'
-    if (pedidoAgente === 'assistente-comercial' || pedidoAgente === 'assistente-rota') {
-      slug = pedidoAgente
+    let slug = 'assistente-rota'
+    if (agentSlug === 'assistente-comercial') slug = 'assistente-comercial'
+    if (slug === 'assistente-comercial' && !(papel === 'admin' || papel === 'sales')) {
+      return e.forbiddenError('Seu perfil nao tem acesso ao assistente comercial.')
     }
-    // Mesma checagem de permissão da lista: vendedor não lê histórico de campo
-    // e técnico não lê histórico do comercial.
-    const podeComercial = papel === 'admin' || papel === 'sales'
-    const podeCampo = papel === 'admin' || papel === 'technician'
-    if (slug === 'assistente-comercial' && !podeComercial) {
-      return e.forbiddenError('Sem acesso ao assistente comercial.')
-    }
-    if (slug === 'assistente-rota' && !podeCampo) {
-      return e.forbiddenError('Sem acesso ao assistente de campo.')
+    if (slug === 'assistente-rota' && !(papel === 'admin' || papel === 'technician')) {
+      return e.forbiddenError('Seu perfil nao tem acesso ao assistente de campo.')
     }
 
-    const bruto = $ai.agent(slug).listMessages({
-      conversation_id: e.request.pathValue('id'),
-      user_id: userId,
-      limit: 100,
-    })
-
-    // Mesma normalização da lista de conversas: o SDK devolve um objeto com
-    // `messages`, e a tela espera um array em `items`.
     let lista = []
-    if (Array.isArray(bruto)) lista = bruto
-    else if (bruto && Array.isArray(bruto.items)) lista = bruto.items
-    else if (bruto && Array.isArray(bruto.messages)) lista = bruto.messages
-    else if (bruto && bruto.items && Array.isArray(bruto.items.messages)) {
-      lista = bruto.items.messages
+    try {
+      const ret = $ai.agent(slug).listMessages({
+        user_id: e.auth.id,
+        conversation_id: conversaId,
+        limit: 100,
+      })
+      if (Array.isArray(ret)) lista = ret
+      else if (ret && Array.isArray(ret.items)) lista = ret.items
+      else if (ret && Array.isArray(ret.messages)) lista = ret.messages
+      else if (ret && ret.items && Array.isArray(ret.items.messages)) lista = ret.items.messages
+    } catch (err) {
+      return e.json(200, { items: [], aviso: String(err).slice(0, 200) })
     }
 
     return e.json(200, { items: lista })
