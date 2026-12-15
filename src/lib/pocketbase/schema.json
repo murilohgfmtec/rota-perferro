@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-14T22:09:34.450Z",
+  "generatedAt": "2026-12-15T12:43:33.776Z",
   "collections": [
     {
       "name": "users",
@@ -1253,10 +1253,10 @@
       "name": "crm_negociacoes",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.view = true)",
-        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.view = true)",
-        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.create = true)",
-        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.edit = true)",
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.role = 'sales' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.view = true)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.role = 'sales' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.view = true)",
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.role = 'sales' || @request.auth.permissions.crm.create = true)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || responsavel_id = @request.auth.id || @request.auth.permissions.crm.edit = true || @request.auth.role = 'sales')",
         "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.delete = true)"
       },
       "fields": [
@@ -1633,10 +1633,10 @@
       "name": "crm_propostas",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.view = true)",
-        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.view = true)",
-        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.create = true)",
-        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.crm.edit = true)",
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.role = 'sales' || @request.auth.permissions.crm.view = true)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.role = 'sales' || @request.auth.permissions.crm.view = true)",
+        "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.role = 'sales' || @request.auth.permissions.crm.create = true)",
+        "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.role = 'sales' || @request.auth.permissions.crm.edit = true)",
         "delete": "@request.auth.role = 'admin'"
       },
       "fields": [
