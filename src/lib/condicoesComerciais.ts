@@ -54,7 +54,6 @@ export function condicaoPadrao(total: number): string {
       'e o restante em 5 parcelas sem juros, em boleto bancário.'
     )
   }
-
   const entrada = Math.round(t * ENTRADA_PADRAO * 100) / 100
   const restante = Math.round((t - entrada) * 100) / 100
   const parcela = Math.floor((restante / PARCELAS_PADRAO) * 100) / 100
