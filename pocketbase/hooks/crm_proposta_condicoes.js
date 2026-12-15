@@ -9,6 +9,7 @@
  * pagamento."
  * "Sempre escrever as observações em forma de tópicos e não um único texto
  * corrido."
+ * "As observações em tópicos precisam estar uma abaixo da outra."
  *
  * VALE PARA TODOS que criam orcamento no Rota: a tela e os assistentes Tina,
  * VALDECIR, VALDECIR ORÇAMENTOS e Vendas. Ficou no SERVIDOR de proposito: as
@@ -17,7 +18,7 @@
  *
  * O QUE NAO FAZ: nao troca forma de pagamento (e decisao comercial), nao
  * inventa juro, nao mexe em condicao que ja tem valor e nao apaga texto do
- * vendedor. So acrescenta o que falta.
+ * vendedor. So acrescenta e organiza.
  *
  * ARMADILHA DO JSVM: callback nao enxerga funcao declarada no topo do arquivo
  * ("Hook scoping error"). Por isso os helpers sao `const` DENTRO de cada
@@ -59,35 +60,44 @@ onRecordCreateRequest((e) => {
       return limpa
     }
 
-    // ---- helper: observacoes em topicos (regra 2 do dono) ----
+    // ---- helper: observacoes em TOPICOS, uma por linha (regra 2 do dono) ----
+    //
+    // O dono reforcou em 15/12/2026: "As observações em tópicos precisam
+    // estar uma abaixo da outra." Entao a funcao NAO se limita a converter
+    // texto corrido: ela NORMALIZA a lista inteira, um topico por linha.
+    //
+    // O CASO QUE ISSO CONSERTA: o agente escreve os topicos todos na MESMA
+    // linha ("• Frete CIF. • Embarque em 40 dias."). Na tela e no PDF aquilo
+    // vira um paragrafo so, porque o campo e texto e a quebra e o \n. Antes a
+    // funcao via que a linha ja comecava com "•" e nao tocava — resultado:
+    // tudo colado.
     const _topicos = function (texto) {
-      const paragrafos = texto.split(/\n+/)
+      // 1. Se ha bullets no meio da linha, cada um abre um topico novo.
+      const comQuebra = texto.replace(/\s*•\s*/g, '\n• ')
+      const paragrafos = comQuebra.split(/\n+/)
       const bons = []
       for (let i = 0; i < paragrafos.length; i++) {
         const t = paragrafos[i].trim()
         if (t) bons.push(t)
       }
-      let precisa = false
-      for (let i = 0; i < bons.length; i++) {
-        const p = bons[i]
-        const c0 = p.charAt(0)
-        if (c0 === '•' || c0 === '-' || c0 === '*') continue
-        if (/^\d+[.)]/.test(p)) continue
-        if (_frases(p).length >= 2) precisa = true
-      }
-      if (!precisa) return texto
+      if (!bons.length) return texto
+
+      // 2. Monta a lista final: cada topico numa linha.
       const saida = []
       for (let i = 0; i < bons.length; i++) {
         const p = bons[i]
         const c0 = p.charAt(0)
+        // Ja e topico: limpa o marcador e reescreve com um so.
         if (c0 === '•' || c0 === '-' || c0 === '*') {
-          saida.push(p)
+          const corpo = p.replace(/^[•*\-]\s*/, '').trim()
+          if (corpo) saida.push('• ' + corpo)
           continue
         }
         if (/^\d+[.)]/.test(p)) {
           saida.push(p)
           continue
         }
+        // Texto corrido: quebra em frases e cada uma vira topico.
         const fr = _frases(p)
         for (let k = 0; k < fr.length; k++) {
           const f = fr[k]
@@ -194,7 +204,7 @@ onRecordCreateRequest((e) => {
       }
     }
 
-    // ---- REGRA 2: observacoes em TOPICOS ----
+    // ---- REGRA 2: observacoes em TOPICOS, uma por linha ----
     const obs = rec.getString('observacoes') || ''
     if (obs.trim()) rec.set('observacoes', _topicos(obs))
   } catch (err) {
@@ -204,7 +214,7 @@ onRecordCreateRequest((e) => {
 }, 'crm_propostas')
 
 // A MESMA REGRA NA EDICAO: o assistente reescreve o campo inteiro ao alterar o
-// orcamento, e uma observacao corrida (ou uma condicao sem valores) pode voltar
+// orcamento, e uma observacao corrida — ou colada numa linha so — pode voltar
 // por ai.
 onRecordUpdateRequest((e) => {
   try {
@@ -241,27 +251,21 @@ onRecordUpdateRequest((e) => {
     }
 
     const _topicos = function (texto) {
-      const paragrafos = texto.split(/\n+/)
+      const comQuebra = texto.replace(/\s*•\s*/g, '\n• ')
+      const paragrafos = comQuebra.split(/\n+/)
       const bons = []
       for (let i = 0; i < paragrafos.length; i++) {
         const t = paragrafos[i].trim()
         if (t) bons.push(t)
       }
-      let precisa = false
-      for (let i = 0; i < bons.length; i++) {
-        const p = bons[i]
-        const c0 = p.charAt(0)
-        if (c0 === '•' || c0 === '-' || c0 === '*') continue
-        if (/^\d+[.)]/.test(p)) continue
-        if (_frases(p).length >= 2) precisa = true
-      }
-      if (!precisa) return texto
+      if (!bons.length) return texto
       const saida = []
       for (let i = 0; i < bons.length; i++) {
         const p = bons[i]
         const c0 = p.charAt(0)
         if (c0 === '•' || c0 === '-' || c0 === '*') {
-          saida.push(p)
+          const corpo = p.replace(/^[•*\-]\s*/, '').trim()
+          if (corpo) saida.push('• ' + corpo)
           continue
         }
         if (/^\d+[.)]/.test(p)) {
