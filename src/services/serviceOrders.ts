@@ -4,34 +4,115 @@ import type { ServiceOrder } from '@/types/database'
 
 const EXPAND_FIELDS = 'client_id,equipment_id,equipment_ids,technician_id'
 
+/**
+ * NOME DO TÉCNICO RESOLVIDO À PARTE (15/12/2026).
+ *
+ * RELATO DO DONO, com print: "Para o perfil de vendedor, as OS aparecem sem o
+ * técnico que foi atribuído."
+ *
+ * CAUSA MEDIDA: o `technician_id` da OS está certo — conferi pela API com a
+ * sessão do vendedor. O que faltava era o NOME: a tela pedia
+ * `expand=technician_id` e o PocketBase só expande relação se quem pede puder
+ * LER o registro relacionado. A regra de `users` é `admin || id = você`, então
+ * para o vendedor o expand volta `null` e a tela escrevia "Não atribuído".
+ *
+ * POR QUE NÃO ABRIR `users`: ela guarda hash de senha, permissões e situação de
+ * acesso. Aberta, qualquer logado leria as permissões dos colegas.
+ *
+ * A SOLUÇÃO: a rota `/backend/v1/equipe/nomes` devolve { id, name } de quem pode
+ * receber OS. Busco uma vez por carga e preencho `expand.technician_id` com um
+ * objeto mínimo que a tela já sabe ler — assim NENHUMA tela precisa mudar:
+ * lista de OS, Painel, Agenda e detalhe continuam lendo o mesmo caminho.
+ */
+
+/** Cache em memória: o nome do colega não muda entre dois cliques. */
+let cacheNomes: Record<string, string> | null = null
+let cacheQuando = 0
+
+async function nomesDaEquipe(): Promise<Record<string, string>> {
+  const agora = Date.now()
+  // 5 minutos: tempo de vida suficiente para a tela, curto para refletir
+  // técnico novo sem obrigar a recarregar a página.
+  if (cacheNomes && agora - cacheQuando < 5 * 60 * 1000) return cacheNomes
+  const mapa: Record<string, string> = {}
+  try {
+    const baseUrl = import.meta.env.VITE_POCKETBASE_URL || ''
+    const res = await fetch(`${baseUrl}/backend/v1/equipe/nomes`, {
+      headers: { Authorization: pb.authStore.token },
+    })
+    if (res.ok) {
+      const corpo = await res.json()
+      for (const it of corpo.items || []) {
+        if (it?.id) mapa[it.id] = String(it.name || '')
+      }
+      cacheNomes = mapa
+      cacheQuando = agora
+    }
+  } catch {
+    /* sem rede: a OS continua legível, só o nome do técnico fica sem resolver */
+  }
+  return mapa
+}
+
+/**
+ * Preenche `expand.technician_id` quando o PocketBase não conseguiu expandir.
+ *
+ * Não sobrescreve expand que já veio: se o usuário PODE ler `users` (admin, ou
+ * o próprio técnico logado), o dado do PocketBase é mais completo e manda.
+ */
+function comTecnicoResolvido<T extends ServiceOrder>(ordem: T, mapa: Record<string, string>): T {
+  const id = (ordem as unknown as { technician_id?: string }).technician_id
+  if (!id) return ordem
+  const expand = (ordem.expand || {}) as Record<string, unknown>
+  if (expand.technician_id) return ordem
+  const nome = mapa[id]
+  if (!nome) return ordem
+  return {
+    ...ordem,
+    expand: {
+      ...expand,
+      // Objeto mínimo: só o que as telas leem é `name`.
+      technician_id: { id, name: nome },
+    },
+  } as T
+}
+
 export const serviceOrdersService = {
   async getAll(): Promise<ServiceOrder[]> {
-    return await pb.collection('service_orders').getFullList<ServiceOrder>({
+    const mapa = await nomesDaEquipe()
+    const lista = await pb.collection('service_orders').getFullList<ServiceOrder>({
       expand: EXPAND_FIELDS,
       sort: '-scheduled_date,-created',
     })
+    return lista.map((o) => comTecnicoResolvido(o, mapa))
   },
 
   async getById(id: string): Promise<ServiceOrder> {
-    return await pb.collection('service_orders').getOne<ServiceOrder>(id, {
+    const mapa = await nomesDaEquipe()
+    const o = await pb.collection('service_orders').getOne<ServiceOrder>(id, {
       expand: EXPAND_FIELDS,
     })
+    return comTecnicoResolvido(o, mapa)
   },
 
   async getByEquipment(equipmentId: string): Promise<ServiceOrder[]> {
-    return await pb.collection('service_orders').getFullList<ServiceOrder>({
+    const mapa = await nomesDaEquipe()
+    const lista = await pb.collection('service_orders').getFullList<ServiceOrder>({
       filter: `equipment_id = "${equipmentId}" || equipment_ids ~ "${equipmentId}"`,
       expand: EXPAND_FIELDS,
       sort: '-scheduled_date',
     })
+    return lista.map((o) => comTecnicoResolvido(o, mapa))
   },
 
   async getByTechnician(technicianId: string): Promise<ServiceOrder[]> {
-    return await pb.collection('service_orders').getFullList<ServiceOrder>({
+    const mapa = await nomesDaEquipe()
+    const lista = await pb.collection('service_orders').getFullList<ServiceOrder>({
       filter: `technician_id = "${technicianId}"`,
       expand: EXPAND_FIELDS,
       sort: '-scheduled_date',
     })
+    return lista.map((o) => comTecnicoResolvido(o, mapa))
   },
 
   async isOrderNumberTaken(orderNumber: string): Promise<boolean> {
@@ -106,19 +187,24 @@ export const serviceOrdersService = {
   },
 
   async create(data: Partial<ServiceOrder>): Promise<ServiceOrder> {
-    return await pb.collection('service_orders').create<ServiceOrder>(data, {
+    const mapa = await nomesDaEquipe()
+    const o = await pb.collection('service_orders').create<ServiceOrder>(data, {
       expand: EXPAND_FIELDS,
     })
+    return comTecnicoResolvido(o, mapa)
   },
 
   async update(id: string, data: Partial<ServiceOrder>): Promise<ServiceOrder> {
-    return await pb.collection('service_orders').update<ServiceOrder>(id, data, {
+    const mapa = await nomesDaEquipe()
+    const o = await pb.collection('service_orders').update<ServiceOrder>(id, data, {
       expand: EXPAND_FIELDS,
     })
+    return comTecnicoResolvido(o, mapa)
   },
 
   async updateDate(id: string, newDate: string, newTime?: string | null): Promise<ServiceOrder> {
-    return await pb.collection('service_orders').update<ServiceOrder>(
+    const mapa = await nomesDaEquipe()
+    const o = await pb.collection('service_orders').update<ServiceOrder>(
       id,
       {
         scheduled_date: newDate,
@@ -128,6 +214,7 @@ export const serviceOrdersService = {
         expand: EXPAND_FIELDS,
       },
     )
+    return comTecnicoResolvido(o, mapa)
   },
 
   async delete(id: string): Promise<boolean> {

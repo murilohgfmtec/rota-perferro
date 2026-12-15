@@ -205,7 +205,7 @@ function SeletorCliente({
 export default function NewServiceOrder() {
   const navigate = useNavigate()
   const location = useLocation()
-  const { user, isAdmin, canCreate } = useAuth()
+  const { user, isAdmin, isTechnician, canCreate } = useAuth()
   const canCreateOS = canCreate('service_orders')
 
   useEffect(() => {
@@ -231,7 +231,18 @@ export default function NewServiceOrder() {
   const [selectedEquipmentIds, setSelectedEquipmentIds] = useState<string[]>(readDraftSelection)
   const [equipmentSearch, setEquipmentSearch] = useState('')
   const [isEquipmentDropdownOpen, setIsEquipmentDropdownOpen] = useState(false)
-  const [technicianId, setTechnicianId] = useState(isAdmin ? '' : user?.id || '')
+  /**
+   * QUEM ESCOLHE O TÉCNICO (dono, 15/12/2026).
+   *
+   * Antes: `isAdmin ? '' : user?.id`. Todo mundo que não era admin caía no
+   * próprio nome — inclusive o VENDEDOR, que não executa serviço. Era isso que
+   * o print 2 mostrava.
+   *
+   * Agora: admin e vendedor escolhem da lista; só o técnico logado fica travado
+   * no próprio nome (ele não escala colega).
+   */
+  const podeEscolherTecnico = !isTechnician || isAdmin
+  const [technicianId, setTechnicianId] = useState(podeEscolherTecnico ? '' : user?.id || '')
   const [serviceType, setServiceType] = useState<ServiceType>('preventive')
   const [priority, setPriority] = useState<ServicePriority>('medium')
   const [scheduledDate, setScheduledDate] = useState(
@@ -762,13 +773,21 @@ export default function NewServiceOrder() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <Label className="text-xs text-slate-300">
-                Técnico Responsável{' '}
-                {!isAdmin && (
-                  <span className="text-[10px] text-slate-500">(atribuído automaticamente)</span>
-                )}
-              </Label>
-              {isAdmin ? (
+              <Label className="text-xs text-slate-300">Técnico Responsável</Label>
+              {podeEscolherTecnico || technicians.length > 0 ? (
+                <select
+                  value={technicianId}
+                  onChange={(e) => setTechnicianId(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+                >
+                  <option value="">Não atribuído</option>
+                  {technicians.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name} {t.vehicle ? `(${t.vehicle})` : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : technicians.length > 0 ? (
                 <select
                   value={technicianId}
                   onChange={(e) => setTechnicianId(e.target.value)}
@@ -782,10 +801,6 @@ export default function NewServiceOrder() {
                   ))}
                 </select>
               ) : (
-                <div className="flex items-center h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-300 opacity-90">
-                  <span className="truncate">{user?.name || 'Técnico logado'}</span>
-                </div>
-              )}
             </div>
 
             <div className="space-y-1.5">
