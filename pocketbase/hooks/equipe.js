@@ -118,3 +118,93 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+
+/**
+ * NOME DO TÉCNICO PARA QUEM NÃO PODE LER `users` (15/12/2026).
+ *
+ * RELATO DO DONO, com print: "Para o perfil de vendedor, as OS aparecem sem o
+ * técnico que foi atribuído."
+ *
+ * CAUSA MEDIDA: o `technician_id` da OS está certo — conferi pela API com a
+ * sessão do vendedor. O que faltava era o NOME. A tela pedia
+ * `expand=technician_id` ao PocketBase, e ele só expande relação se quem pede
+ * puder LER o registro relacionado. A regra de `users` é `admin || id = você`:
+ * o vendedor só lê o próprio registro, então o expand volta `null` e a tela
+ * escrevia "Não atribuído".
+ *
+ * POR QUE NÃO AFROUXAR `users`: a coleção guarda hash de senha, permissões e
+ * situação de acesso. Aberta, qualquer logado leria as permissões dos colegas —
+ * mapa para escalar privilégio. Esta rota devolve SÓ id e nome.
+ *
+ * A TELA usa este mapa em `src/services/serviceOrders.ts` e preenche
+ * `expand.technician_id` quando o PocketBase não conseguiu — assim a lista de
+ * OS, o Painel, a Agenda e o detalhe mostram o nome sem precisar mudar cada um.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/equipe/nomes',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+
+    /**
+     * QUEM PODE CONSULTAR: qualquer um que enxergue OS — admin, vendedor,
+     * técnico, personalizado com OS. É nome de colega de trabalho, não dado de
+     * permissão, e a mesma lista já aparece no seletor da OS.
+     */
+    const papel = e.auth.getString('role')
+    const pode =
+      papel === 'admin' ||
+      papel === 'sales' ||
+      papel === 'technician' ||
+      e.auth.getBool('permissions', 'service_orders', 'view') === true ||
+      e.auth.getBool('permissions', 'service_orders', 'edit') === true
+    if (!pode) return e.forbiddenError('Seu perfil não consulta a equipe.')
+
+    let registros = []
+    try {
+      registros = $app.findRecordsByFilter('users', 'active = true', 'name', 300, 0)
+    } catch (_) {
+      registros = []
+    }
+
+    // Mesma regra de `equipe/tecnicos`: técnico sempre; personalizado com
+    // permissão de OS; administrador e vendedor não.
+    const itens = []
+    const vistos = {}
+    for (let i = 0; i < registros.length; i++) {
+      const u = registros[i]
+      const p = u.getString('role')
+      let entra = false
+      if (p === 'technician') {
+        entra = true
+      } else if (p === 'custom') {
+        let perms = null
+        try {
+          const bruto = u.getString('permissions') || ''
+          if (bruto) perms = JSON.parse(bruto)
+        } catch (_) {
+          perms = null
+        }
+        if (perms) {
+          const os = perms.service_orders || {}
+          entra = Boolean(os.view || os.edit || os.create)
+        }
+      }
+      if (!entra) continue
+      vistos[u.id] = true
+      itens.push({ id: u.id, name: u.getString('name') })
+    }
+
+    /**
+     * O PRÓPRIO CONSULENTE entra mesmo sem ser técnico: OS antiga pode ter
+     * ficado atribuída a um vendedor, e esconder o nome deixaria o cartão em
+     * branco de novo — exatamente o defeito que esta rota conserta.
+     */
+    if (!vistos[e.auth.id]) {
+      itens.push({ id: e.auth.id, name: e.auth.getString('name') })
+    }
+
+    return e.json(200, { items: itens, total: itens.length })
+  },
+  $apis.requireAuth(),
+)
