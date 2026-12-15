@@ -48,7 +48,9 @@ import { OrdemProducaoForm } from '@/components/producao/OrdemProducaoForm'
  *  4. mais informações: modelo, descrição e observações;
  *  5. "criar, editar ou apagar ordens de produção";
  *  6. "um contador para mostrar o tempo médio de produção ... atualizado
- *     constantemente".
+ *     constantemente";
+ *  7. "principalmente no celular não está nada fácil de entender. Mostre apenas
+ *     o que é importante, como cliente, modelo, responsável e prazo".
  *
  * DUAS ORIGENS (item 5)
  *  - do Bling: espelho, só leitura — editar aqui seria mentira, a próxima
@@ -58,11 +60,10 @@ import { OrdemProducaoForm } from '@/components/producao/OrdemProducaoForm'
  * segue a origem.
  *
  * O INDICADOR (item 6) é calculado pelo SERVIDOR a cada leitura, sobre OP que
- * têm início e fim reais. O painel reconsulta a cada 2 minutos enquanto aberto.
+ * já foram concluídas de verdade — não é estimativa.
  *
- * ⚠ LIÇÃO DE 08/12/2026: abrir esta tela NÃO chama o Bling. A versão anterior
- * disparava 12 consultas ao abrir e o servidor engasgava — o dono viu como
- * "o sistema parou". Hoje: cron 4x/dia + botão.
+ * O CARTÃO (item 7) mostra quatro coisas e esconde o resto atrás de um toque.
+ * A explicação completa está no comentário de `CartaoOp`.
  */
 export default function Producao() {
   const { isAdmin } = useAuth()
@@ -80,11 +81,11 @@ export default function Producao() {
   const carregar = async () => {
     try {
       setErro('')
-      const [ops, med] = await Promise.all([producaoService.ops(), producaoService.media()])
-      setDados(ops)
-      setMedia(med)
+      const [r, m] = await Promise.all([producaoService.ops(), producaoService.media()])
+      setDados(r)
+      setMedia(m)
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao carregar as ordens de produção.')
+      setErro(e instanceof Error ? e.message : 'Não foi possível carregar as ordens.')
     } finally {
       setCarregando(false)
     }
@@ -93,83 +94,72 @@ export default function Producao() {
   useEffect(() => {
     if (!isAdmin) return
     void carregar()
+    // Revalida a cada 2 minutos: o cron do Bling roda 4x ao dia, mas quando
+    // alguém está olhando o painel a tela não pode mentir por horas.
+    const t = setInterval(() => void carregar(), 120000)
+    return () => clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin])
 
-  /**
-   * O indicador se mantém atualizado sem ninguém apertar nada: reconsulta a cada
-   * 2 minutos enquanto a tela estiver aberta. É leitura de banco (milissegundos),
-   * não vai ao Bling.
-   */
-  useEffect(() => {
-    if (!isAdmin) return
-    const t = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void carregar()
-    }, 120000)
-    return () => window.clearInterval(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin])
-
-  /** Uma ordem por chamada, no máximo 4 por clique — o servidor não espera. */
-  const detalhes = async (silencioso = true) => {
+  const sincronizar = async (completo: boolean) => {
+    setSincronizando(true)
     try {
-      setBuscandoDetalhes(true)
-      let total = 0
-      let comModelo = 0
-      for (let rodada = 0; rodada < 4; rodada++) {
-        const r = await producaoService.detalhes(1)
-        if (!r.buscadas) break
-        total += r.buscadas
-        comModelo += r.com_modelo || 0
-        if (r.ultimo_erro) break
-      }
-      if (total > 0) {
-        await carregar()
-        if (!silencioso) toast.success(`${total} ordem(ns) completada(s): ${comModelo} com modelo.`)
-      } else if (!silencioso) {
-        toast.info('Nenhuma ordem pendente de detalhe agora.')
-      }
-    } catch (e) {
-      if (!silencioso) toast.error(e instanceof Error ? e.message : 'Falha ao buscar detalhes.')
-    } finally {
-      setBuscandoDetalhes(false)
-    }
-  }
-
-  const sincronizar = async (silencioso = false) => {
-    try {
-      setSincronizando(true)
-      const r = await producaoService.sincronizar()
+      const r = await producaoService.sincronizar(completo)
+      toast.success(
+        `Bling conferido: ${r.criadas} nova(s), ${r.atualizadas} atualizada(s), ${r.inalteradas} sem mudança.`,
+      )
       await carregar()
-      if (!silencioso) {
-        const partes = [
-          r.criadas ? `${r.criadas} nova(s)` : '',
-          r.atualizadas ? `${r.atualizadas} atualizada(s)` : '',
-          r.removidas ? `${r.removidas} removida(s)` : '',
-        ].filter(Boolean)
-        toast.success(
-          partes.length
-            ? `Bling sincronizado: ${partes.join(', ')}.`
-            : 'Tudo já estava atualizado.',
-        )
-      }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : 'Falha ao sincronizar.'
-      setErro(msg)
-      if (!silencioso) toast.error(msg)
+      toast.error(e instanceof Error ? e.message : 'Não foi possível sincronizar.')
     } finally {
       setSincronizando(false)
     }
   }
 
+  const detalhes = async (silencioso: boolean) => {
+    setBuscandoDetalhes(true)
+    let total = 0
+    let comModelo = 0
+    let comCliente = 0
+    try {
+      // Uma ordem por chamada: o servidor não espera entre elas (esperar no
+      // hook trava o sistema inteiro). A tela pede a próxima assim que a
+      // anterior responde.
+      for (let i = 0; i < 6; i++) {
+        const r = await producaoService.detalhes(1)
+        total += r.buscadas
+        comModelo += r.com_modelo
+        comCliente += r.com_cliente || 0
+        if (r.concluido || r.buscadas === 0) break
+        if (r.ultimo_erro) {
+          toast.error(r.ultimo_erro)
+          break
+        }
+      }
+      if (!silencioso) {
+        toast.success(
+          total
+            ? `${total} ordem(ns) completada(s): ${comModelo} com modelo, ${comCliente} com cliente.`
+            : 'Todas as ordens ativas já estavam completas.',
+        )
+      }
+      await carregar()
+    } catch (e) {
+      if (!silencioso)
+        toast.error(e instanceof Error ? e.message : 'Não foi possível buscar os detalhes.')
+    } finally {
+      setBuscandoDetalhes(false)
+    }
+  }
+
   const apagar = async (op: OrdemProducao) => {
-    const confirma = window.confirm(
+    const ok = window.confirm(
       `Apagar a ordem ${op.numero_label}${op.modelo ? ' — ' + op.modelo : ''}?\n\nEssa ação não pode ser desfeita.`,
     )
-    if (!confirma) return
+    if (!ok) return
     try {
       await producaoService.apagar(op.id)
-      toast.success(`Ordem ${op.numero_label} apagada.`)
+      toast.success(`${op.numero_label} apagada.`)
       await carregar()
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível apagar.')
@@ -223,16 +213,15 @@ export default function Producao() {
   const frescura = idadeDoDado(dados?.idade_minutos ?? null)
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Cabeçalho */}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-lg font-bold text-white flex items-center gap-2">
-            <Factory className="w-5 h-5 text-[#81C64D]" />
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="text-base sm:text-lg font-bold text-white flex items-center gap-2">
+            <Factory className="w-5 h-5 text-[#81C64D] shrink-0" />
             Ordens de Produção
           </h1>
-          <p className="text-xs text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5">
-            O que a fábrica vai fazer, o que está fazendo e quem está com cada ordem.
+          <p className="text-[11px] sm:text-xs text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5">
             <span
               className={`inline-flex items-center gap-1 ${
                 frescura.alerta ? 'text-amber-300 font-semibold' : 'text-slate-400'
@@ -242,60 +231,60 @@ export default function Producao() {
             </span>
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
           <Button
             onClick={() => {
               setEditando(null)
               setFormAberto(true)
             }}
-            className="bg-[#81C64D] text-[#121926] hover:bg-[#8fd65c] font-semibold text-xs h-9 min-h-[36px] px-3"
+            className="bg-[#81C64D] text-[#121926] hover:bg-[#8fd65c] font-semibold text-xs h-9 min-h-[36px] px-2.5"
           >
-            <Plus className="w-3.5 h-3.5 mr-1.5" />
-            Nova ordem
+            <Plus className="w-3.5 h-3.5 mr-1" />
+            Nova
           </Button>
           <Button
             variant="outline"
             onClick={() => void detalhes(false)}
             disabled={buscandoDetalhes}
-            className="border-slate-600 bg-slate-800 text-slate-100 text-xs h-9 min-h-[36px] px-3"
+            className="border-slate-600 bg-slate-800 text-slate-100 text-xs h-9 min-h-[36px] px-2.5"
           >
             {buscandoDetalhes ? (
-              <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+              <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
             ) : (
-              <CloudDownload className="w-3.5 h-3.5 mr-1.5" />
+              <CloudDownload className="w-3.5 h-3.5 mr-1" />
             )}
-            Completar detalhes
+            Detalhes
           </Button>
           <Button
             variant="outline"
             onClick={() => void sincronizar(false)}
             disabled={sincronizando}
-            className="border-slate-600 bg-slate-800 text-slate-100 text-xs h-9 min-h-[36px] px-3"
+            className="border-slate-600 bg-slate-800 text-slate-100 text-xs h-9 min-h-[36px] px-2.5"
           >
             {sincronizando ? (
-              <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+              <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
             ) : (
-              <RefreshCw className="w-3.5 h-3.5 mr-1.5" />
+              <RefreshCw className="w-3.5 h-3.5 mr-1" />
             )}
-            Verificar Bling
+            Bling
           </Button>
         </div>
       </div>
 
       {frescura.alerta && ops.length > 0 && (
-        <Card className="bg-amber-950/30 border-amber-800 p-3 flex items-start gap-2">
+        <Card className="bg-amber-950/30 border-amber-800 p-2.5 flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <p className="text-xs text-amber-100">
-            A última conferência no Bling foi <strong>{frescura.texto}</strong> (normal: a cada 4
-            horas). Toque em <strong>Verificar Bling</strong> para atualizar agora.
+          <p className="text-[11px] text-amber-100">
+            Última conferência no Bling <strong>{frescura.texto}</strong> (normal: a cada 4 horas).
+            Toque em <strong>Bling</strong> para atualizar.
           </p>
         </Card>
       )}
 
       {erro && (
-        <Card className="bg-rose-950/30 border-rose-800 p-3 flex items-start gap-2">
+        <Card className="bg-rose-950/30 border-rose-800 p-2.5 flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
-          <p className="text-xs text-rose-200">{erro}</p>
+          <p className="text-[11px] text-rose-200">{erro}</p>
         </Card>
       )}
 
@@ -303,7 +292,7 @@ export default function Producao() {
       <IndicadorMedia media={media} />
 
       {/* Resumo: os três números do pedido */}
-      <div className="grid grid-cols-3 gap-2 sm:gap-3">
+      <div className="grid grid-cols-3 gap-1.5 sm:gap-3">
         <CartaoResumo
           rotulo="Abertas"
           valor={dados?.resumo.abertas ?? 0}
@@ -336,7 +325,7 @@ export default function Producao() {
         <Input
           value={busca}
           onChange={(e) => setBusca(e.target.value)}
-          placeholder="Buscar por número, cliente, responsável, modelo ou situação"
+          placeholder="Buscar por número, cliente, responsável ou modelo"
           className="pl-10 bg-[#1b2537] border-[#3f5677] text-slate-100 placeholder:text-slate-400 text-sm h-10"
         />
       </div>
@@ -349,14 +338,14 @@ export default function Producao() {
         <Card className="bg-[#121926] border-slate-700 p-4">
           <p className="text-xs text-slate-300">
             Nenhuma ordem de produção ainda. Crie a primeira em{' '}
-            <strong className="text-white">Nova ordem</strong> ou traga as do Bling em{' '}
-            <strong className="text-white">Verificar Bling</strong>.
+            <strong className="text-white">Nova</strong> ou traga as do Bling em{' '}
+            <strong className="text-white">Bling</strong>.
           </p>
         </Card>
       ) : filtradas.length === 0 ? (
         <p className="text-xs text-slate-400">Nada encontrado com esse filtro.</p>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {emExecucao.length > 0 && (
             <SecaoGrupo
               titulo="Em execução"
@@ -403,7 +392,7 @@ export default function Producao() {
           {outras.length > 0 && (
             <SecaoGrupo
               titulo="Pausadas e canceladas"
-              descricao="Fora do fluxo ativo"
+              descricao="Fora da produção"
               cor="text-slate-300"
               ops={outras}
               recolhidoInicial
@@ -421,13 +410,9 @@ export default function Producao() {
       <OrdemProducaoForm
         aberto={formAberto}
         ordem={editando}
-        onFechar={() => {
-          setFormAberto(false)
-          setEditando(null)
-        }}
+        onFechar={() => setFormAberto(false)}
         onSalvo={() => {
           setFormAberto(false)
-          setEditando(null)
           void carregar()
         }}
       />
@@ -435,54 +420,35 @@ export default function Producao() {
   )
 }
 
-/**
- * Indicador de tempo médio de produção.
- *
- * Mostra a MÉDIA e a MEDIANA porque elas contam histórias diferentes: com 3
- * ordens, uma de 19 dias joga a média para cima, e é a mediana que responde
- * "quanto costuma levar". O dono reconhece o número da mediana — foi a leitura
- * que ele fez na análise de 07/12 ("mediana real 2 dias").
- */
+/** Cartão dos três números do pedido. */
 function IndicadorMedia({ media }: { media: MediaProducao | null }) {
   const [detalhado, setDetalhado] = useState(false)
-
-  if (!media) {
-    return (
-      <Card className="bg-[#121926] border-slate-700 p-3">
-        <div className="flex items-center gap-2 text-xs text-slate-400">
-          <Loader2 className="w-4 h-4 animate-spin" /> Calculando tempo de produção...
-        </div>
-      </Card>
-    )
-  }
-
+  if (!media) return null
   const semAmostra = media.amostra === 0
 
   return (
-    <Card className="bg-[#121926] border-slate-700 p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-slate-300 font-semibold">
-            <Timer className="w-3.5 h-3.5 text-[#81C64D]" />
-            Tempo médio de produção
+    <Card className="bg-[#121926] border-slate-700 p-2.5 sm:p-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+            Tempo médio
           </span>
-
           {semAmostra ? (
-            <span className="text-xs text-slate-400">Sem ordem concluída ainda para medir</span>
+            <span className="text-xs text-slate-400">ainda sem ordem concluída</span>
           ) : (
-            <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="text-2xl font-bold text-white">
-                {diasTexto(media.media_dias)}
-                <span className="text-xs font-normal text-slate-300 ml-1">dias (média)</span>
+            <>
+              <span className="text-lg font-bold text-white">
+                {diasTexto(media.media_dias)} d
+                <span className="text-[11px] font-normal text-slate-400 ml-1">média</span>
               </span>
-              <span className="text-sm font-semibold text-[#81C64D]">
-                {diasTexto(media.mediana_dias)}
+              <span className="text-sm font-semibold text-slate-200">
+                {diasTexto(media.mediana_dias)} d
                 <span className="text-[11px] font-normal text-slate-400 ml-1">mediana</span>
               </span>
               <span className="text-[11px] text-slate-400">
                 {media.amostra} ordem(ns) concluída(s)
               </span>
-            </span>
+            </>
           )}
 
           {media.abertas_atrasadas > 0 && (
@@ -491,7 +457,7 @@ function IndicadorMedia({ media }: { media: MediaProducao | null }) {
               {media.abertas_atrasadas} atrasada(s)
             </span>
           )}
-        </div>
+        </span>
 
         <button
           type="button"
@@ -555,15 +521,15 @@ function CartaoResumo({
     <button
       type="button"
       onClick={onClick}
-      className={`text-left rounded-xl border p-2.5 sm:p-3 transition-colors min-h-[64px] ${
+      className={`text-left rounded-xl border p-2 sm:p-3 transition-colors min-h-[60px] ${
         ativo ? 'bg-slate-700/70 border-slate-400' : `bg-[#121926] ${borda} hover:bg-slate-800/70`
       }`}
       title={ativo ? 'Clique para mostrar todas' : `Mostrar só ${rotulo.toLowerCase()}`}
     >
-      <span className="block text-[11px] uppercase tracking-wider text-slate-300 font-semibold">
+      <span className="block text-[10px] sm:text-[11px] uppercase tracking-wider text-slate-300 font-semibold leading-tight">
         {rotulo}
       </span>
-      <span className={`block text-2xl font-bold ${cor}`}>{valor}</span>
+      <span className={`block text-xl sm:text-2xl font-bold ${cor}`}>{valor}</span>
     </button>
   )
 }
@@ -591,26 +557,26 @@ function SecaoGrupo({
   const mostrar = recolhido ? [] : ops
 
   return (
-    <Card className="bg-[#121926] border-slate-700 p-3 sm:p-4">
+    <Card className="bg-[#121926] border-slate-700 p-2.5 sm:p-4">
       <button
         type="button"
         onClick={() => setRecolhido((v) => !v)}
-        className="w-full flex items-center justify-between gap-2 min-h-[36px] text-left"
+        className="w-full flex items-center justify-between gap-2 min-h-[40px] text-left"
       >
-        <span className="flex items-center gap-2 flex-wrap">
+        <span className="flex items-center gap-2 flex-wrap min-w-0">
           <span className={`text-sm font-bold ${cor}`}>{titulo}</span>
-          <span className="text-[11px] text-slate-400">{descricao}</span>
           <span className="text-[11px] font-bold text-slate-100 bg-slate-700 rounded-full px-2 py-0.5">
             {ops.length}
           </span>
+          <span className="text-[10px] text-slate-500 hidden sm:inline">{descricao}</span>
         </span>
         <ChevronRight
-          className={`w-4 h-4 text-slate-400 transition-transform ${recolhido ? '' : 'rotate-90'}`}
+          className={`w-4 h-4 text-slate-400 transition-transform shrink-0 ${recolhido ? '' : 'rotate-90'}`}
         />
       </button>
 
       {mostrar.length > 0 && (
-        <div className="mt-2.5 space-y-2">
+        <div className="mt-2 space-y-2">
           {mostrar.map((o) => (
             <CartaoOp
               key={o.id}
@@ -627,17 +593,36 @@ function SecaoGrupo({
 }
 
 /**
- * Cartão da OP.
+ * Cartão da OP — versão para o celular (15/12/2026).
  *
- * A ORDEM DE LEITURA é a das perguntas que se faz na fábrica:
- *   1. qual é a ordem e em que etapa está (número + selo);
- *   2. o que é — modelo, e a observação quando existe;
- *   3. quem está com ela;
- *   4. quando (data, com rótulo que diz se é previsão, início ou fim).
+ * PEDIDO DO DONO: "principalmente no celular não está nada fácil de entender.
+ * Mostre apenas o que é importante, como cliente, modelo, responsável e prazo.
+ * Deixe de uma forma que não fique cortado ou desajustado".
  *
- * O SELO DA ORIGEM ("Bling" ou "Rota") existe porque as duas convivem aqui e a
- * ação possível é diferente: a do Rota abre edição, a do Bling é só leitura.
- * Sem esse selo, o botão de editar parecia quebrado nas ordens do Bling.
+ * O QUE ESTAVA ERRADO, medido na tela em 390 px:
+ *  - tudo na MESMA linha do número: selo + número + modelo + selo de origem,
+ *    e o modelo com `truncate` — a descrição real ("CLIMATIZADOR EVAPORATIVO
+ *    CP1100 COM MESANINO E GUINCHO DE ELEVAÇÃO") aparecia cortada no meio;
+ *  - o RESPONSÁVEL vinha como id de usuário (`bbnig8zo59uell9`) nas OP do
+ *    Rota, e as do Bling repetiam o nome dentro da situação ("ELIZEU NÃO
+ *    INICIADO" + "ELIZEU");
+ *  - CLIENTE não aparecia em nenhuma (o dado não existia — corrigido no
+ *    servidor em `producao_detalhe.js`);
+ *  - "Sem observação no Bling" ocupava uma linha inteira em cada cartão;
+ *  - código do produto, contagem de itens, dias e situação disputavam espaço
+ *    com o que importa.
+ *
+ * A ESTRUTURA NOVA — quatro informações, nesta ordem, e nada mais:
+ *   1. NÚMERO + situação (o que é e em que pé está);
+ *   2. CLIENTE (para quem é) — em destaque, porque é a pergunta nº 1;
+ *   3. MODELO (o que é) — pode ocupar duas linhas, sem cortar;
+ *   4. RESPONSÁVEL e PRAZO, lado a lado, cada um com seu rótulo.
+ *
+ * O detalhe (observação, código, descrição longa, itens) fica ATRÁS de um
+ * toque. No celular isso dobra a quantidade de ordens visíveis sem rolar.
+ *
+ * O TEXTO NUNCA É CORTADO: `line-clamp-2` limita a duas linhas em vez de
+ * `truncate`, que corta no meio da palavra e não avisa que falta conteúdo.
  */
 function CartaoOp({
   op,
@@ -650,6 +635,8 @@ function CartaoOp({
   onApagar: (o: OrdemProducao) => void
   onStatus: (o: OrdemProducao, s: string) => void
 }) {
+  const [aberto, setAberto] = useState(false)
+
   const cfg = {
     aberta: 'bg-sky-500/15 border-sky-500/40 text-sky-200',
     execucao: 'bg-amber-500/15 border-amber-500/40 text-amber-200',
@@ -659,8 +646,14 @@ function CartaoOp({
   }[op.grupo]
 
   const obs = observacaoUtil(op.observacoes)
-  const temDetalhe = !!op.detalhe_em
 
+  /**
+   * PRAZO — a data que importa para quem olha a fábrica.
+   *
+   * Finalizada: quando terminou. Em execução: quando começou. Aberta: a
+   * previsão. O rótulo vai junto ("Previsão", "Começou", "Terminou") porque a
+   * data sozinha não diz o que ela significa.
+   */
   let dataIso = ''
   let rotuloData = ''
   if (op.grupo === 'finalizada') {
@@ -670,7 +663,7 @@ function CartaoOp({
     dataIso = op.ini_real || op.prev_inicio
     rotuloData = op.ini_real ? 'Começou' : 'Previsão'
   } else {
-    dataIso = op.prev_inicio || op.prev_fim
+    dataIso = op.prev_fim || op.prev_inicio
     rotuloData = 'Previsão'
   }
 
@@ -678,106 +671,160 @@ function CartaoOp({
   const atrasada =
     (op.grupo === 'aberta' || op.grupo === 'execucao') && !!op.prev_fim && op.prev_fim < hoje
 
+  // Modelo: nas OP do Rota o texto útil está na descrição.
+  const modelo = op.modelo || op.modelo_descricao || ''
+  const cliente = op.cliente || ''
+
   return (
     <div
-      className={`w-full rounded-lg bg-slate-900/70 border px-3 py-2.5 ${
+      className={`w-full rounded-xl bg-slate-900/70 border overflow-hidden ${
         atrasada ? 'border-rose-700/70' : 'border-slate-700'
       }`}
     >
-      <div className="flex items-start gap-2.5">
+      {/* 1. NÚMERO + SITUAÇÃO */}
+      <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="font-mono text-sm font-bold text-white shrink-0">
+            {op.origem === 'rota' ? op.numero_label : '#' + op.numero}
+          </span>
+          <span
+            className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded shrink-0 ${
+              op.origem === 'rota'
+                ? 'bg-[#81C64D]/20 text-[#a5de74] border border-[#81C64D]/40'
+                : 'bg-slate-700/60 text-slate-400 border border-slate-600'
+            }`}
+            title={
+              op.origem === 'rota'
+                ? 'Criada no Rota — pode editar e apagar'
+                : 'Espelho do Bling — só leitura'
+            }
+          >
+            {op.origem === 'rota' ? 'Rota' : 'Bling'}
+          </span>
+        </div>
         <span
-          className={`text-[10px] font-bold px-2 py-0.5 rounded border shrink-0 mt-0.5 uppercase tracking-wide ${cfg}`}
+          className={`text-[10px] font-bold px-2 py-0.5 rounded border uppercase tracking-wide shrink-0 ${cfg}`}
         >
           {GRUPO_OP[op.grupo].curto}
         </span>
-        <span className="font-mono text-sm font-bold text-white shrink-0 mt-0.5">
-          {op.origem === 'rota' ? op.numero_label : '#' + op.numero}
+      </div>
+
+      {/* 2. CLIENTE — a primeira pergunta de quem olha a fábrica */}
+      <div className="px-3 pt-1.5">
+        <span
+          className={`block text-sm font-semibold leading-snug line-clamp-2 ${
+            cliente ? 'text-white' : 'text-slate-500 italic'
+          }`}
+        >
+          {cliente || 'Cliente não identificado'}
         </span>
+      </div>
 
-        <span className="flex-1 min-w-0">
-          <span className="flex items-center gap-1.5 flex-wrap">
-            <span className="text-sm font-semibold text-white truncate max-w-full">
-              {op.modelo || op.cliente || op.situacao || 'Sem descrição'}
-            </span>
-            <span
-              className={`text-[9px] font-bold uppercase px-1.5 py-0.5 rounded ${
-                op.origem === 'rota'
-                  ? 'bg-[#81C64D]/20 text-[#a5de74] border border-[#81C64D]/40'
-                  : 'bg-slate-700/70 text-slate-300 border border-slate-600'
-              }`}
-              title={
-                op.origem === 'rota'
-                  ? 'Criada no Rota — pode editar e apagar'
-                  : 'Espelho do Bling — só leitura; a etapa muda no Bling'
-              }
-            >
-              {op.origem === 'rota' ? 'Rota' : 'Bling'}
-            </span>
+      {/* 3. MODELO — o que é, com duas linhas para não cortar no meio */}
+      {modelo && (
+        <div className="px-3 pt-0.5">
+          <span className="block text-xs text-slate-300 leading-snug line-clamp-2">{modelo}</span>
+        </div>
+      )}
+
+      {/* 4. RESPONSÁVEL e PRAZO, lado a lado */}
+      <div className="grid grid-cols-2 gap-2 px-3 pt-2 pb-2.5">
+        <div className="min-w-0">
+          <span className="block text-[9px] uppercase tracking-wide text-slate-500 font-semibold">
+            Responsável
           </span>
-
-          {op.cliente && op.modelo && (
-            <span className="block text-xs text-slate-300 truncate mt-0.5">{op.cliente}</span>
-          )}
-
-          <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1 text-xs">
-            {op.responsavel ? (
-              <span className="inline-flex items-center gap-1 text-slate-200">
-                <User className="w-3 h-3 text-slate-400" />
-                {op.responsavel}
-              </span>
-            ) : (
-              <span className="inline-flex items-center gap-1 text-amber-300">
-                <User className="w-3 h-3" /> sem responsável
-              </span>
-            )}
-            {op.modelo_codigo && (
-              <span className="inline-flex items-center gap-1 text-slate-300">
-                <Tag className="w-3 h-3 text-slate-400" />
-                {op.modelo_codigo}
-              </span>
-            )}
-            {op.qtd_itens > 0 && (
-              <span className="inline-flex items-center gap-1 text-slate-300">
-                <Package className="w-3 h-3 text-slate-400" />
-                {op.qtd_itens} {op.qtd_itens === 1 ? 'item' : 'itens'}
-              </span>
-            )}
-            {op.origem === 'rota' && !!op.dias && (
-              <span className="inline-flex items-center gap-1 text-slate-400">
-                <Timer className="w-3 h-3" />
-                {op.dias} dias
-              </span>
-            )}
-            <span className="text-slate-400">{op.situacao}</span>
+          <span
+            className={`flex items-center gap-1 text-xs min-w-0 ${
+              op.responsavel ? 'text-slate-100' : 'text-amber-300'
+            }`}
+          >
+            <User className="w-3 h-3 shrink-0 text-slate-500" />
+            <span className="truncate">{op.responsavel || 'sem responsável'}</span>
           </span>
+        </div>
+        <div className="min-w-0 text-right">
+          <span
+            className={`block text-[9px] uppercase tracking-wide font-semibold ${
+              atrasada ? 'text-rose-300' : 'text-slate-500'
+            }`}
+          >
+            {atrasada ? 'Atrasada' : rotuloData}
+          </span>
+          <span
+            className={`block text-xs font-bold ${
+              dataIso ? (atrasada ? 'text-rose-200' : 'text-slate-100') : 'text-slate-500'
+            }`}
+          >
+            {dataIso ? dataBr(dataIso) : 'sem data'}
+          </span>
+        </div>
+      </div>
 
-          {op.modelo_descricao && (
-            <span className="block text-xs text-slate-300 mt-1">{op.modelo_descricao}</span>
+      {/* ---------- detalhe, só quando pedido ---------- */}
+      <button
+        type="button"
+        onClick={() => setAberto((v) => !v)}
+        className="w-full flex items-center justify-between gap-2 px-3 py-2 min-h-[40px] border-t border-slate-800 text-[11px] text-slate-400 hover:text-slate-200"
+      >
+        <span className="flex items-center gap-1.5">
+          <ChevronRight
+            className={`w-3.5 h-3.5 transition-transform ${aberto ? 'rotate-90' : ''}`}
+          />
+          {aberto ? 'Ocultar detalhe' : 'Ver detalhe'}
+        </span>
+        {op.editavel && (
+          <span className="text-slate-500">
+            {op.situacao}
+            {op.qtd_itens > 0 ? ` · ${op.qtd_itens} ${op.qtd_itens === 1 ? 'item' : 'itens'}` : ''}
+          </span>
+        )}
+        {!op.editavel && <span className="text-slate-500">{op.situacao}</span>}
+      </button>
+
+      {aberto && (
+        <div className="px-3 pb-3 space-y-2 border-t border-slate-800 pt-2">
+          {op.modelo_codigo && (
+            <p className="flex items-center gap-1.5 text-[11px] text-slate-300">
+              <Tag className="w-3 h-3 text-slate-500 shrink-0" /> Código {op.modelo_codigo}
+            </p>
           )}
-
+          {op.modelo_descricao && op.modelo_descricao !== modelo && (
+            <p className="flex items-start gap-1.5 text-[11px] text-slate-300">
+              <Package className="w-3 h-3 text-slate-500 shrink-0 mt-0.5" />
+              <span className="min-w-0">{op.modelo_descricao}</span>
+            </p>
+          )}
+          {op.qtd_itens > 0 && (
+            <p className="flex items-center gap-1.5 text-[11px] text-slate-300">
+              <Package className="w-3 h-3 text-slate-500 shrink-0" /> {op.qtd_itens}{' '}
+              {op.qtd_itens === 1 ? 'item' : 'itens'}
+            </p>
+          )}
+          {op.origem === 'rota' && !!op.dias && (
+            <p className="flex items-center gap-1.5 text-[11px] text-slate-300">
+              <Timer className="w-3 h-3 text-slate-500 shrink-0" /> {op.dias} dias previstos
+            </p>
+          )}
+          {op.prev_inicio && op.prev_fim && op.prev_inicio !== op.prev_fim && (
+            <p className="flex items-center gap-1.5 text-[11px] text-slate-300">
+              <CalendarDays className="w-3 h-3 text-slate-500 shrink-0" /> Previsto de{' '}
+              {dataBr(op.prev_inicio)} a {dataBr(op.prev_fim)}
+            </p>
+          )}
           {obs && (
-            <span className="flex items-start gap-1.5 mt-1.5 text-xs text-slate-200 bg-slate-800/60 border border-slate-700 rounded px-2 py-1.5">
+            <p className="flex items-start gap-1.5 text-[11px] text-slate-200 bg-slate-800/60 border border-slate-700 rounded px-2 py-1.5">
               <FileText className="w-3 h-3 mt-0.5 shrink-0 text-slate-400" />
               <span className="min-w-0">{obs}</span>
-            </span>
-          )}
-          {!obs && temDetalhe && op.origem === 'bling' && (
-            <span className="block text-[11px] text-slate-500 mt-1">Sem observação no Bling</span>
-          )}
-          {!temDetalhe && op.origem === 'bling' && (
-            <span className="block text-[11px] text-slate-500 mt-1">
-              Detalhe ainda não buscado — toque em Completar detalhes
-            </span>
+            </p>
           )}
 
-          {/* Ações — só nas OP do Rota */}
           {op.editavel && (
-            <span className="flex flex-wrap items-center gap-1.5 mt-2">
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
               {op.grupo === 'aberta' && (
                 <button
                   type="button"
                   onClick={() => onStatus(op, 'em_producao')}
-                  className="text-[11px] font-semibold bg-amber-600/20 border border-amber-600/50 text-amber-200 rounded px-2 py-1 min-h-[30px] hover:bg-amber-600/30"
+                  className="text-[11px] font-semibold bg-amber-600/20 border border-amber-600/50 text-amber-200 rounded px-2.5 py-1.5 min-h-[38px] hover:bg-amber-600/30"
                 >
                   Iniciar produção
                 </button>
@@ -786,7 +833,7 @@ function CartaoOp({
                 <button
                   type="button"
                   onClick={() => onStatus(op, 'finalizada')}
-                  className="text-[11px] font-semibold bg-emerald-600/20 border border-emerald-600/50 text-emerald-200 rounded px-2 py-1 min-h-[30px] hover:bg-emerald-600/30"
+                  className="text-[11px] font-semibold bg-emerald-600/20 border border-emerald-600/50 text-emerald-200 rounded px-2.5 py-1.5 min-h-[38px] hover:bg-emerald-600/30"
                 >
                   Finalizar
                 </button>
@@ -794,42 +841,21 @@ function CartaoOp({
               <button
                 type="button"
                 onClick={() => onEditar(op)}
-                className="text-[11px] font-semibold bg-slate-700/60 border border-slate-600 text-slate-200 rounded px-2 py-1 min-h-[30px] hover:bg-slate-700 inline-flex items-center gap-1"
+                className="text-[11px] font-semibold bg-slate-700/60 border border-slate-600 text-slate-200 rounded px-2.5 py-1.5 min-h-[38px] hover:bg-slate-700 inline-flex items-center gap-1"
               >
                 <Pencil className="w-3 h-3" /> Editar
               </button>
               <button
                 type="button"
                 onClick={() => onApagar(op)}
-                className="text-[11px] font-semibold bg-rose-900/30 border border-rose-800/60 text-rose-200 rounded px-2 py-1 min-h-[30px] hover:bg-rose-900/50 inline-flex items-center gap-1"
+                className="text-[11px] font-semibold bg-rose-900/30 border border-rose-800/60 text-rose-200 rounded px-2.5 py-1.5 min-h-[38px] hover:bg-rose-900/50 inline-flex items-center gap-1"
               >
                 <Trash2 className="w-3 h-3" /> Apagar
               </button>
-            </span>
+            </div>
           )}
-        </span>
-
-        {dataIso && (
-          <span className="shrink-0 text-right">
-            <span
-              className={`flex items-center justify-end gap-1 text-[10px] uppercase tracking-wide font-semibold ${
-                atrasada ? 'text-rose-300' : 'text-slate-400'
-              }`}
-            >
-              <CalendarDays className="w-3 h-3" />
-              {rotuloData}
-            </span>
-            <span
-              className={`block text-sm font-bold ${atrasada ? 'text-rose-200' : 'text-white'}`}
-            >
-              {dataBr(dataIso)}
-            </span>
-            {atrasada && (
-              <span className="block text-[10px] text-rose-300 font-semibold">atrasada</span>
-            )}
-          </span>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }

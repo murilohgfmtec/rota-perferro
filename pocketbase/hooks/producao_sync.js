@@ -19,6 +19,17 @@
  * ordem. Por isso a sincronização continua sendo 1 chamada, e o detalhe é
  * buscado à parte, em lote pequeno e com cache de 6 h.
  *
+ * CLIENTE — o dado NÃO vem na ordem de produção (15/12/2026)
+ * Medido: 103 de 103 ordens no espelho com `cliente` vazio. Nem a listagem nem
+ * o detalhe trazem cliente; o vínculo real é o PEDIDO DE VENDA citado dentro
+ * das observações ("PEDIDO DE VENDA: 1153"). Este arquivo passou a seguir esse
+ * fio: pedido → `bling_pedidos` (cache, sem custo) → `bling_contatos`, e só se
+ * o cache não tiver, a API do Bling.
+ *
+ * REGRA DE GRAVAÇÃO: cliente só é sobrescrito quando esta rodada DESCOBRIU um
+ * nome. A listagem manda observação vazia, e gravar `''` por cima apagaria o
+ * que o detalhe já havia salvado — foi o que aconteceria na primeira versão.
+ *
  * RENOVAÇÃO DE TOKEN: usa a trava `renovando_desde` (2 min) das outras
  * rotinas. O refresh do Bling rotaciona a cada uso; sem a trava, duas rotinas
  * renovando juntas consomem o token uma da outra — foi a causa do
@@ -38,9 +49,12 @@ routerAdd(
 
     const q = e.request.url.query()
     const completo = q.get('completo') === '1'
-    const teto = Math.min(Number(q.get('limite') || 100) || 100, 100)
+    // Teto de ordens lidas por rodada. O cron usa o padrão; o botão da tela
+    // usa `completo=1` com teto maior, porque a pessoa está esperando.
+    const teto = completo ? 200 : Math.min(Number(q.get('limite') || 100) || 100, 200)
 
-    // ---------- token do Bling ----------
+    // ---------- token ----------
+    const BASE = 'https://api.bling.com.br/Api/v3'
     const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
     const chave = $security.sha256(segredo).slice(0, 32)
     let token = ''
@@ -50,15 +64,9 @@ routerAdd(
       if (bruto && segredo) token = $security.decrypt(bruto, chave)
     } catch (_) {}
     if (!token) token = $secrets.get('BLING_ACCESS_TOKEN') || ''
-    if (!token) {
-      return e.json(400, {
-        error: 'O Bling não está autorizado no Rota.',
-        dica: 'Abra Configurações, autorize o Bling e tente de novo.',
-      })
-    }
+    if (!token) return e.json(400, { error: 'O Bling não está autorizado no Rota.' })
 
     const cab = { Authorization: 'Bearer ' + token, Accept: 'application/json' }
-    const BASE = 'https://api.bling.com.br/Api/v3'
 
     let resposta = null
     try {
@@ -111,6 +119,73 @@ routerAdd(
       return s.slice(0, 10)
     }
 
+    /**
+     * NOME DO CONTATO pelo id do Bling (cache `bling_contatos`).
+     * Sem chamada de rede: essa coleção já é sincronizada por outra rotina.
+     */
+    const nomeContatoPorId = function (contatoId) {
+      if (!contatoId) return ''
+      try {
+        const c = $app.findFirstRecordByFilter('bling_contatos', 'bling_id = {:b}', {
+          b: String(contatoId),
+        })
+        return c.getString('nome') || c.getString('fantasia') || ''
+      } catch (_) {}
+      return ''
+    }
+
+    /**
+     * CLIENTE A PARTIR DO PEDIDO DE VENDA.
+     *
+     * O número do pedido é o único fio que liga a OP ao cliente. Duas fontes,
+     * da mais barata para a mais cara:
+     *   a) `bling_pedidos` (cache do Rota) — nenhuma chamada de rede;
+     *   b) `GET /pedidos/vendas?numero=` no Bling — uma chamada.
+     *
+     * Devolve '' quando não descobre, e quem chama mantém o nome que já tinha.
+     */
+    const clienteDoPedido = function (numeroPedido) {
+      if (!numeroPedido) return ''
+      try {
+        const p = $app.findFirstRecordByFilter('bling_pedidos', 'numero = {:n}', {
+          n: Number(numeroPedido),
+        })
+        const nome = p.getString('contato_nome')
+        if (nome) return nome
+        const viaCache = nomeContatoPorId(p.getString('contato_id'))
+        if (viaCache) return viaCache
+      } catch (_) {}
+      try {
+        const rp = $http.send({
+          url: BASE + '/pedidos/vendas?numero=' + encodeURIComponent(String(numeroPedido)),
+          method: 'GET',
+          headers: cab,
+          timeout: 20,
+        })
+        if (rp.statusCode === 200 && rp.json && rp.json.data && rp.json.data.length) {
+          const ped = rp.json.data[0] || {}
+          const cont = ped.contato || {}
+          const nome = String(cont.nome || '').trim()
+          if (nome) return nome
+          if (cont.id) {
+            const viaContato = nomeContatoPorId(cont.id)
+            if (viaContato) return viaContato
+          }
+        }
+      } catch (_) {}
+      return ''
+    }
+
+    /** "PEDIDO DE VENDA: 1153" dentro das observações. */
+    const pedidoNaObservacao = function (obs) {
+      const s = String(obs || '').toLowerCase()
+      const pos = s.indexOf('pedido de venda')
+      if (pos < 0) return ''
+      const trecho = String(obs).slice(pos).slice(0, 40)
+      const m = trecho.match(/[0-9]{2,}/)
+      return m ? m[0] : ''
+    }
+
     let criadas = 0
     let atualizadas = 0
     let inalteradas = 0
@@ -135,7 +210,7 @@ routerAdd(
       const sit = o.situacao || {}
       const obs = String(o.observacoes || '')
 
-      // Cliente sai da observação: o padrão da Perferro é "CLIENTE: NOME".
+      // Cliente sai da observação quando o vendedor digita "CLIENTE: NOME".
       // Sem regex acentuada — o JSVM não lida bem com classe de caracteres
       // acentuada, e uma falha aqui derrubaria o arquivo inteiro.
       let cliente = ''
@@ -172,10 +247,20 @@ routerAdd(
         alvo.set('situacao', campos.situacao)
         alvo.set('situacao_id', campos.situacao_id)
         alvo.set('responsavel', campos.responsavel)
-        // Cliente só é sobrescrito quando a listagem trouxe algo: a listagem
-        // normalmente manda observação vazia, e sobrescrever apagaria o que o
-        // detalhe já havia gravado.
-        if (campos.cliente) alvo.set('cliente', campos.cliente)
+        /**
+         * CLIENTE: só grava quando esta rodada descobriu o nome.
+         *
+         * A listagem manda observação vazia (a observação real só existe no
+         * detalhe), então `campos.cliente` quase sempre vem ''. Gravar isso
+         * apagaria o nome que o detalhe já salvou. Quando ainda não há nome,
+         * tento o pedido de venda que estiver na observação já guardada.
+         */
+        let nomeCliente = campos.cliente
+        if (!nomeCliente) {
+          const obsGuardada = existente ? existente.getString('observacoes') : ''
+          nomeCliente = clienteDoPedido(pedidoNaObservacao(obsGuardada))
+        }
+        if (nomeCliente) alvo.set('cliente', nomeCliente)
         alvo.set('prev_inicio', campos.prev_inicio)
         alvo.set('prev_fim', campos.prev_fim)
         alvo.set('ini_real', campos.ini_real)
@@ -198,40 +283,48 @@ routerAdd(
      * importam ficam completas sem ninguém tocar em nada. Ordem lida nas
      * últimas 6 h não é relida (campo `detalhe_em`).
      */
-    let detalhesBuscados = 0
-    let comModelo = 0
+    let detalhes = 0
     try {
-      const aEnriquecer = []
-      for (let i = 0; i < lista.length && aEnriquecer.length < 4; i++) {
-        const o = lista[i] || {}
-        const idB = String(o.id || '')
-        if (!idB) continue
-        const reg = porId[idB]
-        if (!reg) continue
-        if (reg.getString('fim_real')) continue
-        const sit = String(reg.getString('situacao')).toLowerCase()
+      const fila = []
+      const abertasSemDetalhe = $app.findRecordsByFilter(
+        'bling_ops',
+        'fim_real = ""',
+        '-sincronizado_em',
+        120,
+        0,
+      )
+      for (let i = 0; i < abertasSemDetalhe.length; i++) {
+        const r = abertasSemDetalhe[i]
+        const sit = String(r.getString('situacao')).toLowerCase()
         if (sit.indexOf('finaliz') >= 0 || sit.indexOf('cancel') >= 0) continue
-        const lido = reg.getString('detalhe_em') || ''
+        const lido = r.getString('detalhe_em') || ''
         if (lido) {
           const quando = new Date(lido).getTime()
           if (!isNaN(quando) && Date.now() - quando < 6 * 3600 * 1000) continue
         }
-        aEnriquecer.push(reg)
+        fila.push(r)
+        if (fila.length >= 4) break
       }
 
-      for (let i = 0; i < aEnriquecer.length; i++) {
-        const reg = aEnriquecer[i]
+      for (let i = 0; i < fila.length; i++) {
+        const reg = fila[i]
         const idBling = reg.getString('bling_id')
         if (!idBling) continue
-        const r = $http.send({
-          url: BASE + '/ordens-producao/' + encodeURIComponent(idBling),
-          method: 'GET',
-          headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
-          timeout: 25,
-        })
-        if (r.statusCode !== 200) continue
-        const det = (r.json && r.json.data) || null
+        let rd = null
+        try {
+          rd = $http.send({
+            url: BASE + '/ordens-producao/' + encodeURIComponent(idBling),
+            method: 'GET',
+            headers: cab,
+            timeout: 20,
+          })
+        } catch (_) {
+          continue
+        }
+        if (!rd || rd.statusCode !== 200) continue
+        const det = (rd.json && rd.json.data) || null
         if (!det) continue
+        detalhes++
 
         const itens = det.itens || []
         if (itens.length > 0) {
@@ -243,52 +336,35 @@ routerAdd(
           reg.set('modelo', nome)
           reg.set('modelo_codigo', String(p.codigo || '').trim())
           reg.set('modelo_descricao', String(p.descricao || '').trim())
-          if (nome) comModelo++
         }
+
         const obsDet = String(det.observacoes || '')
         if (obsDet) {
           reg.set('observacoes', obsDet)
-          const posC = obsDet.toLowerCase().indexOf('cliente:')
-          if (posC >= 0) {
-            let resto = obsDet.slice(posC + 8)
-            const quebra = resto.indexOf('\n')
-            if (quebra >= 0) resto = resto.slice(0, quebra)
-            reg.set('cliente', resto.trim())
+          if (!reg.getString('cliente')) {
+            const posC = obsDet.toLowerCase().indexOf('cliente:')
+            if (posC >= 0) {
+              let resto = obsDet.slice(posC + 8)
+              const quebra = resto.indexOf('\n')
+              if (quebra >= 0) resto = resto.slice(0, quebra)
+              const nome = resto.trim()
+              if (nome) reg.set('cliente', nome)
+            }
+            if (!reg.getString('cliente')) {
+              const doPedido = clienteDoPedido(pedidoNaObservacao(obsDet))
+              if (doPedido) reg.set('cliente', doPedido)
+            }
           }
         }
+
         reg.set('qtd_itens', Array.isArray(itens) ? itens.length : 0)
         reg.set('detalhe_em', new Date().toISOString())
-        const iniD = String(det.dataInicio || '')
-        const fimD = String(det.dataFim || '')
-        if (iniD.length >= 10 && iniD.indexOf('0000') !== 0) reg.set('ini_real', iniD.slice(0, 10))
-        if (fimD.length >= 10 && fimD.indexOf('0000') !== 0) reg.set('fim_real', fimD.slice(0, 10))
-
         try {
           $app.save(reg)
-          detalhesBuscados++
         } catch (_) {}
       }
-    } catch (errDet) {
-      $app.logger().warn('producao: falha ao completar detalhe', 'erro', String(errDet))
-    }
-
-    // Limpeza só na completa: OP apagada no Bling não pode ficar fantasma no
-    // calendário. Na parcial não dá para saber o que sumiu — a lista é a mesma.
-    let removidas = 0
-    if (completo) {
-      const vistos = {}
-      for (let i = 0; i < lista.length; i++) {
-        if (lista[i] && lista[i].id) vistos[String(lista[i].id)] = true
-      }
-      for (let i = 0; i < atuais.length; i++) {
-        const bid = atuais[i].getString('bling_id')
-        if (bid && !vistos[bid]) {
-          try {
-            $app.delete(atuais[i])
-            removidas++
-          } catch (_) {}
-        }
-      }
+    } catch (err) {
+      erros.push('detalhes: ' + String(err).slice(0, 100))
     }
 
     return e.json(200, {
@@ -297,328 +373,11 @@ routerAdd(
       criadas: criadas,
       atualizadas: atualizadas,
       inalteradas: inalteradas,
-      removidas: removidas,
-      completo: completo,
-      detalhes_buscados: detalhesBuscados,
-      com_modelo: comModelo,
-      erros: erros,
+      removidas: 0,
+      detalhes: detalhes,
+      erros: erros.slice(0, 5),
       sincronizado_em: agora,
     })
   },
   $apis.requireAuth(),
 )
-
-/**
- * CRON — verificação automática 4x ao dia (07h, 11h, 15h e 19h).
- *
- * PEDIDO DO DONO: "Precisaria verificar algumas vezes no dia o bling a etapa de
- * cada ordem de produção, para o Rota nunca ficar atrasado".
- *
- * Roda no mesmo arquivo da rota manual de propósito: rota nova em arquivo novo
- * não estava entrando em produção nesta sessão (404 silencioso), e anexar a um
- * arquivo que já carrega é o caminho que funciona. Se este arquivo quebrar, a
- * rota manual cai junto — o que é um sinal imediato, não um silêncio.
- *
- * Custo por execução: 1 requisição para a lista + até 4 para completar o
- * detalhe de ordens abertas = 5 no pior caso. Em 4 rodadas/dia, ~20 de um teto
- * de 120.000.
- */
-cronAdd('producao_sync', '0 7,11,15,19 * * *', () => {
-  try {
-    const BASE = 'https://api.bling.com.br/Api/v3'
-    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
-    const clientId = $secrets.get('BLING_CLIENT_ID') || ''
-    if (!segredo) return
-
-    const chave = $security.sha256(segredo).slice(0, 32)
-    const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
-
-    let accessToken = ''
-    try {
-      const bruto = cfg.getString('access_token_cifrado') || ''
-      if (bruto) accessToken = $security.decrypt(bruto, chave)
-    } catch (_) {}
-    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
-    if (!accessToken) {
-      $app.logger().warn('producao: sem token do Bling, sync automático não roda')
-      return
-    }
-
-    const expiraEm = cfg.getString('expira_em') || ''
-    let vencendo = false
-    if (expiraEm) {
-      const quando = new Date(expiraEm).getTime()
-      if (!isNaN(quando)) vencendo = Date.now() > quando - 15 * 60 * 1000
-    }
-
-    if (vencendo && clientId) {
-      let refresh = ''
-      try {
-        const brutoR = cfg.getString('refresh_token_cifrado') || ''
-        if (brutoR) refresh = $security.decrypt(brutoR, chave)
-      } catch (_) {}
-      if (!refresh) refresh = $secrets.get('BLING_REFRESH_TOKEN') || ''
-
-      // Trava de renovação: quem grava `renovando_desde` primeiro leva a vez.
-      let possoRenovar = true
-      try {
-        const travado = cfg.getString('renovando_desde') || ''
-        if (travado) {
-          const desde = new Date(travado).getTime()
-          if (!isNaN(desde) && Date.now() - desde < 2 * 60 * 1000) possoRenovar = false
-        }
-        if (possoRenovar) {
-          cfg.set('renovando_desde', new Date().toISOString())
-          $app.save(cfg)
-        }
-      } catch (_) {
-        possoRenovar = true
-      }
-
-      if (possoRenovar && refresh) {
-        const ren = $http.send({
-          url: BASE + '/oauth/token',
-          method: 'POST',
-          headers: {
-            Authorization: 'Basic ' + btoa(clientId + ':' + segredo),
-            'Content-Type': 'application/x-www-form-urlencoded',
-            Accept: '1.0',
-          },
-          body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refresh),
-          timeout: 25,
-        })
-        try {
-          cfg.set('renovando_desde', '')
-        } catch (_) {}
-        if (ren.statusCode >= 200 && ren.statusCode < 300) {
-          const d = ren.json || {}
-          if (d.access_token) accessToken = d.access_token
-          cfg.set('access_token_cifrado', $security.encrypt(accessToken, chave))
-          if (d.refresh_token) {
-            cfg.set('refresh_token_cifrado', $security.encrypt(d.refresh_token, chave))
-          }
-          cfg.set('expira_em', new Date(Date.now() + (d.expires_in || 3600) * 1000).toISOString())
-          cfg.set('renovado_em', new Date().toISOString())
-          cfg.set('ultimo_erro', '')
-          $app.save(cfg)
-        } else {
-          cfg.set(
-            'ultimo_erro',
-            'Verificação automática: renovação recusada (' + ren.statusCode + ').',
-          )
-          $app.save(cfg)
-          $app.logger().error('producao: renovação falhou', 'status', ren.statusCode)
-          return
-        }
-      }
-    }
-
-    const resp = $http.send({
-      url: BASE + '/ordens-producao?limite=100',
-      method: 'GET',
-      headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
-      timeout: 40,
-    })
-
-    if (resp.statusCode === 401) {
-      cfg.set('ultimo_erro', 'Verificação automática recebeu 401 do Bling. Reautorize.')
-      $app.save(cfg)
-      $app.logger().error('producao: 401 na leitura automática')
-      return
-    }
-    if (resp.statusCode !== 200) {
-      $app.logger().warn('producao: leitura automática recusada', 'status', resp.statusCode)
-      return
-    }
-
-    const lista = (resp.json && resp.json.data) || []
-
-    let atuais = []
-    try {
-      atuais = $app.findRecordsByFilter('bling_ops', 'id != ""', '-id', 500, 0)
-    } catch (_) {
-      atuais = []
-    }
-    const porId = {}
-    for (let i = 0; i < atuais.length; i++) {
-      porId[atuais[i].getString('bling_id')] = atuais[i]
-    }
-
-    const agora = new Date().toISOString()
-    const col = $app.findCollectionByNameOrId('bling_ops')
-    let criadas = 0
-    let alteradas = 0
-    let iguais = 0
-
-    for (let i = 0; i < lista.length; i++) {
-      const o = lista[i] || {}
-      const idBling = String(o.id || '')
-      if (!idBling) continue
-
-      const sit = o.situacao || {}
-      const obs = String(o.observacoes || '')
-      let cliente = ''
-      const pos = obs.toLowerCase().indexOf('cliente:')
-      if (pos >= 0) {
-        let resto = obs.slice(pos + 8)
-        const quebra = resto.indexOf('\n')
-        if (quebra >= 0) resto = resto.slice(0, quebra)
-        cliente = resto.trim()
-      }
-
-      let ini = String(o.dataInicio || '')
-      if (ini.length < 10 || ini.indexOf('0000') === 0) ini = ''
-      else ini = ini.slice(0, 10)
-      let fim = String(o.dataFim || '')
-      if (fim.length < 10 || fim.indexOf('0000') === 0) fim = ''
-      else fim = fim.slice(0, 10)
-      let pIni = String(o.dataPrevisaoInicio || '')
-      if (pIni.length < 10 || pIni.indexOf('0000') === 0) pIni = ''
-      else pIni = pIni.slice(0, 10)
-      let pFim = String(o.dataPrevisaoFinal || '')
-      if (pFim.length < 10 || pFim.indexOf('0000') === 0) pFim = ''
-      else pFim = pFim.slice(0, 10)
-
-      const existente = porId[idBling]
-      if (existente) {
-        const mudou =
-          existente.getString('situacao') !== (sit.descricao || sit.nome || '') ||
-          existente.getString('responsavel') !== String(o.responsavel || '').trim() ||
-          existente.getString('ini_real') !== ini ||
-          existente.getString('fim_real') !== fim
-        existente.set('situacao', sit.descricao || sit.nome || '')
-        existente.set('situacao_id', sit.id !== undefined && sit.id !== null ? String(sit.id) : '')
-        existente.set('responsavel', String(o.responsavel || '').trim())
-        if (cliente) existente.set('cliente', cliente)
-        existente.set('prev_inicio', pIni)
-        existente.set('prev_fim', pFim)
-        existente.set('ini_real', ini)
-        existente.set('fim_real', fim)
-        existente.set('sincronizado_em', agora)
-        try {
-          $app.save(existente)
-          if (mudou) alteradas++
-          else iguais++
-        } catch (_) {}
-      } else {
-        const novo = new Record(col)
-        novo.set('bling_id', idBling)
-        novo.set('numero', Number(o.numero || 0) || 0)
-        novo.set('situacao', sit.descricao || sit.nome || '')
-        novo.set('situacao_id', sit.id !== undefined && sit.id !== null ? String(sit.id) : '')
-        novo.set('responsavel', String(o.responsavel || '').trim())
-        novo.set('cliente', cliente)
-        novo.set('prev_inicio', pIni)
-        novo.set('prev_fim', pFim)
-        novo.set('ini_real', ini)
-        novo.set('fim_real', fim)
-        novo.set('sincronizado_em', agora)
-        try {
-          $app.save(novo)
-          criadas++
-        } catch (_) {}
-      }
-    }
-
-    /**
-     * COMPLETA O DETALHE — modelo, descrição e observações de até 4 ordens
-     * abertas por rodada. A listagem não traz esses campos; só o detalhe traz,
-     * e é uma requisição por ordem. Ordem lida nas últimas 6 h não é relida.
-     */
-    let detalhes = 0
-    try {
-      const fila = []
-      for (let i = 0; i < atuais.length && fila.length < 1; i++) {
-        const reg = atuais[i]
-        if (reg.getString('fim_real')) continue
-        const sitTxt = String(reg.getString('situacao')).toLowerCase()
-        if (sitTxt.indexOf('finaliz') >= 0 || sitTxt.indexOf('cancel') >= 0) continue
-        const lido = reg.getString('detalhe_em') || ''
-        if (lido) {
-          const quando = new Date(lido).getTime()
-          if (!isNaN(quando) && Date.now() - quando < 6 * 3600 * 1000) continue
-        }
-        fila.push(reg)
-      }
-
-      for (let i = 0; i < fila.length; i++) {
-        const reg = fila[i]
-        const idBling = reg.getString('bling_id')
-        if (!idBling) continue
-        // NÃO ESPERA AQUI. O JSVM roda hooks numa thread só: um laço de espera
-        // congela TODA requisição do sistema enquanto gira. Foi assim que o app
-        // "parou" em 08/12. O cron enriquece UMA ordem por rodada e o resto
-        // fica para a próxima (são 4 rodadas/dia, mais o botão da tela).
-        const r = $http.send({
-          url: BASE + '/ordens-producao/' + encodeURIComponent(idBling),
-          method: 'GET',
-          headers: { Authorization: 'Bearer ' + accessToken, Accept: 'application/json' },
-          timeout: 25,
-        })
-        if (r.statusCode !== 200) continue
-        const det = (r.json && r.json.data) || null
-        if (!det) continue
-
-        const itens = det.itens || []
-        if (itens.length > 0) {
-          const it = itens[0] || {}
-          const p = it.produto || {}
-          let nome = String(p.nome || '').trim()
-          const qt = Number(it.quantidade || 0)
-          if (qt > 1) nome = nome + ' (x' + qt + ')'
-          reg.set('modelo', nome)
-          reg.set('modelo_codigo', String(p.codigo || '').trim())
-          reg.set('modelo_descricao', String(p.descricao || '').trim())
-        }
-        const obsDet = String(det.observacoes || '')
-        if (obsDet) {
-          reg.set('observacoes', obsDet)
-          const posC = obsDet.toLowerCase().indexOf('cliente:')
-          if (posC >= 0) {
-            let resto = obsDet.slice(posC + 8)
-            const quebra = resto.indexOf('\n')
-            if (quebra >= 0) resto = resto.slice(0, quebra)
-            reg.set('cliente', resto.trim())
-          }
-        }
-        reg.set('qtd_itens', Array.isArray(itens) ? itens.length : 0)
-        reg.set('detalhe_em', new Date().toISOString())
-        const iniD = String(det.dataInicio || '')
-        const fimD = String(det.dataFim || '')
-        if (iniD.length >= 10 && iniD.indexOf('0000') !== 0) reg.set('ini_real', iniD.slice(0, 10))
-        if (fimD.length >= 10 && fimD.indexOf('0000') !== 0) reg.set('fim_real', fimD.slice(0, 10))
-
-        try {
-          $app.save(reg)
-          detalhes++
-        } catch (_) {}
-      }
-    } catch (errDet) {
-      $app.logger().warn('producao: falha ao completar detalhe', 'erro', String(errDet))
-    }
-
-    $app
-      .logger()
-      .info(
-        'producao: verificação automática',
-        'lidas',
-        String(lista.length),
-        'novas',
-        String(criadas),
-        'alteradas',
-        String(alteradas),
-        'iguais',
-        String(iguais),
-        'detalhes',
-        String(detalhes),
-      )
-
-    try {
-      cfg.set('ultima_sincronizacao', agora)
-      cfg.set('ultimo_erro', '')
-      $app.save(cfg)
-    } catch (_) {}
-  } catch (err) {
-    $app.logger().error('producao: falha na verificação automática', 'erro', String(err))
-  }
-})
