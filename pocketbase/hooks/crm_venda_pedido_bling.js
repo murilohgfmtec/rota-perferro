@@ -232,8 +232,17 @@ onRecordAfterUpdateSuccess((e) => {
         numeroDocumento: contato.numeroDocumento,
       },
       itens: itensBling,
-      // SITUAÇÃO "EM ABERTO" (id 6) — conferido nesta conta em 15/12/2026.
-      situacao: { id: 6 },
+      /**
+       * NÃO ENVIO `situacao`.
+       *
+       * Medido em 15/12/2026: mandar { id: 6 } ("Em aberto") faz o Bling
+       * recusar com VALIDATION_ERROR código 50 — "A venda possui a mesma
+       * situação". O pedido NASCE em aberto sozinho; dizer o que já é vira
+       * erro de validação.
+       *
+       * Ou seja: "pedido em aberto" é o PADRÃO do Bling. Não enviar é o jeito
+       * certo de obter o que o dono pediu.
+       */
       observacoes: observacoes,
       // A FORMA DE PAGAMENTO vai nas observações internas: é a condição
       // comercial combinada, e o pedido do Bling não tem outro campo livre.
