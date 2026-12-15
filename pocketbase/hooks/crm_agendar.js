@@ -20,6 +20,13 @@
  * forçar (o vendedor pode confirmar quando for o caso real, e fica registrado
  * no histórico da negociação).
  *
+ * FILA DE UM SERVIÇO POR DIA (15/12/2026)
+ * Esta rota chama `$app.save()` direto, que NÃO dispara hook de requisição. A
+ * fila mora em `os_regras.js` no hook de MODELO (`onRecordCreate`), justamente
+ * para pegar este caminho também. Aqui a única obrigação é LER DE VOLTA o
+ * registro salvo: o hook pode ter movido a data, e devolver a data pedida
+ * faria a tela mostrar um dia que não é o que ficou gravado.
+ *
  * Rotas:
  *   POST /backend/v1/crm/agendar   — cria a OS validando técnico e horário
  *   GET  /backend/v1/crm/tecnicos  — lista técnicos ativos (para o seletor)
@@ -85,7 +92,6 @@ routerAdd(
     const tipo = String(body.service_type || 'preventive')
     const titulo = String(body.title || '').trim()
     const observacoes = String(body.description || '').trim()
-    const forcar = body.forcar === true
 
     // ---------- validação ----------
     const faltando = []
@@ -139,37 +145,40 @@ routerAdd(
       }
     }
 
-    // ---------- conflito de agenda ----------
-    // Checa o mesmo técnico na mesma data e hora, ignorando OS cancelada.
-    if (tecnicoId && hora) {
+    /**
+     * CONFLITO DE AGENDA — mantido só como AVISO no retorno.
+     *
+     * Com a fila de 1 OS por dia, a data é recalculada pelo hook de modelo
+     * (`os_regras.js`) antes de gravar, então este conflito quase não acontece
+     * mais. Ele continua aqui porque a resposta serve de recado ao vendedor
+     * quando ele pediu um dia que já tinha serviço do mesmo técnico: o sistema
+     * levou a OS para o fim da fila, e é justo dizer para onde.
+     *
+     * NÃO BLOQUEIA. O dono liberou mais de uma OS no mesmo horário em
+     * 02/12/2026; a fila agora é que organiza, e recusar criar seria pior.
+     */
+    let avisoConflito = ''
+    if (tecnicoId && data) {
       let conflitos = []
       try {
         conflitos = $app.findRecordsByFilter(
           'service_orders',
-          'technician_id = {:t} && scheduled_date = {:d} && scheduled_time = {:h} && status != {:c}',
+          'technician_id = {:t} && scheduled_date = {:d} && status != {:c}',
           '',
-          10,
+          3,
           0,
-          { t: tecnicoId, d: data, h: hora, c: 'canceled' },
+          { t: tecnicoId, d: data, c: 'canceled' },
         )
       } catch (_) {
         conflitos = []
       }
-
-      if (conflitos.length > 0 && !forcar) {
-        const primeira = conflitos[0]
-        return e.json(409, {
-          error: 'Esse técnico já tem serviço nesse horário.',
-          conflito: {
-            os_numero: primeira.getString('order_number'),
-            os_id: primeira.id,
-            hora: hora,
-            data: data,
-          },
-          pode_forcar: true,
-          explicacao:
-            'Se for o caso de dois atendimentos no mesmo horário para o mesmo técnico, confirme para agendar assim mesmo.',
-        })
+      if (conflitos.length) {
+        avisoConflito =
+          'O técnico já tinha a OS ' +
+          conflitos[0].getString('order_number') +
+          ' em ' +
+          data +
+          '. Esta entrou no fim da fila.'
       }
     }
 
@@ -227,6 +236,24 @@ routerAdd(
       return e.json(400, { error: 'Não foi possível criar a OS: ' + String(err) })
     }
 
+    /**
+     * A DATA QUE VALE É A DO BANCO, NÃO A PEDIDA.
+     *
+     * `$app.save()` passa pelo hook de modelo, que pode ter empurrado a OS para
+     * o fim da fila. Devolver `data` (a pretendida) faria a tela dizer "agendada
+     * para 16/12" quando o registro ficou em 22/12 — e o vendedor avisaria o
+     * cliente do dia errado. Leio de volta o que ficou gravado.
+     */
+    let dataFinal = data
+    let horaFinal = hora
+    try {
+      const salvo = $app.findRecordById('service_orders', reg.id)
+      dataFinal = salvo.getString('scheduled_date') || data
+      horaFinal = salvo.getString('scheduled_time') || hora
+    } catch (_) {
+      // sem leitura: fica a data pedida, que é o melhor palpite disponível
+    }
+
     // Registra na negociação, quando veio de uma.
     if (body.negociacao_id) {
       try {
@@ -240,7 +267,12 @@ routerAdd(
         inter.set('tipo', 'os')
         inter.set(
           'texto',
-          'OS ' + numero + ' criada para ' + data + (hora ? ' às ' + hora : '') + '.',
+          'OS ' +
+            numero +
+            ' criada para ' +
+            dataFinal +
+            (horaFinal ? ' às ' + horaFinal : '') +
+            '.',
         )
         inter.set('autor_id', userId)
         inter.set('autor_nome', e.auth.getString('name'))
@@ -250,19 +282,28 @@ routerAdd(
       }
     }
 
+    let aviso = ''
+    if (dataFinal !== data) {
+      aviso =
+        'A data pedida (' + data + ') não estava livre na fila. A OS ficou em ' + dataFinal + '.'
+    }
+    if (avisoConflito) aviso = aviso ? aviso + ' ' + avisoConflito : avisoConflito
+
     return e.json(200, {
       ok: true,
       os: {
         id: reg.id,
         numero: numero,
-        data: data,
-        hora: hora,
+        data: dataFinal,
+        hora: horaFinal,
+        data_pedida: data,
         status: 'open',
         cliente: cliente.getString('name'),
         equipamentos: nomesEquip,
         criado_por: nomeCriador,
         link: '/servicos/' + reg.id,
       },
+      aviso_data: aviso,
       aviso_tecnico: tecnicoId
         ? ''
         : 'OS criada sem técnico: ela não aparece na lista de ninguém e não baixa estoque até alguém atribuir.',

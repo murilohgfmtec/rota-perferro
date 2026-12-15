@@ -22,6 +22,7 @@ import {
   AlertTriangle,
   ChevronLeft,
   UserX,
+  CalendarClock,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -33,37 +34,46 @@ import { toast } from 'sonner'
  * servidor — a tela só mostra o resultado.
  *
  * Regras que aparecem aqui e que não existiam no Rota:
- *  - o equipamento tem de ser do cliente escolhido;
- *  - a OS precisa de pelo menos 1 aparelho;
- *  - conflito de horário do mesmo técnico é avisado e pode ser confirmado.
+ *
+ *  - CONFLITO DE HORÁRIO: o servidor responde 409 com o número da OS que já
+ *    está no horário. A tela mostra e o vendedor decide se força.
+ *  - FILA DE UM SERVIÇO POR DIA (15/12/2026): o dono pediu "apenas um serviço
+ *    independente do tipo em um único dia", com instalação reservando o dia
+ *    seguinte, e "nunca coloque OS nova na frente de OS já agendada". Quem
+ *    decide a data é o servidor, em `os_regras.js` — a tela NÃO recalcula, só
+ *    mostra a data que voltou gravada.
  */
-
 interface ClienteOpt {
   id: string
   name: string
-  city: string
-  document: string
+  document?: string
+  company_name?: string
 }
 
 interface EquipOpt {
   id: string
   code: string
-  name: string
-  type: string
-  location_area: string
+  brand?: string
+  model?: string
 }
 
-const TIPOS = [
-  { valor: 'preventive', label: 'Manutenção preventiva' },
-  { valor: 'corrective', label: 'Manutenção corretiva' },
-  { valor: 'installation', label: 'Instalação' },
-  { valor: 'inspection', label: 'Visita técnica / laudo' },
-]
+/** Data ISO (AAAA-MM-DD) em formato brasileiro, sem fuso atrapalhando. */
+function formatarData(iso?: string): string {
+  if (!iso) return '—'
+  return new Date(iso + 'T12:00:00').toLocaleDateString('pt-BR')
+}
 
 function hojeIso(): string {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
+
+const TIPOS = [
+  { valor: 'preventive', label: 'Preventiva' },
+  { valor: 'corrective', label: 'Corretiva' },
+  { valor: 'installation', label: 'Instalação' },
+  { valor: 'inspection', label: 'Vistoria / Laudo' },
+]
 
 export default function AgendarOs() {
   const navigate = useNavigate()
@@ -190,7 +200,17 @@ export default function AgendarOs() {
     }
 
     setCriada(r.os)
-    toast.success(`OS ${r.os.numero} agendada.`)
+    /**
+     * A FILA PODE TER MUDADO A DATA (15/12/2026). O servidor devolve a data que
+     * ficou gravada em `r.os.data` e, quando ela difere da pedida, explica em
+     * `aviso_data`. Sem isso a tela diria "agendada para 16/12" com o registro
+     * em 22/12 e o vendedor avisaria o cliente do dia errado.
+     */
+    if (r.aviso_data) {
+      toast.warning(r.aviso_data, { duration: 12000 })
+    } else {
+      toast.success(`OS ${r.os.numero} agendada para ${formatarData(r.os.data)}.`)
+    }
   }
 
   // ---------- confirmada ----------
@@ -211,10 +231,22 @@ export default function AgendarOs() {
               {criada.equipamentos.join(', ')}
             </p>
             <p>
-              <span className="text-slate-500">Quando:</span>{' '}
-              {new Date(criada.data + 'T12:00:00').toLocaleDateString('pt-BR')}
+              <span className="text-slate-500">Quando:</span> {formatarData(criada.data)}
               {criada.hora ? ` às ${criada.hora}` : ' (sem horário)'}
             </p>
+            {/*
+              A FILA DE UM SERVIÇO POR DIA (15/12/2026).
+              Quando a data pedida não estava livre, o servidor colocou a OS no
+              fim da fila. Aqui fica explícito, em vez de a pessoa descobrir
+              depois que o cliente foi avisado do dia errado.
+            */}
+            {criada.data_pedida && criada.data_pedida !== criada.data && (
+              <p className="text-amber-300 flex items-start gap-1.5 pt-1">
+                <CalendarClock className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                Você pediu {formatarData(criada.data_pedida)}. Como já havia serviço nesse dia na
+                fila, a OS entrou no próximo dia livre: {formatarData(criada.data)}.
+              </p>
+            )}
             {!tecnicoId && (
               <p className="text-amber-300 flex items-start gap-1.5 pt-1">
                 <UserX className="w-3.5 h-3.5 shrink-0 mt-0.5" />
@@ -240,14 +272,14 @@ export default function AgendarOs() {
                 setObservacoes('')
                 setValor('')
               }}
-              className="border-slate-700 bg-slate-900 text-slate-300"
+              className="border-slate-700 text-slate-200"
             >
               Agendar outra
             </Button>
             <Button
               variant="ghost"
               onClick={() => navigate('/comercial')}
-              className="text-slate-400"
+              className="text-slate-300"
             >
               Voltar à agenda
             </Button>
@@ -257,181 +289,98 @@ export default function AgendarOs() {
     )
   }
 
+  // ---------- formulário ----------
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 max-w-2xl">
       <div className="flex items-center gap-2">
         <Button
           variant="ghost"
-          size="icon"
+          size="sm"
           onClick={() => navigate('/comercial')}
-          className="text-slate-400 h-8 w-8"
-          aria-label="Voltar"
+          className="text-slate-300"
         >
           <ChevronLeft className="w-4 h-4" />
         </Button>
-        <div>
-          <h1 className="text-lg font-bold text-white flex items-center gap-2">
-            <CalendarPlus className="w-5 h-5 text-[#81C64D]" />
-            Agendar serviço
-          </h1>
-          <p className="text-[11px] text-slate-400">
-            Escolha o cliente, confira o aparelho e veja quem está livre antes de marcar.
-          </p>
-        </div>
+        <CalendarPlus className="w-5 h-5 text-[#81C64D]" />
+        <h1 className="text-base font-bold text-white">Agendar OS</h1>
       </div>
 
-      <div className="grid gap-3 lg:grid-cols-2">
-        {/* ---------- cliente e equipamento ---------- */}
-        <Card className="bg-[#121926] border-slate-800 p-3 sm:p-4 space-y-3">
-          <h2 className="text-xs font-bold text-white">Cliente e aparelho</h2>
+      <Card className="bg-[#121926] border-slate-800 p-4 space-y-4">
+        {/* cliente */}
+        <div className="space-y-1.5">
+          <Label className="text-xs text-slate-300">Cliente</Label>
+          <Input
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+            placeholder="Buscar por nome ou CNPJ/CPF"
+            className="bg-slate-900 border-slate-700 text-xs text-slate-200"
+          />
+          <Select value={clienteId} onValueChange={setClienteId}>
+            <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-slate-200">
+              <SelectValue placeholder="Escolha o cliente" />
+            </SelectTrigger>
+            <SelectContent>
+              {clientes.map((c) => (
+                <SelectItem key={c.id} value={c.id}>
+                  {c.name}
+                  {c.document ? ` — ${c.document}` : ''}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
 
-          <div className="space-y-1">
-            <Label className="text-[11px] text-slate-400">Buscar cliente</Label>
-            <Input
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              placeholder="Nome, CNPJ ou nome fantasia"
-              className="bg-slate-900 border-slate-700 text-xs text-white h-9"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <Label className="text-[11px] text-slate-400">Cliente</Label>
-            <Select value={clienteId} onValueChange={setClienteId}>
-              <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-white h-9">
-                <SelectValue placeholder="Escolha o cliente" />
-              </SelectTrigger>
-              <SelectContent>
-                {clientes.map((c) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.name}
-                    {c.city ? ` — ${c.city}` : ''}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {clienteId && (
-            <div className="space-y-1.5">
-              <Label className="text-[11px] text-slate-400">
-                Aparelho(s) que recebem o serviço
-              </Label>
-              {carregandoEquip ? (
-                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                  <Loader2 className="w-3 h-3 animate-spin" /> Carregando...
-                </div>
-              ) : equipamentos.length === 0 ? (
-                <div className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-2 space-y-1.5">
-                  <p className="flex items-start gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    Este cliente não tem aparelho cadastrado — comum, o cadastro veio do sistema
-                    antigo incompleto.
-                  </p>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => navigate(`/clientes/${clienteId}`)}
-                    className="border-amber-500/40 text-amber-200 text-xs h-9 min-h-[36px] px-3"
+        {/* equipamentos */}
+        {clienteId && (
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-300">
+              Equipamento(s){' '}
+              <span className="text-[10px] text-slate-500">
+                {equipamentos.length} aparelho(s) do cliente
+              </span>
+            </Label>
+            {carregandoEquip ? (
+              <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Carregando aparelhos...
+              </div>
+            ) : equipamentos.length === 0 ? (
+              <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/20 rounded-lg p-2">
+                Este cliente não tem aparelho cadastrado. Cadastre o equipamento antes de agendar.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {equipamentos.map((eq) => (
+                  <label
+                    key={eq.id}
+                    className="flex items-center gap-2 min-h-[44px] px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-200 cursor-pointer"
                   >
-                    Cadastrar o aparelho no cliente
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-1 max-h-48 overflow-y-auto">
-                  {equipamentos.map((eq) => {
-                    const marcado = selecionados.includes(eq.id)
-                    return (
-                      <button
-                        key={eq.id}
-                        type="button"
-                        onClick={() => alternarEquip(eq.id)}
-                        role="checkbox"
-                        aria-checked={marcado}
-                        className={`w-full min-h-[44px] text-left px-2.5 py-2 rounded-lg border transition-colors ${
-                          marcado
-                            ? 'bg-[#81C64D]/15 border-[#81C64D]/50'
-                            : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 pointer-events-none">
-                          <span
-                            className={`w-3.5 h-3.5 rounded border shrink-0 flex items-center justify-center ${
-                              marcado ? 'bg-[#81C64D] border-[#81C64D]' : 'border-slate-600'
-                            }`}
-                          >
-                            {marcado && <CheckCircle2 className="w-2.5 h-2.5 text-[#121926]" />}
-                          </span>
-                          <span className="flex-1 min-w-0">
-                            <span className="block text-[11px] font-semibold text-white truncate">
-                              {eq.code} · {eq.name}
-                            </span>
-                            <span className="block text-[10px] text-slate-400 truncate">
-                              {[eq.type, eq.location_area].filter(Boolean).join(' · ') ||
-                                'sem detalhe'}
-                            </span>
-                          </span>
-                        </div>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-        </Card>
-
-        {/* ---------- quando e quem ---------- */}
-        <Card className="bg-[#121926] border-slate-800 p-3 sm:p-4 space-y-3">
-          <h2 className="text-xs font-bold text-white">Quando e quem</h2>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <Label className="text-[11px] text-slate-400">Data</Label>
-              <Input
-                type="date"
-                value={data}
-                onChange={(e) => setData(e.target.value)}
-                className="bg-slate-900 border-slate-700 text-xs text-white h-9"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-[11px] text-slate-400">Horário</Label>
-              <Input
-                type="time"
-                value={hora}
-                onChange={(e) => setHora(e.target.value)}
-                className="bg-slate-900 border-slate-700 text-xs text-white h-9"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <Label className="text-[11px] text-slate-400">Técnico</Label>
-            <Select value={tecnicoId} onValueChange={setTecnicoId}>
-              <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-white h-9">
-                <SelectValue placeholder="Escolha o técnico" />
-              </SelectTrigger>
-              <SelectContent>
-                {tecnicos.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>
-                    {t.nome}
-                  </SelectItem>
+                    <input
+                      type="checkbox"
+                      checked={selecionados.includes(eq.id)}
+                      onChange={() => alternarEquip(eq.id)}
+                      className="w-4 h-4 accent-[#81C64D]"
+                    />
+                    <span className="truncate">
+                      {eq.code} {eq.brand ? `· ${eq.brand}` : ''} {eq.model ? `· ${eq.model}` : ''}
+                    </span>
+                  </label>
                 ))}
-              </SelectContent>
-            </Select>
-            {!tecnicoId && (
-              <p className="text-[10px] text-amber-400 flex items-start gap-1 pt-0.5">
-                <UserX className="w-3 h-3 shrink-0 mt-0.5" />
-                Sem técnico a OS não aparece para ninguém e não baixa estoque.
+              </div>
+            )}
+            {cliente && (
+              <p className="text-[10px] text-slate-500">
+                Serviço para {selecionados.length} aparelho(s) de {cliente.name}.
               </p>
             )}
           </div>
+        )}
 
-          <div className="space-y-1">
-            <Label className="text-[11px] text-slate-400">Tipo de serviço</Label>
+        {/* tipo + técnico */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-300">Tipo de serviço</Label>
             <Select value={tipo} onValueChange={setTipo}>
-              <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-white h-9">
+              <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-slate-200">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -443,107 +392,143 @@ export default function AgendarOs() {
               </SelectContent>
             </Select>
           </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-1">
-              <Label className="text-[11px] text-slate-400">Título (opcional)</Label>
-              <Input
-                value={titulo}
-                onChange={(e) => setTitulo(e.target.value)}
-                placeholder="Ex.: Preventiva semestral"
-                className="bg-slate-900 border-slate-700 text-xs text-white h-9"
-              />
-            </div>
-            <div className="space-y-1">
-              <Label className="text-[11px] text-slate-400">Valor (opcional)</Label>
-              <Input
-                value={valor}
-                onChange={(e) => setValor(e.target.value)}
-                placeholder="0,00"
-                className="bg-slate-900 border-slate-700 text-xs text-white h-9"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-1">
-            <Label className="text-[11px] text-slate-400">Observações para o técnico</Label>
-            <Textarea
-              value={observacoes}
-              onChange={(e) => setObservacoes(e.target.value)}
-              rows={2}
-              placeholder="O que o técnico precisa saber antes de ir"
-              className="bg-slate-900 border-slate-700 text-xs text-white resize-none"
-            />
-          </div>
-
-          {conflito && (
-            <div className="rounded-lg border border-rose-800/60 bg-rose-950/30 px-2.5 py-2 space-y-2">
-              <p className="text-[11px] text-rose-200 flex items-start gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                O técnico escolhido já tem a OS <strong>{conflito.os_numero}</strong> às{' '}
-                {conflito.hora}. Agendar assim mesmo?
-              </p>
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  onClick={() => enviar(true)}
-                  disabled={enviando}
-                  className="bg-rose-600 hover:bg-rose-500 text-white text-xs h-9 min-h-[36px] px-3"
-                >
-                  Sim, agendar no mesmo horário
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => setConflito(null)}
-                  className="text-slate-400 text-xs h-9 min-h-[36px] px-3"
-                >
-                  Escolher outro horário
-                </Button>
-              </div>
-            </div>
-          )}
-
-          <Button
-            onClick={() => enviar(false)}
-            disabled={!podeEnviar}
-            className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-10"
-          >
-            {enviando ? (
-              <>
-                <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> Agendando...
-              </>
-            ) : (
-              <>
-                <CalendarPlus className="w-4 h-4 mr-1.5" /> Agendar OS
-              </>
-            )}
-          </Button>
-          {!podeEnviar && !enviando && (
-            <p className="text-[10px] text-slate-500 text-center">
-              Preencha cliente, aparelho, data e tipo de serviço.
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-300">Técnico</Label>
+            <Select value={tecnicoId} onValueChange={setTecnicoId}>
+              <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-slate-200">
+                <SelectValue placeholder="Sem técnico" />
+              </SelectTrigger>
+              <SelectContent>
+                {tecnicos.map((t) => (
+                  <SelectItem key={t.id} value={t.id}>
+                    {t.nome}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {/*
+              POR QUE O TÉCNICO IMPORTA NA FILA (15/12/2026): a fila é POR
+              TÉCNICO. Sem técnico, a OS disputa a agenda da empresa inteira e
+              vai para o fim da fila geral — que é o comportamento correto, mas
+              costuma ser bem mais para a frente.
+            */}
+            <p className="text-[10px] text-slate-500">
+              {tecnicoId
+                ? 'A fila deste técnico manda: 1 serviço por dia.'
+                : 'Sem técnico a OS entra na fila geral da empresa, que costuma ser mais longa.'}
             </p>
-          )}
-        </Card>
-      </div>
-
-      {/* ---------- quem está livre ---------- */}
-      {data && (
-        <Card className="bg-[#121926] border-slate-800 p-3 sm:p-4">
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="text-xs font-bold text-white">Quem está livre neste dia</h2>
-            <span className="text-[10px] text-slate-500">toque em Agendar para usar o horário</span>
           </div>
-          <DisponibilidadePorTecnico
-            data={data}
-            onEscolherHorario={(h, tecnicoDoHorario) => {
-              setHora(h)
-              if (tecnicoDoHorario && !tecnicoId) setTecnicoId(tecnicoDoHorario)
-              toast.info(`Horário ${h} selecionado.`)
-            }}
+        </div>
+
+        {/* data + hora */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-300">Data pretendida</Label>
+            <Input
+              type="date"
+              value={data}
+              min={hojeIso()}
+              onChange={(e) => setData(e.target.value)}
+              className="bg-slate-900 border-slate-700 text-xs text-slate-200"
+            />
+            {/*
+              O QUE ESTA DATA SIGNIFICA AGORA: é o ponto de partida, não a
+              garantia. Se o dia já tiver serviço na fila do técnico, o servidor
+              leva a OS para o próximo dia livre — e a tela avisa com a data que
+              ficou gravada.
+            */}
+            <p className="text-[10px] text-slate-500">
+              1 serviço por dia. Se este dia já estiver ocupado, a OS vai para o próximo livre.
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-300">Horário (opcional)</Label>
+            <Input
+              type="time"
+              value={hora}
+              onChange={(e) => setHora(e.target.value)}
+              className="bg-slate-900 border-slate-700 text-xs text-slate-200"
+            />
+            <p className="text-[10px] text-slate-500">Em branco, entra 08:00 (primeiro período).</p>
+          </div>
+        </div>
+
+        {/* disponibilidade */}
+        <DisponibilidadePorTecnico data={data} hora={hora} tecnicoId={tecnicoId} />
+
+        {/* título / obs / valor */}
+        <div className="space-y-1.5">
+          <Label className="text-xs text-slate-300">Título</Label>
+          <Input
+            value={titulo}
+            onChange={(e) => setTitulo(e.target.value)}
+            placeholder="Serviço agendado pelo comercial"
+            className="bg-slate-900 border-slate-700 text-xs text-slate-200"
           />
-        </Card>
-      )}
+        </div>
+        <div className="space-y-1.5">
+          <Label className="text-xs text-slate-300">Observações</Label>
+          <Textarea
+            value={observacoes}
+            onChange={(e) => setObservacoes(e.target.value)}
+            rows={3}
+            className="bg-slate-900 border-slate-700 text-xs text-slate-200"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <Label className="text-xs text-slate-300">Valor (opcional)</Label>
+          <Input
+            value={valor}
+            onChange={(e) => setValor(e.target.value)}
+            placeholder="0,00"
+            className="bg-slate-900 border-slate-700 text-xs text-slate-200"
+          />
+        </div>
+
+        {/* conflito */}
+        {conflito && (
+          <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 space-y-2">
+            <p className="text-[11px] text-amber-200 flex items-start gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+              O técnico já tem a OS {conflito.os_numero} às {conflito.hora}. Confirme para agendar
+              assim mesmo.
+            </p>
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                onClick={() => enviar(true)}
+                className="bg-amber-500 text-[#121926]"
+              >
+                Agendar assim mesmo
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setConflito(null)}
+                className="text-slate-300"
+              >
+                Cancelar
+              </Button>
+            </div>
+          </div>
+        )}
+
+        <Button
+          onClick={() => enviar(false)}
+          disabled={!podeEnviar}
+          className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold"
+        >
+          {enviando ? (
+            <>
+              <Loader2 className="w-4 h-4 mr-1.5 animate-spin" /> Agendando...
+            </>
+          ) : (
+            <>
+              <CalendarPlus className="w-4 h-4 mr-1.5" /> Agendar OS
+            </>
+          )}
+        </Button>
+      </Card>
     </div>
   )
 }

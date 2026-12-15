@@ -307,12 +307,17 @@ export interface ConflitoAgenda {
 export interface OsAgendada {
   id: string
   numero: string
+  // Data que ficou GRAVADA — pode não ser a pedida, se a fila moveu a OS.
   data: string
   hora: string
+  // Data que a pessoa pediu, para mostrar quanto a fila empurrou.
+  data_pedida?: string
   status: string
   cliente: string
   equipamentos: string[]
   link: string
+  // Recado da fila: "a data pedida não estava livre, a OS ficou em ...".
+  aviso_data?: string
 }
 
 /**
@@ -366,7 +371,8 @@ export const crmService = {
     negociacao_id?: string
     forcar?: boolean
   }): Promise<
-    { ok: true; os: OsAgendada } | { ok: false; erro: string; conflito?: ConflitoAgenda }
+    | { ok: true; os: OsAgendada; aviso_data?: string }
+    | { ok: false; erro: string; conflito?: ConflitoAgenda }
   > {
     const res = await fetch(`${baseUrl}/backend/v1/crm/agendar`, {
       method: 'POST',
@@ -387,7 +393,11 @@ export const crmService = {
     if (!res.ok) {
       return { ok: false, erro: corpo.error || 'Não foi possível agendar.' }
     }
-    return { ok: true, os: corpo.os as OsAgendada }
+    return {
+      ok: true,
+      os: corpo.os as OsAgendada,
+      aviso_data: (corpo.aviso_data as string) || '',
+    }
   },
 
   async revendedores(): Promise<Revendedor[]> {
