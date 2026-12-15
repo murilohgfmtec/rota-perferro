@@ -25,6 +25,11 @@
  * Dividir assim evita rodar a fila duas vezes: o request hook só assina o
  * autor, o model hook decide a data.
  *
+ * ⚠ TODO CAMINHO QUE DEVE SEGUIR TERMINA EM `e.next()`. Em hook de registro, o
+ * trabalho de verdade — a GRAVAÇÃO — acontece DENTRO do `e.next()`. Um handler
+ * que termina sem chamá-lo CANCELA a escrita e a API ainda responde 200. Não é
+ * "pular o hook": é o registro sumir sem erro nenhum.
+ *
  * O QUE É BLOQUEADO E O QUE É SÓ AVISADO
  *
  *  - EQUIPAMENTO DE OUTRO CLIENTE: bloqueia. Não existe razão legítima para
@@ -397,6 +402,24 @@ onRecordCreate((e) => {
         os.getString('order_number'),
       )
   }
+
+  /**
+   * ⚠ e.next() É OBRIGATÓRIO — foi o erro que me custou uma rodada inteira.
+   *
+   * Em hook de REGISTRO o trabalho de verdade (a GRAVAÇÃO) acontece DENTRO do
+   * `e.next()`. Terminar sem chamá-lo não "pula o hook": cancela a escrita, e a
+   * API responde 200 (sucesso) com o banco vazio. O sintoma é cruel — a OS "é
+   * criada", some na releitura e não aparece erro na tela.
+   *
+   * O log do servidor avisa, e é onde eu deveria ter olhado antes:
+   *   "hook handler can finish without calling e.next(): os_regras
+   *    (onRecordCreate) — PocketBase then skips the database write while the
+   *    API still answers success, so the change is silently never saved"
+   *
+   * Antes da fila este hook já terminava em `e.next()`; na reescrita eu troquei
+   * o hook de request pelo de modelo e perdi a chamada.
+   */
+  e.next()
 }, 'service_orders')
 
 /**
