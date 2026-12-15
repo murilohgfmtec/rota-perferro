@@ -20,13 +20,18 @@
  * (está em "Venda Realizada", por exemplo), não é trazida de volta. Se estiver
  * em "Perdido", também não é mexida. Mesma regra de `hooks/crm_fluxo.js`.
  *
- * ARMADILHA QUE ME CUSTOU UMA VERSÃO (0.0.489 foi publicada sem efeito):
- *   eu usei `return` dentro do `try` nos caminhos de saída, e o `e.next()` só
- *   existia na última linha. O log acusou exatamente isso:
- *   "hook handler can finish without calling e.next(): crm_proposta_etapa
- *    (onRecordAfterCreateSuccess, line 35, 41, 43, 71, 72, 74)". Resultado: o
- *   hook rodava, NÃO movia a etapa e não reclamava. Agora TODO caminho de saída
- *   passa por `finally { e.next() }` — o padrão que o próprio guia recomenda.
+ * DOIS DEFEITOS MEUS QUE CUSTARAM VERSÃO SEM EFEITO (0.0.489 e 0.0.490):
+ *
+ *   1. `return` dentro do `try` nos caminhos de saída, com o `e.next()` só na
+ *      última linha. O log acusou: "hook handler can finish without calling
+ *      e.next(): crm_proposta_etapa (line 35, 41, 43, 71, 72, 74)". O hook
+ *      rodava, não movia e não reclamava. Agora TODO caminho de saída passa por
+ *      `finally { e.next() }`.
+ *
+ *   2. A COMPARAÇÃO INVERTIDA: eu escrevi `ordemAtual > destino.ordem`. Com
+ *      "Novo contato" (ordem 1) e destino "Orçamento enviado" (ordem 4),
+ *      `1 > 4` é falso e o hook NUNCA movia — sem log, sem erro, sem sintoma.
+ *      O `crm_fluxo.js` original usa `<` e está certo. Agora usa `<`.
  */
 
 onRecordAfterCreateSuccess((e) => {
@@ -71,8 +76,12 @@ onRecordAfterCreateSuccess((e) => {
           }
         } catch (_) {}
 
+        /**
+         * `ordemAtual < ordem do destino` = está ANTES, então pode avançar.
+         * (era `>` — o hook nunca movia, em silêncio.)
+         */
         const podeMover =
-          !!destino && !ganha && !perdida && ordemAtual > Number(destino.get('ordem') || 0)
+          !!destino && !ganha && !perdida && ordemAtual < Number(destino.get('ordem') || 0)
 
         if (podeMover) {
           neg.set('etapa_id', destino.id)
