@@ -210,8 +210,13 @@ routerAdd(
   '/backend/v1/bling/pedido',
   (e) => {
     if (!e.auth?.id) return e.unauthorizedError('auth required')
-    if (e.auth.getString('role') !== 'admin') {
-      return e.forbiddenError('Apenas o administrador cria pedidos no Bling.')
+    const _papelPed = e.auth.getString('role')
+    const _podePed =
+      _papelPed === 'admin' ||
+      _papelPed === 'sales' ||
+      e.auth.getBool('permissions', 'crm', 'edit') === true
+    if (!_podePed) {
+      return e.forbiddenError('Seu perfil não cria pedidos no Bling.')
     }
     const BASE_BLING = 'https://api.bling.com.br/Api/v3'
 

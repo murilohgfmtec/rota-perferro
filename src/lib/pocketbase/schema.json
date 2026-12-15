@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-15T18:56:15.277Z",
+  "generatedAt": "2026-12-15T20:00:51.702Z",
   "collections": [
     {
       "name": "users",
@@ -1426,6 +1426,12 @@
           "required": false,
           "system": false,
           "collectionRef": "service_orders"
+        },
+        {
+          "name": "pedido_bling_erro",
+          "type": "text",
+          "required": false,
+          "system": false
         }
       ],
       "indexes": [
