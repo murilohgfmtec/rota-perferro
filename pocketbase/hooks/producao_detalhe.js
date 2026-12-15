@@ -253,6 +253,20 @@ routerAdd(
         break
       }
       if (!r || r.statusCode !== 200) {
+        // 404 = a ordem não existe mais no Bling (apagada lá). Marcar o
+        // carimbo é o que a tira da fila: sem isso ela era lida em TODA
+        // rodada, sempre falhava e BLOQUEAVA as outras 15 — o Bling limita
+        // por tempo e a fila parava nela.
+        // Ela continua na lista do painel: a sincronização completa remove o
+        // que não veio do Bling, e é ela que decide isso.
+        if (r && r.statusCode === 404) {
+          reg.set('detalhe_em', new Date().toISOString())
+          try {
+            $app.save(reg)
+          } catch (_) {}
+          ultimoErro = 'OP ' + String(reg.get('numero')) + ' não existe mais no Bling.'
+          continue
+        }
         ultimoErro = 'OP ' + String(reg.get('numero')) + ': status ' + (r ? r.statusCode : 0)
         continue
       }
