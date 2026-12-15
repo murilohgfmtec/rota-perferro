@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Eye, EyeOff } from 'lucide-react'
 import { toast } from 'sonner'
 import logoPerferro from '@/assets/logos-da-perferro-silmples-verd-azul-1-ea0cb.png'
 import { translateAuthError } from '@/lib/pocketbase/errors'
@@ -15,6 +15,18 @@ export default function Login() {
   const navigate = useNavigate()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  /**
+   * MOSTRAR/ESCONDER A SENHA (dono, 15/12/2026).
+   *
+   * Digitando no celular, em pé, com o teclado pequeno, errar a senha custa
+   * uma tentativa e a pessoa não sabe qual letra errou. O botão de olho deixa
+   * conferir antes de tentar entrar.
+   *
+   * Padrão ESCONDIDA: quem entra num lugar público não quer a senha na tela
+   * até pedir. Volta a esconder ao entrar com sucesso, para não ficar exposta
+   * se a tela de login reaparecer.
+   */
+  const [mostrarSenha, setMostrarSenha] = useState(false)
   const [loading, setLoading] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   // Quando a sessão cai (senha trocada em outro dispositivo, token vencido), o
@@ -137,19 +149,36 @@ export default function Login() {
                 <Label htmlFor="password" className="text-slate-300">
                   Senha
                 </Label>
-                <Input
-                  id="password"
-                  type="password"
-                  placeholder="••••••••"
-                  value={password}
-                  onChange={(e) => {
-                    setPassword(e.target.value)
-                    if (formError) setFormError(null)
-                  }}
-                  required
-                  autoComplete="current-password"
-                  className="bg-slate-900/60 border-slate-700 text-white placeholder:text-slate-500"
-                />
+                <div className="relative">
+                  <Input
+                    id="password"
+                    type={mostrarSenha ? 'text' : 'password'}
+                    placeholder="••••••••"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value)
+                      if (formError) setFormError(null)
+                    }}
+                    required
+                    autoComplete="current-password"
+                    className="bg-slate-900/60 border-slate-700 text-white placeholder:text-slate-500 pr-11"
+                  />
+                  {/*
+                    Botão com 44 px de altura e área de toque própria: é para
+                    ser acertado com o dedão, de pé, com o celular numa mão.
+                  */}
+                  <button
+                    type="button"
+                    onClick={() => setMostrarSenha((v) => !v)}
+                    aria-label={mostrarSenha ? 'Esconder a senha' : 'Mostrar a senha'}
+                    aria-pressed={mostrarSenha}
+                    title={mostrarSenha ? 'Esconder a senha' : 'Mostrar a senha'}
+                    className="absolute right-0 top-0 h-full w-11 flex items-center justify-center text-slate-400 hover:text-[#81C64D] focus:outline-none focus-visible:text-[#81C64D] rounded-r-md"
+                    tabIndex={-1}
+                  >
+                    {mostrarSenha ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <Button

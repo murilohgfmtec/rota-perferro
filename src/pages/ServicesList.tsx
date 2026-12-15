@@ -55,7 +55,15 @@ export default function ServicesList() {
   const [orders, setOrders] = useState<ServiceOrder[]>([])
   const [technicians, setTechnicians] = useState<User[]>([])
   const [search, setSearch] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all')
+  /**
+   * A LISTA ABRE EM "ABERTO" (dono, 15/12/2026).
+   *
+   * Antes vinha em "Todos os Estados", e a tela abria com a OS do mês passado
+   * já finalizada no topo, empurrando para baixo o serviço de hoje — que é o
+   * único que o técnico precisa ver ao abrir. Quem quiser o histórico troca o
+   * filtro; o padrão é o trabalho que ainda está para fazer.
+   */
+  const [statusFilter, setStatusFilter] = useState('open')
   const [techFilter, setTechFilter] = useState('all')
   const [loading, setLoading] = useState(true)
 

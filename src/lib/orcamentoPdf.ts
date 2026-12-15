@@ -454,6 +454,33 @@ ${
         .map((x) => esc(x as string))
         .join(' · ')}
     </div>
+    <!--
+      CONTATO DA PESSOA NESTE ORÇAMENTO (dono, 15/12/2026).
+
+      Regra do dono, literal: "Essa informação deve aparecer no orçamento, se
+      não for preenchido, não deve mostrar nada disso no orçamento."
+
+      Por isso o bloco INTEIRO some quando nome e telefone estão vazios: nada
+      de linha em branco, nada de "Contato: —". E se só o telefone foi
+      digitado, sai só o telefone — não invento nome que ninguém informou.
+    -->
+    ${
+      d.contato && (d.contato.nome || d.contato.telefone)
+        ? `<div style="margin-top:7px;padding-top:6px;border-top:1px dashed ${CINZA_LINHA}">
+        <div style="font-size:7pt;color:${VERDE};font-weight:700;text-transform:uppercase;letter-spacing:.9px">Contato</div>
+        ${
+          d.contato.nome
+            ? `<div style="font-size:9.5pt;font-weight:600;color:${AZUL};line-height:1.3">${esc(d.contato.nome)}</div>`
+            : ''
+        }
+        ${
+          d.contato.telefone
+            ? `<div style="font-size:8.5pt;color:${CINZA};line-height:1.35">${esc(d.contato.telefone)}</div>`
+            : ''
+        }
+      </div>`
+        : ''
+    }
   </div>
   <div style="flex:1;border:1px solid ${CINZA_LINHA};border-radius:8px;padding:10px 11px;background:${CINZA_FUNDO}">
     <div style="font-size:7pt;color:${VERDE};font-weight:700;text-transform:uppercase;letter-spacing:.9px;margin-bottom:5px">Este orçamento</div>

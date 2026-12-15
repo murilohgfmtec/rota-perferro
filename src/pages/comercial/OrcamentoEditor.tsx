@@ -30,6 +30,7 @@ import {
   FileText,
   AlertTriangle,
   Building2,
+  Phone,
   User,
   CheckCircle2,
   Paperclip,
@@ -278,6 +279,17 @@ export default function OrcamentoEditor() {
   const [condicoes, setCondicoes] = useState(() => condicaoPadrao(0))
   const [condicoesTocadas, setCondicoesTocadas] = useState(false)
   const [observacoes, setObservacoes] = useState('')
+  /**
+   * CONTATO DESTE ORÇAMENTO (dono, 15/12/2026).
+   *
+   * Nome e telefone de quem atende do lado do cliente — o gerente da loja, o
+   * zelador do prédio, quem pediu o orçamento. Não é o cadastro do cliente: o
+   * mesmo cliente trata cada negócio com uma pessoa diferente.
+   *
+   * Os dois vazios = o PDF sai exatamente como antes, sem bloco de contato.
+   */
+  const [contatoNome, setContatoNome] = useState('')
+  const [contatoTelefone, setContatoTelefone] = useState('')
 
   /**
    * DUTO — regra do dono (02/12/2026): "o duto é padrão para os equipamento de
@@ -683,6 +695,10 @@ export default function OrcamentoEditor() {
       setCondicoesTocadas(Boolean(dados.proposta.condicoes))
       setObservacoes(dados.proposta.observacoes || '')
       setValidade(dados.proposta.validade || hojeMais(15))
+      // Contato do orçamento: vem da rota /dados. Vazio quando nunca foi
+      // preenchido — e aí o PDF não mostra nada, como o dono pediu.
+      setContatoNome(dados.contato?.nome || '')
+      setContatoTelefone(dados.contato?.telefone || '')
       if (dados.representante?.nome) {
         setRepNome(dados.representante.nome)
         setRepTelefone(dados.representante.telefone || '')
@@ -821,6 +837,11 @@ export default function OrcamentoEditor() {
       representante_nome:
         repNome || (pb.authStore.record as { name?: string } | null)?.name || undefined,
       representante_telefone: repTelefone || undefined,
+      // CONTATO DESTE ORÇAMENTO (dono, 15/12/2026). Mando vazio quando o
+      // vendedor apagou: o servidor interpreta vazio como "sem contato" e o
+      // PDF simplesmente não monta o bloco.
+      contato_nome: contatoNome.trim() || undefined,
+      contato_telefone: contatoTelefone.trim() || undefined,
       representante_email:
         repEmail || (pb.authStore.record as { email?: string } | null)?.email || undefined,
     })
@@ -1329,6 +1350,52 @@ export default function OrcamentoEditor() {
                 Este revendedor não tem logo cadastrada — o orçamento sairá só com a Perferro.
               </div>
             )}
+          </Card>
+
+          {/*
+            CONTATO DESTE ORÇAMENTO (dono, 15/12/2026).
+
+            "Na criação de orçamento, coloque um campo para inserir o contato
+            daquele orçamento, com nome e número de telefone/celular. Essa
+            informação deve aparecer no orçamento, se não for preenchido, não
+            deve mostrar nada disso no orçamento."
+
+            Card próprio, ANTES do Atendimento: aqui se anota com quem DO
+            CLIENTE se falou (o gerente da loja, o zelador), não quem vende pela
+            Perferro. Campos livres e opcionais, sem máscara — o vendedor cola o
+            número do jeito que está no WhatsApp. Vazios = o PDF não monta bloco
+            de contato nenhum.
+          */}
+          <Card className="bg-[#121926] border-slate-800 p-3 space-y-2">
+            <h2 className="text-xs font-bold text-white flex items-center gap-1.5">
+              <Phone className="w-3.5 h-3.5 text-slate-500" />
+              Contato do cliente
+              <span className="text-[9px] text-slate-500 font-normal">· opcional</span>
+            </h2>
+            <div className="space-y-1">
+              <Label className="text-[10px] text-slate-400">Nome de quem atende</Label>
+              <Input
+                value={contatoNome}
+                onChange={(e) => setContatoNome(e.target.value)}
+                placeholder="Ex.: João, gerente da loja"
+                maxLength={120}
+                className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-[10px] text-slate-400">Telefone / celular</Label>
+              <Input
+                value={contatoTelefone}
+                onChange={(e) => setContatoTelefone(e.target.value)}
+                placeholder="Ex.: (11) 91234-5678"
+                inputMode="tel"
+                maxLength={40}
+                className="bg-slate-900 border-slate-700 text-xs text-white h-8"
+              />
+            </div>
+            <p className="text-[10px] text-slate-500">
+              Em branco, o orçamento sai sem esta informação.
+            </p>
           </Card>
 
           <Card className="bg-[#121926] border-slate-800 p-3 space-y-2">

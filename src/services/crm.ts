@@ -131,6 +131,13 @@ export interface Negociacao {
   /** Revendedor/parceiro que trouxe o negócio (07/12/2026). */
   revendedor_id: string
   revendedor: string
+  /**
+   * Data em que o ORÇAMENTO foi gerado (15/12/2026).
+   *
+   * Vem do orçamento da negociação, não dela própria: o cartão do funil conta
+   * os dias a partir daqui. Vazio quando a negociação ainda não tem orçamento.
+   */
+  proposta_criada_em?: string
   criado_por_nome: string
   created: string
   updated: string
@@ -172,6 +179,12 @@ export interface DadosOrcamento {
     email: string
   }
   revendedor: Revendedor | null
+  /**
+   * Contato da PESSOA com quem este orçamento foi combinado (15/12/2026).
+   * Diferente do contato do cliente: o mesmo cliente trata cada negócio com
+   * uma pessoa. Vazio = o PDF não mostra bloco de contato.
+   */
+  contato?: { nome: string; telefone: string }
   representante: { nome: string; telefone: string; email: string }
   /**
    * Emitente do documento — dados da Perferro (coleção `empresa`).
@@ -436,6 +449,18 @@ export const crmService = {
     representante_nome?: string
     representante_telefone?: string
     representante_email?: string
+    /**
+     * CONTATO DO CLIENTE NESTE ORÇAMENTO (dono, 15/12/2026).
+     *
+     * Nome e telefone de quem atende do lado do cliente — muitas vezes não é o
+     * dono do estabelecimento. Fica no ORÇAMENTO, não no cadastro do cliente:
+     * o mesmo cliente pode tratar cada negócio com uma pessoa diferente, e o
+     * cadastro é do cliente, não do negócio.
+     *
+     * Opcional: vazio = o PDF não mostra bloco de contato nenhum.
+     */
+    contato_nome?: string
+    contato_telefone?: string
   }): Promise<{
     ok: boolean
     erro?: string

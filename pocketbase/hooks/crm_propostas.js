@@ -391,6 +391,16 @@ routerAdd(
         total: total,
       },
       cliente: cliente,
+      /**
+       * CONTATO DA PESSOA NESTE ORÇAMENTO (dono, 15/12/2026).
+       *
+       * Vai para o PDF só quando preenchido. Vazio = o documento sai como
+       * sempre saiu, sem bloco de contato nenhum.
+       */
+      contato: {
+        nome: prop.getString('contato_nome'),
+        telefone: prop.getString('contato_telefone'),
+      },
       revendedor: revendedor,
       representante: representante,
       // Dados da Perferro para o cabeçalho do PDF (coleção `empresa`).
@@ -771,6 +781,24 @@ routerAdd(
       prop.set('representante_telefone', String(body.representante_telefone))
     }
     if (body.representante_email) prop.set('representante_email', String(body.representante_email))
+    // CONTATO DA PESSOA NESTE ORÇAMENTO (dono, 15/12/2026).
+    //
+    // Opcional e independente do contato da negociação: é quem atende do lado
+    // do cliente PARA ESTE documento. Vazio limpa o campo, porque o vendedor
+    // pode ter apagado ao reabrir — e orçamento sem contato não mostra bloco
+    // nenhum no PDF, que é a regra pedida.
+    prop.set(
+      'contato_nome',
+      String(body.contato_nome || '')
+        .trim()
+        .slice(0, 120),
+    )
+    prop.set(
+      'contato_telefone',
+      String(body.contato_telefone || '')
+        .trim()
+        .slice(0, 40),
+    )
     // Revendedor é OPCIONAL: vazio significa orçamento interno, e nesse caso o
     // campo é LIMPO (não herda o do rascunho anterior).
     prop.set('revendedor_id', revendedorPedido)

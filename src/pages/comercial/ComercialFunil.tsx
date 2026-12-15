@@ -31,6 +31,7 @@ import {
   FileText,
   FileSpreadsheet,
   Handshake,
+  Phone,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import pb from '@/lib/pocketbase/client'
@@ -122,7 +123,6 @@ function diasParado(iso: string): number {
   if (isNaN(d.getTime())) return 0
   return Math.floor((Date.now() - d.getTime()) / 86400000)
 }
-
 function moeda(v: number): string {
   return (v || 0).toLocaleString('pt-BR', {
     style: 'currency',
@@ -768,8 +768,28 @@ function CartaoNegociacao({
   onArrastarInicio?: (ev: React.DragEvent) => void
   onArrastarFim?: () => void
 }) {
-  const dias = diasParado(neg.ultima_interacao || neg.updated)
-  const esfriando = etapa.dias_alerta > 0 && dias >= etapa.dias_alerta && neg.status === 'aberta'
+  /**
+   * DIAS DESDE QUE O ORÇAMENTO FOI GERADO (dono, 15/12/2026).
+   *
+   * O QUE EXISTIA: o cartão mostrava "12 dias sem contato" quando passava do
+   * `dias_alerta` da etapa. Duas coisas estavam erradas:
+   *   1. O número era fixo da etapa (12), não a idade real do orçamento — o
+   *      cartão dizia "12 dias" no 13º, no 40º, sempre 12.
+   *   2. Só APARECIA depois do limite. Antes disso o vendedor não tinha pista
+   *      nenhuma de há quanto tempo o orçamento estava parado.
+   *
+   * AGORA: conta os dias desde a CRIAÇÃO do orçamento, aparece sempre, e a cor
+   * muda por tempo:
+   *   - até 30 dias: âmbar (atenção)
+   *   - 31 dias ou mais: vermelho (esfriou — ligar hoje)
+   *
+   * O que conta é a data do ORÇAMENTO (`proposta_criada_em`), não a última
+   * interação: o dono quer saber a idade do documento na mão do cliente.
+   * Enquanto a rota não devolve essa data, cai para a última interação — que é
+   * o mais próximo que existe hoje.
+   */
+  const dias = diasParado(neg.proposta_criada_em || neg.ultima_interacao || neg.updated)
+  const diasVermelho = dias >= 31
   const c = cor(etapa.cor)
 
   return (
@@ -780,7 +800,7 @@ function CartaoNegociacao({
       onDragStart={onArrastarInicio}
       onDragEnd={onArrastarFim}
       className={`rounded-lg border bg-slate-900/70 p-2 space-y-1.5 ${
-        esfriando ? 'border-amber-600/50' : 'border-slate-800'
+        diasVermelho && neg.status === 'aberta' ? 'border-rose-600/60' : 'border-slate-800'
       } ${arrastando ? 'opacity-40' : ''} ${
         onArrastarInicio ? 'cursor-grab active:cursor-grabbing' : ''
       }`}
@@ -800,6 +820,25 @@ function CartaoNegociacao({
           {neg.titulo}
         </div>
         <div className="text-[10px] text-slate-400 truncate">{neg.cliente || 'sem cliente'}</div>
+        {/*
+          CONTATO DO ORÇAMENTO (dono, 15/12/2026).
+
+          Aparece só quando foi PREENCHIDO no orçamento — a regra do dono vale
+          aqui também: sem dado, nada é mostrado. É o nome e o telefone de quem
+          atende do lado do cliente, que muitas vezes não é o dono do
+          estabelecimento. Serve para o vendedor ligar sem abrir o documento.
+        */}
+        {neg.contato_nome || neg.contato_telefone ? (
+          <div
+            className="text-[9px] text-sky-300/90 flex items-center gap-1 truncate"
+            title={[neg.contato_nome, neg.contato_telefone].filter(Boolean).join(' · ') || ''}
+          >
+            <Phone className="w-2.5 h-2.5 shrink-0" />
+            <span className="truncate">
+              {[neg.contato_nome, neg.contato_telefone].filter(Boolean).join(' · ')}
+            </span>
+          </div>
+        ) : null}
         {/*
           LINHA DO PARCEIRO E DO RESPONSÁVEL (pedido do dono, 07/12/2026).
 
@@ -840,10 +879,26 @@ function CartaoNegociacao({
             )}
           </div>
         </div>
-        {esfriando && (
-          <div className="text-[9px] text-amber-300 flex items-center gap-1 pt-0.5">
+        {/*
+          CONTADOR DE DIAS — SEMPRE VISÍVEL (ver `dias` acima).
+          Âmbar até 30 dias, vermelho a partir de 31. Só cartão ABERTO conta:
+          ganho ou perdido já saiu do trabalho do vendedor, e um alerta ali é
+          ruído.
+        */}
+        {dias > 0 && neg.status === 'aberta' && (
+          <div
+            className={`text-[9px] flex items-center gap-1 pt-0.5 ${
+              diasVermelho ? 'text-rose-300 font-semibold' : 'text-amber-300'
+            }`}
+            title={
+              'Orçamento gerado há ' +
+              dias +
+              (dias === 1 ? ' dia' : ' dias') +
+              (diasVermelho ? ' — mais de 30 dias: ligar hoje.' : '.')
+            }
+          >
             <Clock className="w-2.5 h-2.5" />
-            {dias} dias sem contato
+            {dias} {dias === 1 ? 'dia' : 'dias'} desde o orçamento
           </div>
         )}
       </button>

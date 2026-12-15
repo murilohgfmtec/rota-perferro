@@ -203,6 +203,51 @@ routerAdd(
       if (idsFaltando.length) resolver('crm_revendedores', idsFaltando, revendedores, 'nome')
     }
 
+    /**
+     * DATA DO ORÇAMENTO E CONTATO — PARA O CARTÃO DO FUNIL (dono, 15/12/2026).
+     *
+     * O dono pediu que o cartão mostre "quantos dias passados depois de gerado
+     * o orçamento". A data do orçamento mora em `crm_propostas`, não na
+     * negociação (a negociação pode existir semanas antes de haver orçamento).
+     * Sem trazer de cá, o cartão só teria a última interação — e um negócio de
+     * 40 dias com interação de ontem apareceria como "1 dia".
+     *
+     * Aproveito a mesma leitura para o CONTATO (item 4 do pedido): o telefone
+     * digitado no orçamento aparece no cartão sem abrir nada.
+     *
+     * Custou uma consulta extra para o quadro inteiro, não uma por cartão — o
+     * funil é a tela mais aberta do dia e não pode ficar lenta.
+     */
+    const orcamentoDaNeg = {}
+    try {
+      const todosIds = []
+      for (let i = 0; i < regs.length; i++) todosIds.push(regs[i].id)
+      const filtroOrc = todosIds
+        .map(function (_, i) {
+          return 'negociacao_id = {:o' + i + '}'
+        })
+        .join(' || ')
+      const paramsOrc = {}
+      for (let i = 0; i < todosIds.length; i++) paramsOrc['o' + i] = todosIds[i]
+      const propostas = $app.findRecordsByFilter('crm_propostas', filtroOrc, '', 1000, 0, paramsOrc)
+      for (let i = 0; i < propostas.length; i++) {
+        const pr = propostas[i]
+        const negId = pr.getString('negociacao_id')
+        if (!negId) continue
+        // Vale o orçamento mais novo: `versao` maior (o JSVM recusa -created).
+        const versao = Number(pr.get('versao')) || 0
+        const atual = orcamentoDaNeg[negId]
+        if (!atual || versao >= atual.versao) {
+          orcamentoDaNeg[negId] = {
+            versao: versao,
+            criado_em: pr.getString('criado_em'),
+            contato_nome: pr.getString('contato_nome'),
+            contato_telefone: pr.getString('contato_telefone'),
+          }
+        }
+      }
+    } catch (_) {}
+
     const lista = []
     for (let i = 0; i < regs.length; i++) {
       const r = regs[i]
@@ -241,6 +286,14 @@ routerAdd(
           (revDoOrcamento[r.id] ? revendedores[revDoOrcamento[r.id].id] || '' : ''),
         /** true quando o nome veio do orçamento, não da negociação. */
         revendedor_do_orcamento: !r.getString('revendedor_id') && !!revDoOrcamento[r.id],
+        // Data de criação do orçamento e contato digitado nele (15/12/2026).
+        proposta_criada_em: orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].criado_em : '',
+        contato_nome:
+          r.getString('contato_nome') ||
+          (orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].contato_nome : ''),
+        contato_telefone:
+          r.getString('contato_telefone') ||
+          (orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].contato_telefone : ''),
         criado_por_nome: r.getString('criado_por_nome'),
         created: r.getString('created'),
         updated: r.getString('updated'),
