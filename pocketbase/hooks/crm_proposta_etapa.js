@@ -17,100 +17,102 @@
  * prompt ele esquece em conversa longa; o banco não esquece.
  *
  * SO AVANÇA, NUNCA RETROCEDE: se a negociação já passou de "Orçamento enviado"
- * (está em "Venda Realizada", por exemplo), ela NÃO é trazida de volta. Se
- * estiver em "Perdido", também não é mexida. Mesma regra de
- * `hooks/crm_fluxo.js`, que faz isso quando a tela usa a rota.
+ * (está em "Venda Realizada", por exemplo), não é trazida de volta. Se estiver
+ * em "Perdido", também não é mexida. Mesma regra de `hooks/crm_fluxo.js`.
  *
- * Cria também o registro em `crm_interacoes`, como a rota faz: o histórico é o
- * que conta a história da venda depois.
- *
- * ARMADILHAS DO JSVM: lógica inline; `-id` como sort; sem laço de espera;
- * `e.next()` SEMPRE.
+ * ARMADILHA QUE ME CUSTOU UMA VERSÃO (0.0.489 foi publicada sem efeito):
+ *   eu usei `return` dentro do `try` nos caminhos de saída, e o `e.next()` só
+ *   existia na última linha. O log acusou exatamente isso:
+ *   "hook handler can finish without calling e.next(): crm_proposta_etapa
+ *    (onRecordAfterCreateSuccess, line 35, 41, 43, 71, 72, 74)". Resultado: o
+ *   hook rodava, NÃO movia a etapa e não reclamava. Agora TODO caminho de saída
+ *   passa por `finally { e.next() }` — o padrão que o próprio guia recomenda.
  */
 
 onRecordAfterCreateSuccess((e) => {
   try {
     const prop = e.record
     const negociacaoId = prop.getString('negociacao_id')
-    if (!negociacaoId) return
-
-    let neg = null
-    try {
-      neg = $app.findRecordById('crm_negociacoes', negociacaoId)
-    } catch (_) {
-      return
-    }
-    if (!neg) return
-
-    // Onde a negociação está agora.
-    let ordemAtual = 999
-    let ganha = false
-    let perdida = false
-    if (neg.getString('etapa_id')) {
+    if (negociacaoId) {
+      let neg = null
       try {
-        const at = $app.findRecordById('crm_etapas', neg.getString('etapa_id'))
-        ordemAtual = Number(at.get('ordem') || 999)
-        ganha = at.getBool('eh_ganho')
-        perdida = at.getBool('eh_perdido')
-      } catch (_) {}
-    }
+        neg = $app.findRecordById('crm_negociacoes', negociacaoId)
+      } catch (_) {
+        neg = null
+      }
 
-    // Etapa de destino: a ativa que se chama "Orçamento enviado".
-    let destino = null
-    try {
-      const achadas = $app.findRecordsByFilter('crm_etapas', 'ativo = true', 'ordem', 100, 0)
-      for (let i = 0; i < achadas.length; i++) {
-        const nome = achadas[i].getString('nome').toLowerCase()
-        if (nome.indexOf('orçamento enviado') === 0 || nome.indexOf('orcamento enviado') === 0) {
-          destino = achadas[i]
-          break
+      if (neg) {
+        // Onde a negociação está agora.
+        let ordemAtual = 999
+        let ganha = false
+        let perdida = false
+        if (neg.getString('etapa_id')) {
+          try {
+            const at = $app.findRecordById('crm_etapas', neg.getString('etapa_id'))
+            ordemAtual = Number(at.get('ordem') || 999)
+            ganha = at.getBool('eh_ganho')
+            perdida = at.getBool('eh_perdido')
+          } catch (_) {}
+        }
+
+        // Destino: a etapa ATIVA chamada "Orçamento enviado".
+        let destino = null
+        try {
+          const achadas = $app.findRecordsByFilter('crm_etapas', 'ativo = true', 'ordem', 100, 0)
+          for (let i = 0; i < achadas.length; i++) {
+            const nome = achadas[i].getString('nome').toLowerCase()
+            if (
+              nome.indexOf('orçamento enviado') === 0 ||
+              nome.indexOf('orcamento enviado') === 0
+            ) {
+              destino = achadas[i]
+              break
+            }
+          }
+        } catch (_) {}
+
+        const podeMover =
+          !!destino && !ganha && !perdida && ordemAtual > Number(destino.get('ordem') || 0)
+
+        if (podeMover) {
+          neg.set('etapa_id', destino.id)
+          neg.set('proposta_id', prop.id)
+          const numero = prop.getString('numero')
+          if (numero) neg.set('proposta_numero', numero)
+          $app.save(neg)
+
+          // Histórico da movimentação — é o que conta a história da venda.
+          try {
+            const colI = $app.findCollectionByNameOrId('crm_interacoes')
+            const inter = new Record(colI)
+            inter.set('negociacao_id', neg.id)
+            inter.set('tipo', 'etapa')
+            inter.set(
+              'texto',
+              'Orçamento ' +
+                (numero || '') +
+                ' criado — etapa movida automaticamente para ' +
+                destino.getString('nome') +
+                '.',
+            )
+            inter.set('quando', new Date().toISOString())
+            $app.save(inter)
+          } catch (_) {}
+
+          $app
+            .logger()
+            .info(
+              'proposta criada: negociacao movida para ' + destino.getString('nome'),
+              'negociacao',
+              neg.id,
+            )
         }
       }
-    } catch (_) {}
-
-    if (!destino) return
-    if (ganha || perdida) return
-    // Só AVANÇA: já está na etapa de destino ou passou dela? não mexe.
-    if (ordemAtual <= Number(destino.get('ordem') || 0)) return
-
-    neg.set('etapa_id', destino.id)
-    neg.set('proposta_id', prop.id)
-    const numero = prop.getString('numero')
-    if (numero) neg.set('proposta_numero', numero)
-    $app.save(neg)
-
-    // Histórico da movimentação.
-    try {
-      const colI = $app.findCollectionByNameOrId('crm_interacoes')
-      const inter = new Record(colI)
-      inter.set('negociacao_id', neg.id)
-      inter.set('tipo', 'etapa')
-      inter.set(
-        'texto',
-        'Orçamento ' +
-          (numero || '') +
-          ' criado — etapa movida automaticamente para ' +
-          destino.getString('nome') +
-          '.',
-      )
-      inter.set('quando', new Date().toISOString())
-      if (e.auth && e.auth.id) {
-        inter.set('autor_id', e.auth.id)
-        const nomeAutor = e.auth.getString('name') || e.auth.email() || ''
-        if (nomeAutor) inter.set('autor_nome', nomeAutor)
-      }
-      $app.save(inter)
-    } catch (_) {}
-
-    $app
-      .logger()
-      .info(
-        'saneia proposta: negociacao movida para ' + destino.getString('nome'),
-        'negociacao',
-        neg.id,
-      )
+    }
   } catch (err) {
-    $app.logger().warn('saneia proposta (etapa) falhou', 'erro', String(err))
+    $app.logger().warn('hook crm_proposta_etapa falhou', 'erro', String(err))
+  } finally {
+    // TODO caminho de saída passa por aqui. Sem isso o hook volta em silêncio.
+    e.next()
   }
-  e.next()
 }, 'crm_propostas')
