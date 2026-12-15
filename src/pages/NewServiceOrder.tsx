@@ -787,20 +787,11 @@ export default function NewServiceOrder() {
                     </option>
                   ))}
                 </select>
-              ) : technicians.length > 0 ? (
-                <select
-                  value={technicianId}
-                  onChange={(e) => setTechnicianId(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
-                >
-                  <option value="">Não atribuído</option>
-                  {technicians.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name} {t.vehicle ? `(${t.vehicle})` : ''}
-                    </option>
-                  ))}
-                </select>
               ) : (
+                <div className="flex items-center h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 text-xs text-slate-300 opacity-90">
+                  <span className="truncate">{user?.name || 'Técnico logado'}</span>
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">
