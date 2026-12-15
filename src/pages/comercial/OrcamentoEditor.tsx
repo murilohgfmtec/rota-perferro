@@ -1293,35 +1293,19 @@ export default function OrcamentoEditor() {
               <Building2 className="w-3.5 h-3.5 text-slate-500" />
               Quem emite
             </h2>
-            {/* Código do orçamento: DIGITADO pelo vendedor, no padrão que a
-                empresa usa. Vazio = o sistema gera um. Mesmo comportamento do
-                número da OS. */}
-            <div className="space-y-1">
-              <div className="flex items-center justify-between">
-                <Label className="text-[10px] text-slate-400">Código do orçamento</Label>
-                <span className="text-[9px] text-slate-500">vazio = gera automático</span>
-              </div>
-              <Input
-                value={numero}
-                onChange={(e) => {
-                  setNumero(e.target.value)
-                  setErroNumero('')
-                }}
-                placeholder={proposta?.numero || 'Ex.: ORC-2026-1234'}
-                className={`bg-slate-900 border-slate-700 text-xs text-white h-8 font-mono ${
-                  erroNumero ? 'border-rose-600' : ''
-                }`}
-              />
-              {erroNumero && (
-                <p className="text-[9px] text-rose-300 flex items-start gap-1">
-                  <AlertTriangle className="w-2.5 h-2.5 shrink-0 mt-0.5" />
-                  {erroNumero}
-                </p>
-              )}
-              {proposta?.numero && !numero && (
-                <p className="text-[9px] text-slate-500 font-mono">{proposta.numero}</p>
-              )}
-            </div>
+            {/*
+              CÓDIGO DO ORÇAMENTO — FORA DO FORMULÁRIO (dono, 15/12/2026).
+              "Retire o código do orçamento."
+
+              O campo de digitar saiu: o código era fonte de erro (número
+              repetido, padrão esquecido) sem resolver nada que o vendedor
+              precisasse — o servidor sempre gerou um quando o campo vinha
+              vazio. O número CONTINUA existindo no registro e aparece aqui
+              como referência, para o vendedor citar ao cliente.
+            */}
+            {proposta?.numero && (
+              <p className="text-[10px] text-slate-500 font-mono">Código: {proposta.numero}</p>
+            )}
 
             <div className="space-y-1">
               <Label className="text-[10px] text-slate-400">Revendedor (opcional)</Label>

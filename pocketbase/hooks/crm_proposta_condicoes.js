@@ -11,29 +11,24 @@
  * corrido."
  *
  * VALE PARA TODOS que criam orcamento no Rota: a tela e os assistentes Tina,
- * VALDECIR, VALDECIR ORÇAMENTOS e Vendas.
+ * VALDECIR, VALDECIR ORÇAMENTOS e Vendas. Ficou no SERVIDOR de proposito: as
+ * ferramentas dos assistentes gravam direto na colecao, e ensinar cada bot no
+ * prompt faria a regra valer so para quem foi ensinado.
  *
- * POR QUE NO SERVIDOR E NAO NO PROMPT: as ferramentas dos assistentes gravam
- * DIRETO na colecao, e cada bot novo teria de ser ensinado de novo. No hook a
- * regra vale para todos, inclusive para quem for criado depois.
- *
- * O QUE NAO FAZ: nao troca a forma de pagamento (e decisao comercial), nao
- * inventa juro, nao mexe em condicao que ja tem valor, e nao apaga texto do
+ * O QUE NAO FAZ: nao troca forma de pagamento (e decisao comercial), nao
+ * inventa juro, nao mexe em condicao que ja tem valor e nao apaga texto do
  * vendedor. So acrescenta o que falta.
  *
- * ARMADILHAS DO JSVM: cada callback roda em pool proprio e NAO ve funcao
- * declarada no topo do arquivo ("Hook scoping error"). Por isso os helpers sao
- * `const` DENTRO de cada callback — repetidos de proposito.
+ * ARMADILHA DO JSVM: callback nao enxerga funcao declarada no topo do arquivo
+ * ("Hook scoping error"). Por isso os helpers sao `const` DENTRO de cada
+ * callback, repetidos de proposito.
  */
 
 onRecordCreateRequest((e) => {
   try {
     const rec = e.record
 
-    // ---------- helper inline: frase por frase sem quebrar decimal ----------
-    // Numero com centavos ("R$ 1.200,00") nao pode virar topico solto. A
-    // quebra so acontece em ponto seguido de espaco e MAIUSCULA — fim de
-    // frase de verdade.
+    // ---- helper: frase por frase, sem quebrar "R$ 1.200,00" ----
     const _frases = function (texto) {
       const saida = []
       let ini = 0
@@ -64,8 +59,7 @@ onRecordCreateRequest((e) => {
       return limpa
     }
 
-    // ---------- helper inline: observacoes em topicos ----------
-    // Um topico por linha. Texto que JA esta em topico fica intacto.
+    // ---- helper: observacoes em topicos (regra 2 do dono) ----
     const _topicos = function (texto) {
       const paragrafos = texto.split(/\n+/)
       const bons = []
@@ -82,7 +76,6 @@ onRecordCreateRequest((e) => {
         if (_frases(p).length >= 2) precisa = true
       }
       if (!precisa) return texto
-
       const saida = []
       for (let i = 0; i < bons.length; i++) {
         const p = bons[i]
@@ -108,7 +101,7 @@ onRecordCreateRequest((e) => {
       return saida.join('\n')
     }
 
-    // ---------- helper inline: real brasileiro sem toLocaleString ----------
+    // ---- helper: real brasileiro (o JSVM pode nao ter toLocaleString) ----
     const _brl = function (v) {
       const n = Math.round((Number(v) || 0) * 100) / 100
       const s = n.toFixed(2)
@@ -128,27 +121,48 @@ onRecordCreateRequest((e) => {
       return 'R$ ' + saida + ',' + cents
     }
 
-    // ---------- REGRA 1: condicao de pagamento COM VALORES ----------
+    // ---- TOTAL: do campo e, se vier vazio, somado dos itens ----
+    // Medido em 15/12/2026: criando pela COLECAO (caminho do assistente) o
+    // cliente nao manda `valor_total` — quem somava era a rota. Sem isto a
+    // regra de "por os valores na condicao" nao disparava.
+    let total = Number(rec.get('valor_total') || 0)
+    if (!total) {
+      try {
+        const bruto = rec.getString('itens')
+        if (bruto) {
+          const lista = JSON.parse(bruto)
+          if (lista && lista.length) {
+            for (let i = 0; i < lista.length; i++) {
+              const it = lista[i] || {}
+              total += Number(it.quantidade || 1) * Number(it.valor_unitario || 0)
+            }
+            total = Math.round(total * 100) / 100
+          }
+        }
+      } catch (_) {}
+    }
+
+    // ---- REGRA 1: condicao de pagamento COM OS VALORES ----
     //
-    // So completa quando a condicao cita o parcelamento padrao SEM valor. E o
+    // So completa quando a condicao cita o parcelamento padrao SEM valor: e o
     // caso do agente que escreve "30% na entrada, 5x sem juros no boleto" e o
-    // cliente recebe boleto sem saber quanto e.
-    const total = Number(rec.get('valor_total') || 0)
-    let cond = rec.getString('condicoes') || ''
+    // cliente recebe boleto sem saber quanto e. Condicao que ja tem valor, ou
+    // que tem outra forma de pagamento, NAO e tocada.
+    const cond = rec.getString('condicoes') || ''
     if (cond && total > 0) {
       const normal = cond
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
       const temValor = normal.indexOf('r$') >= 0 || /[0-9],[0-9]{2}/.test(normal)
-      const ehPadrao =
-        !temValor &&
-        (normal.indexOf('entrada') >= 0 || normal.indexOf('30%') >= 0) &&
-        (normal.indexOf('5x') >= 0 || normal.indexOf('5 parcelas') >= 0)
+      const temEntrada = normal.indexOf('entrada') >= 0 || normal.indexOf('30%') >= 0
+      const temCinco = normal.indexOf('5x') >= 0 || normal.indexOf('5 parcelas') >= 0
+      const ehPadrao = !temValor && temEntrada && temCinco
       if (ehPadrao) {
         const entrada = Math.round(total * 0.3 * 100) / 100
         const restante = Math.round((total - entrada) * 100) / 100
         const parcela = Math.floor((restante / 5) * 100) / 100
+        // A ultima absorve os centavos, para a soma fechar exatamente.
         const ultima = Math.round((restante - parcela * 4) * 100) / 100
         rec.set(
           'condicoes',
@@ -165,14 +179,24 @@ onRecordCreateRequest((e) => {
             _brl(total) +
             '.',
         )
+      } else if (!temValor && (normal.indexOf('parcela') >= 0 || normal.indexOf('cartao') >= 0)) {
+        // Parcelamento sem valor que nao e o padrao (ex.: "12x no cartao").
+        // Nao invento forma de pagamento nem juro — registro para conferir.
+        $app
+          .logger()
+          .warn(
+            'orcamento com parcelamento e sem valores — conferir a mao',
+            'proposta',
+            rec.id,
+            'condicoes',
+            cond.slice(0, 140),
+          )
       }
     }
 
-    // ---------- REGRA 2: observacoes em TOPICOS ----------
+    // ---- REGRA 2: observacoes em TOPICOS ----
     const obs = rec.getString('observacoes') || ''
-    if (obs.trim()) {
-      rec.set('observacoes', _topicos(obs))
-    }
+    if (obs.trim()) rec.set('observacoes', _topicos(obs))
   } catch (err) {
     $app.logger().warn('condicoes/topicos (create) falhou', 'erro', String(err))
   }
@@ -180,7 +204,8 @@ onRecordCreateRequest((e) => {
 }, 'crm_propostas')
 
 // A MESMA REGRA NA EDICAO: o assistente reescreve o campo inteiro ao alterar o
-// orcamento, e uma observacao corrida pode voltar por ai.
+// orcamento, e uma observacao corrida (ou uma condicao sem valores) pode voltar
+// por ai.
 onRecordUpdateRequest((e) => {
   try {
     const rec = e.record
@@ -231,7 +256,6 @@ onRecordUpdateRequest((e) => {
         if (_frases(p).length >= 2) precisa = true
       }
       if (!precisa) return texto
-
       const saida = []
       for (let i = 0; i < bons.length; i++) {
         const p = bons[i]
@@ -276,7 +300,23 @@ onRecordUpdateRequest((e) => {
       return 'R$ ' + saida + ',' + cents
     }
 
-    const total = Number(rec.get('valor_total') || 0)
+    let total = Number(rec.get('valor_total') || 0)
+    if (!total) {
+      try {
+        const bruto = rec.getString('itens')
+        if (bruto) {
+          const lista = JSON.parse(bruto)
+          if (lista && lista.length) {
+            for (let i = 0; i < lista.length; i++) {
+              const it = lista[i] || {}
+              total += Number(it.quantidade || 1) * Number(it.valor_unitario || 0)
+            }
+            total = Math.round(total * 100) / 100
+          }
+        }
+      } catch (_) {}
+    }
+
     const cond = rec.getString('condicoes') || ''
     if (cond && total > 0) {
       const normal = cond
@@ -284,10 +324,9 @@ onRecordUpdateRequest((e) => {
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
       const temValor = normal.indexOf('r$') >= 0 || /[0-9],[0-9]{2}/.test(normal)
-      const ehPadrao =
-        !temValor &&
-        (normal.indexOf('entrada') >= 0 || normal.indexOf('30%') >= 0) &&
-        (normal.indexOf('5x') >= 0 || normal.indexOf('5 parcelas') >= 0)
+      const temEntrada = normal.indexOf('entrada') >= 0 || normal.indexOf('30%') >= 0
+      const temCinco = normal.indexOf('5x') >= 0 || normal.indexOf('5 parcelas') >= 0
+      const ehPadrao = !temValor && temEntrada && temCinco
       if (ehPadrao) {
         const entrada = Math.round(total * 0.3 * 100) / 100
         const restante = Math.round((total - entrada) * 100) / 100
@@ -312,9 +351,7 @@ onRecordUpdateRequest((e) => {
     }
 
     const obs = rec.getString('observacoes') || ''
-    if (obs.trim()) {
-      rec.set('observacoes', _topicos(obs))
-    }
+    if (obs.trim()) rec.set('observacoes', _topicos(obs))
   } catch (err) {
     $app.logger().warn('condicoes/topicos (update) falhou', 'erro', String(err))
   }
