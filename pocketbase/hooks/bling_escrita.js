@@ -345,8 +345,45 @@ routerAdd(
       const it = itens[i] || {}
       const qtd = Number(it.quantidade || 0)
       const valor = Number(it.valor || 0)
-      if (!it.produto_id) {
-        return e.json(400, { error: 'Cada item precisa de produto_id (id do produto no Bling).' })
+      // PRODUTO POR CODIGO (15/12/2026): quem monta o pedido conhece o codigo
+      // comercial ("CP840"), nao o id numerico interno do ERP. Sem resolver o
+      // codigo, todo pedido dependeria de uma consulta manual antes.
+      let idProduto = Number(it.produto_id || 0)
+      let nomeProduto = ''
+      const codigoItem = String(it.produto_codigo || it.codigo || '').trim()
+      if (!idProduto && codigoItem) {
+        try {
+          const rp = $http.send({
+            url: BASE_BLING + '/produtos?codigo=' + encodeURIComponent(codigoItem) + '&limite=5',
+            method: 'GET',
+            headers: cab,
+            timeout: 25,
+          })
+          if (rp.statusCode === 401) {
+            return e.json(401, { error: 'Bling recusou o token (401). Reautorize o Bling.' })
+          }
+          const arr = rp.json && Array.isArray(rp.json.data) ? rp.json.data : []
+          for (let k = 0; k < arr.length; k++) {
+            if (String(arr[k].codigo) === codigoItem && arr[k].id) {
+              idProduto = Number(arr[k].id)
+              nomeProduto = String(arr[k].nome || '')
+              break
+            }
+          }
+        } catch (_) {}
+        if (!idProduto) {
+          return e.json(400, {
+            error:
+              'Produto ' +
+              codigoItem +
+              ' nao encontrado no Bling. Confira o codigo: o item do pedido precisa de um produto que exista la.',
+          })
+        }
+      }
+      if (!idProduto) {
+        return e.json(400, {
+          error: 'Cada item precisa de produto_id (id do Bling) ou produto_codigo (ex.: CP840).',
+        })
       }
       if (!(qtd > 0)) {
         return e.json(400, {
@@ -357,10 +394,12 @@ routerAdd(
         return e.json(400, { error: 'Valor não pode ser negativo (item ' + (i + 1) + ').' })
       }
       itensFinal.push({
-        produto: { id: Number(it.produto_id) },
+        produto: { id: idProduto },
         quantidade: qtd,
         valor: valor,
-        descricao: String(it.descricao || ''),
+        // Descricao vazia vira problema na hora de faturar: cai no nome do
+        // produto quando o chamador nao manda a sua.
+        descricao: String(it.descricao || nomeProduto || ''),
         unidade: String(it.unidade || 'UN'),
       })
     }
@@ -1805,6 +1844,270 @@ routerAdd(
       })
       return e.json(500, { error: 'Falha ao falar com o Bling: ' + String(erro) })
     }
+  },
+  $apis.requireAuth(),
+)
+
+// ---------------------------------------------------------------------------
+// 10) CRIAR CONTATO (CLIENTE) NO BLING
+// ---------------------------------------------------------------------------
+/**
+ * POST /backend/v1/bling/contato
+ *
+ * POR QUE EXISTE (15/12/2026): a escrita no Bling sabia criar PEDIDO e ORDEM DE
+ * PRODUCAO, mas nao CONTATO. Quem tem cliente novo em maos — o vendedor com o
+ * CNPJ da RCA INDUSTRIA DE CONFECOES — nao tinha por onde cadastrar, e o pedido
+ * exige contato existente. Faltava a primeira metade do caminho.
+ *
+ * REGRA QUE MANDA AQUI: nao duplicar contato. Antes de criar, procura no Bling
+ * AO VIVO pelo documento (o cache pode estar velho). Achou? Devolve 409 com o
+ * que ja existe e NAO cria. Contato duplicado no ERP e sujeira permanente (ja
+ * aconteceu neste projeto: dois registros com 6 segundos de diferenca).
+ *
+ * TRAVAS, as mesmas das outras escritas:
+ *   1) so admin — contato no ERP mexe em nota fiscal e financeiro;
+ *   2) simulacao por padrao: sem `confirmar: true` devolve o corpo que seria
+ *      enviado e nada e criado;
+ *   3) fica registrado em bling_escritas (tipo 'contato').
+ *
+ * Corpo:
+ *   {
+ *     nome, documento, tipo: "J"|"F", confirmar,
+ *     fantasia, email, telefone, celular, ie, indicador_ie (1|2|9),
+ *     endereco: { endereco, numero, complemento, bairro, municipio, uf, cep }
+ *   }
+ */
+routerAdd(
+  'POST',
+  '/backend/v1/bling/contato',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador cria contato no Bling.')
+    }
+    const BASE_BLING = 'https://api.bling.com.br/Api/v3'
+
+    const chaveCripto = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    } catch (_) {}
+
+    let accessToken = ''
+    if (cfg && segredo) {
+      try {
+        const bruto = cfg.getString('access_token_cifrado') || ''
+        if (bruto) accessToken = $security.decrypt(bruto, chaveCripto)
+      } catch (_) {}
+    }
+    if (!accessToken) accessToken = $secrets.get('BLING_ACCESS_TOKEN') || ''
+
+    const registrar = function (dados) {
+      try {
+        const col = $app.findCollectionByNameOrId('bling_escritas')
+        const reg = new Record(col)
+        reg.set('tipo', dados.tipo || 'contato')
+        reg.set('referencia', String(dados.referencia || '').slice(0, 120))
+        reg.set('status', dados.status || 'erro')
+        reg.set('bling_id', String(dados.bling_id || ''))
+        reg.set('bling_numero', '')
+        reg.set('bling_situacao', '')
+        reg.set('erro', String(dados.erro || '').slice(0, 1000))
+        reg.set('criado_em', new Date().toISOString())
+        reg.set('usuario_id', e.auth.id)
+        reg.set('usuario_nome', e.auth.getString('name') || '')
+        reg.set('confirmado_pelo_usuario', !!dados.confirmado)
+        try {
+          reg.set('payload', dados.payload || {})
+        } catch (_) {}
+        try {
+          reg.set('resposta', dados.resposta || {})
+        } catch (_) {}
+        $app.save(reg)
+      } catch (erro) {
+        $app.logger().error('bling contato: falha ao registrar', 'erro', String(erro))
+      }
+    }
+
+    const body = e.requestInfo().body || {}
+    const nome = String(body.nome || '').trim()
+    const documento = String(body.documento || body.numero_documento || '').replace(/[^0-9]/g, '')
+    const confirmar = body.confirmar === true
+
+    if (!nome) return e.json(400, { error: 'Informe o nome do contato (razao social).' })
+    if (!documento) {
+      return e.json(400, {
+        error:
+          'Informe o CPF/CNPJ (documento): e o campo que impede cadastro duplicado. Sem ele nao crio.',
+      })
+    }
+    if (!accessToken) {
+      return e.json(400, {
+        error: 'Bling sem token. O administrador precisa autorizar o Bling antes de criar contato.',
+      })
+    }
+
+    const cab = {
+      Authorization: 'Bearer ' + accessToken,
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+    }
+
+    // ---------- 1) ja existe? (consulta AO VIVO, nao no cache) ----------
+    let existente = null
+    try {
+      const r = $http.send({
+        url:
+          BASE_BLING + '/contatos?numeroDocumento=' + encodeURIComponent(documento) + '&limite=10',
+        method: 'GET',
+        headers: cab,
+        timeout: 25,
+      })
+      if (r.statusCode === 401) {
+        return e.json(401, { error: 'Bling recusou o token (401). Reautorize o Bling.' })
+      }
+      const lista = r.json && Array.isArray(r.json.data) ? r.json.data : []
+      for (let i = 0; i < lista.length; i++) {
+        const c = lista[i] || {}
+        const docC = String(c.numeroDocumento || '').replace(/[^0-9]/g, '')
+        if (docC === documento) {
+          existente = {
+            bling_id: String(c.id || ''),
+            nome: String(c.nome || ''),
+            fantasia: String(c.fantasia || ''),
+            documento: String(c.numeroDocumento || ''),
+            situacao: String(c.situacao || ''),
+          }
+          break
+        }
+      }
+    } catch (erro) {
+      return e.json(500, {
+        error:
+          'Nao consegui conferir se o contato ja existe (' +
+          String(erro) +
+          '). Sem essa conferencia nao crio: o risco de duplicar e maior que o de esperar.',
+      })
+    }
+
+    if (existente) {
+      return e.json(409, {
+        ok: false,
+        ja_existe: true,
+        existente: existente,
+        mensagem:
+          'Este documento ja esta cadastrado no Bling. Nao crie outro: use o bling_id acima no pedido.',
+      })
+    }
+
+    // ---------- 2) corpo do contato ----------
+    const tipoPessoa = String(body.tipo || (documento.length === 14 ? 'J' : 'F')).toUpperCase()
+    const corpo = {
+      nome: nome,
+      situacao: 'A',
+      tipo: tipoPessoa === 'F' || tipoPessoa === 'E' ? tipoPessoa : 'J',
+      numeroDocumento: documento,
+    }
+    if (body.fantasia) corpo.fantasia = String(body.fantasia)
+    if (body.email) corpo.email = String(body.email)
+    if (body.telefone) corpo.telefone = String(body.telefone)
+    if (body.celular) corpo.celular = String(body.celular)
+    if (body.ie) corpo.ie = String(body.ie)
+    if (body.indicador_ie !== undefined && body.indicador_ie !== null && body.indicador_ie !== '') {
+      corpo.indicadorIe = Number(body.indicador_ie) || 9
+    }
+
+    const en = body.endereco || {}
+    const geral = {}
+    if (en.endereco) geral.endereco = String(en.endereco)
+    if (en.numero) geral.numero = String(en.numero)
+    if (en.complemento) geral.complemento = String(en.complemento)
+    if (en.bairro) geral.bairro = String(en.bairro)
+    if (en.municipio) geral.municipio = String(en.municipio)
+    if (en.uf) geral.uf = String(en.uf)
+    if (en.cep) geral.cep = String(en.cep).replace(/[^0-9]/g, '')
+    // Endereco vazio nao vai: mandar objeto vazio faz o Bling recusar o corpo.
+    if (Object.keys(geral).length > 0) corpo.endereco = { geral: geral }
+
+    // ---------- 3) simulacao (padrao) ----------
+    if (!confirmar) {
+      registrar({
+        referencia: 'simulacao contato ' + documento,
+        status: 'simulado',
+        confirmado: false,
+        payload: corpo,
+      })
+      return e.json(200, {
+        modo: 'simulacao',
+        nada_foi_criado: true,
+        conferido: { documento_livre_no_bling: true },
+        corpo_que_seria_enviado: corpo,
+        proximo_passo: 'Chame de novo com confirmar: true para criar o contato no Bling.',
+      })
+    }
+
+    // ---------- 4) criacao real ----------
+    let status = 0
+    let resposta = null
+    let textoErro = ''
+    try {
+      const r = $http.send({
+        url: BASE_BLING + '/contatos',
+        method: 'POST',
+        headers: cab,
+        body: JSON.stringify(corpo),
+        timeout: 40,
+      })
+      status = r.statusCode
+      try {
+        resposta = r.json || null
+      } catch (_) {
+        resposta = null
+      }
+      if (status >= 300) textoErro = JSON.stringify(resposta || {}).slice(0, 900)
+    } catch (erro) {
+      textoErro = String(erro)
+    }
+
+    const criado = resposta && resposta.data ? resposta.data : null
+    const ok = status >= 200 && status < 300
+
+    registrar({
+      referencia: 'criar contato ' + documento,
+      status: ok ? 'criado' : 'erro',
+      bling_id: criado && criado.id ? String(criado.id) : '',
+      erro: textoErro,
+      confirmado: true,
+      payload: corpo,
+      resposta: resposta || {},
+    })
+
+    if (!ok) {
+      return e.json(status === 401 ? 401 : 400, {
+        ok: false,
+        status_bling: status,
+        error:
+          status === 401
+            ? 'Bling recusou o token. Reautorize o Bling.'
+            : 'O Bling recusou a criacao do contato.',
+        detalhe: textoErro,
+        corpo_enviado: corpo,
+        aviso:
+          'NAO repita este POST: o contato pode ter sido criado mesmo com a resposta de erro. ' +
+          'Confira antes em GET /backend/v1/bling/contatos?pronto=1&documento=' +
+          documento,
+      })
+    }
+
+    return e.json(201, {
+      ok: true,
+      simulacao: false,
+      bling_id: criado && criado.id ? String(criado.id) : '',
+      status_bling: status,
+      contato: corpo,
+      resposta: resposta || {},
+    })
   },
   $apis.requireAuth(),
 )
