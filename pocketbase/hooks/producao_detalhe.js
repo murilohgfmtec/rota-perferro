@@ -174,15 +174,20 @@ routerAdd(
       if (sit.indexOf('finaliz') >= 0 || sit.indexOf('cancel') >= 0) continue
 
       /**
-       * ORDEM SEM CLIENTE ENTRA NA FILA MESMO COM DETALHE EM DIA.
+       * CACHE DE LEITURA (6 h por padrão).
        *
-       * O cliente passou a ser buscado em 15/12/2026, depois de o espelho já
-       * estar cheio de `detalhe_em` preenchido. Sem esta exceção, essas ordens
-       * nunca mais seriam visitadas e continuariam sem nome para sempre.
+       * Antes existia uma exceção para "ordem sem cliente", para que as ordens
+       * antigas (lidas antes de o cliente passar a ser buscado) fossem
+       * revisitadas. Ela quebrou a fila: uma ordem APAGADA no Bling (404) nunca
+       * ganha cliente, então voltava em TODA rodada, falhava sempre e ocupava a
+       * única vaga do lote — as outras 15 ordens nunca eram visitadas.
+       *
+       * O problema que a exceção resolvia já não existe: as ordens antigas têm
+       * `detalhe_em` de 08/12 e 09/12, muito além das 6 h, então entram na fila
+       * sozinhas. Quem precisa forçar agora usa `?horas=0`.
        */
-      const semCliente = !r.getString('cliente')
       const lido = r.getString('detalhe_em') || ''
-      if (lido && !semCliente) {
+      if (lido) {
         const quando = new Date(lido).getTime()
         if (!isNaN(quando) && agoraMs - quando < validade) continue
       }
