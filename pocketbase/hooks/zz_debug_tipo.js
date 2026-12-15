@@ -1,17 +1,11 @@
 /// <reference path="../pb_data/types.d.ts" />
 
-// DEBUG TEMPORARIO — descobrir como `itens` chega no update. Remover depois.
+// DEBUG TEMPORARIO — descobrir se o hook de update de proposta roda. Remover.
 onRecordUpdateRequest((e) => {
   try {
-    const body = e.requestInfo().body || {}
-    const v = body.itens
-    let tipo = typeof v
-    if (Array.isArray(v)) tipo = 'array'
-    $app
-      .logger()
-      .info('DEBUG itens: tipo=' + tipo + ' valor=' + String(JSON.stringify(v)).slice(0, 160))
+    $app.logger().warn('ZZDEBUG update proposta rodou', 'id', e.record ? e.record.id : '?')
   } catch (err) {
-    $app.logger().warn('DEBUG falhou', 'erro', String(err))
+    $app.logger().warn('ZZDEBUG falhou', 'erro', String(err))
   }
   e.next()
 }, 'crm_propostas')

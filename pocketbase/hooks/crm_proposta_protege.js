@@ -12,16 +12,25 @@
  * em fase nenhuma. A migration 0106 da a ferramenta; este hook garante que a
  * edicao nao destrua o que ja existe.
  *
- * O RISCO REAL DE ABRIR `update`: as ferramentas de colecao do agente recebem
- * um `data` parcial. Um corpo mal montado pode zerar `itens`, `valor_total` ou
- * `numero` — e o orcamento vira documento errado na mao do cliente.
+ * POR QUE ESTE HOOK OLHA O REGISTRO E NAO O CORPO DA REQUISICAO:
+ *   A primeira versao lia `e.requestInfo().body.itens`. Medi e NAO funcionou:
+ *   um `PATCH {"itens": []}` passou e ZEROU os itens do orcamento. O corpo de um
+ *   campo `json` chega de um jeito que a checagem nao pegou. Ler `e.record` (o
+ *   registro que vai para o banco) e a unica fonte que fala a mesma lingua nos
+ *   tres casos (array, string JSON ou bytes).
  *
- * REGRA DESTE HOOK — nenhum destes campos pode ser APAGADO por edicao:
- *   numero, itens, valor_total, versao, negociacao_id
+ * COMO FUNCIONA: em `onRecordUpdateRequest`, `e.record` ja e o registro com os
+ * dados novos. Comparo com o que esta no banco AGORA (`findRecordById`) e:
+ *   - `itens` vazio e antes tinha itens -> RESTAURO os antigos (orcamento sem
+ *     item e documento inutil; nao existe caso em que zerar seja a intencao);
+ *   - `numero` vazio -> RESTAURO o antigo (e a identidade do documento);
+ *   - `negociacao_id` vazio -> RESTAURO (solto, o orcamento some do funil);
+ *   - item sem `catalog_item_id` cujo modelo bate com um item antigo ->
+ *     REPONHO o vinculo + fotos + ficha, que e o que o PDF usa.
  *
- * "Apagar" aqui e: o campo veio VAZIO no corpo e ja tinha valor. Se veio
- * preenchido, passa — mudar preco, quantidade, descricao, observacoes e
- * condicoes e exatamente o que o dono pediu.
+ * RESTAURAR em vez de recusar: o agente costuma mandar corpo incompleto sem
+ * querer. Recusar travaria o vendedor; restaurar mantem o documento integro e a
+ * edicao dele (preco, quantidade, observacao) continua valendo.
  *
  * ARMADILHAS DO JSVM: logica inline; sem laco de espera; `e.next()` SEMPRE.
  */
@@ -29,116 +38,108 @@
 onRecordUpdateRequest((e) => {
   try {
     const novo = e.record
-
-    let body = {}
-    try {
-      body = e.requestInfo().body || {}
-    } catch (_) {
-      body = {}
-    }
-
-    // ---------- 1) CAMPOS QUE NAO PODEM FICAR VAZIOS ----------
-    const exigencias = [
-      { campo: 'numero', rotulo: 'o número do orçamento' },
-      { campo: 'itens', rotulo: 'os itens do orçamento' },
-      { campo: 'negociacao_id', rotulo: 'a negociação de origem' },
-    ]
-
-    for (let i = 0; i < exigencias.length; i++) {
-      const ex = exigencias[i]
-      // Só me interesso por campo que o cliente MANDOU no corpo. Campo
-      // ausente não zera nada num update parcial.
-      if (!Object.prototype.hasOwnProperty.call(body, ex.campo)) continue
-
-      const valor = body[ex.campo]
-      let vazio = false
-      if (valor === null || valor === undefined || valor === '') vazio = true
-      if (typeof valor === 'string' && valor.trim() === '') vazio = true
-      if (Array.isArray(valor) && valor.length === 0) vazio = true
-
-      if (vazio) {
-        return e.json(400, {
-          error:
-            'Não posso apagar ' +
-            ex.rotulo +
-            ' de um orçamento que já existe. Se o valor mudou, mande o novo valor; ' +
-            'se o orçamento não deve mais existir, avise o dono — exclusão só o ' +
-            'administrador faz.',
-          campo: ex.campo,
-        })
-      }
-    }
-
-    /**
-     * ---------- 2) ITENS: item de catálogo não perde o vínculo ----------
-     *
-     * O `catalog_item_id` é o que carrega descrição comercial, ficha técnica
-     * e FOTOS. Se o agente reescrever os itens só com `descricao` e
-     * `valor_unitario`, o PDF perde tudo isso em silêncio — foi o defeito de
-     * 15/12 que o dono apontou. Aqui eu reponho o vínculo pelo produto de
-     * mesmo modelo que já estava gravado.
-     */
-    if (Object.prototype.hasOwnProperty.call(body, 'itens')) {
-      let pedidos = []
+    if (novo && novo.id) {
+      // Estado atual no banco — a referencia do que nao pode sumir.
+      let antigo = null
       try {
-        if (Array.isArray(body.itens)) pedidos = body.itens
-        else if (typeof body.itens === 'string' && body.itens) {
-          const conv = JSON.parse(body.itens)
-          if (Array.isArray(conv)) pedidos = conv
-        }
+        antigo = $app.findRecordById('crm_propostas', novo.id)
       } catch (_) {
-        pedidos = []
+        antigo = null
       }
 
-      // Itens que já estavam no orçamento, para recuperar o vínculo.
-      let anteriores = []
+      const restauros = []
+
+      // ── 1) NUMERO ──
+      if (antigo && !novo.getString('numero') && antigo.getString('numero')) {
+        novo.set('numero', antigo.getString('numero'))
+        restauros.push('numero')
+      }
+
+      // ── 2) NEGOCIACAO DE ORIGEM ──
+      if (antigo && !novo.getString('negociacao_id') && antigo.getString('negociacao_id')) {
+        novo.set('negociacao_id', antigo.getString('negociacao_id'))
+        restauros.push('negociacao_id')
+      }
+
+      // ── 3) ITENS: nunca zerar, nunca perder o vinculo do catalogo ──
+      let itensNovos = []
       try {
         const txt = novo.getString('itens')
         if (txt) {
           const conv = JSON.parse(txt)
-          if (Array.isArray(conv)) anteriores = conv
+          if (Array.isArray(conv)) itensNovos = conv
         }
       } catch (_) {
-        anteriores = []
+        itensNovos = []
       }
 
-      let repostos = 0
-      for (let i = 0; i < pedidos.length; i++) {
-        const it = pedidos[i] || {}
-        if (it.catalog_item_id) continue
-        const alvo = String(it.descricao || '')
-          .trim()
-          .toUpperCase()
-        if (!alvo) continue
-        for (let j = 0; j < anteriores.length; j++) {
-          const ant = anteriores[j] || {}
-          if (!ant.catalog_item_id) continue
-          const nomeAnt = String(ant.descricao || '')
-            .trim()
-            .toUpperCase()
-          if (nomeAnt === alvo) {
-            it.catalog_item_id = ant.catalog_item_id
-            repostos++
-            break
+      let itensAntigos = []
+      if (antigo) {
+        try {
+          const txtA = antigo.getString('itens')
+          if (txtA) {
+            const convA = JSON.parse(txtA)
+            if (Array.isArray(convA)) itensAntigos = convA
           }
+        } catch (_) {
+          itensAntigos = []
         }
       }
 
-      if (repostos > 0) {
-        try {
-          novo.set('itens', pedidos)
-          $app
-            .logger()
-            .info(
-              'protege orcamento: vinculo de catalogo reposto em ' + repostos + ' item(ns)',
-              'proposta',
-              novo.id,
-            )
-        } catch (_) {}
+      if ((!itensNovos || itensNovos.length === 0) && itensAntigos.length > 0) {
+        // ZERARAM os itens: restauro os antigos inteiros.
+        novo.set('itens', itensAntigos)
+        restauros.push('itens (restaurados ' + itensAntigos.length + ')')
+      } else if (itensNovos.length > 0) {
+        // Reponho `catalog_item_id` onde o modelo bate com um item antigo.
+        let repostos = 0
+        for (let i = 0; i < itensNovos.length; i++) {
+          const it = itensNovos[i] || {}
+          if (it.catalog_item_id) continue
+          const alvo = String(it.descricao || '')
+            .trim()
+            .toUpperCase()
+          if (!alvo) continue
+          for (let j = 0; j < itensAntigos.length; j++) {
+            const ant = itensAntigos[j] || {}
+            if (!ant.catalog_item_id) continue
+            if (
+              String(ant.descricao || '')
+                .trim()
+                .toUpperCase() === alvo
+            ) {
+              it.catalog_item_id = ant.catalog_item_id
+              // O resto do dado do catalogo tambem volta, senao o PDF perde.
+              if (!it.fotos || !it.fotos.length) {
+                if (Array.isArray(ant.fotos) && ant.fotos.length) it.fotos = ant.fotos
+              }
+              if (!it.especificacoes && ant.especificacoes) it.especificacoes = ant.especificacoes
+              if (!it.descricao_completa && ant.descricao_completa) {
+                it.descricao_completa = ant.descricao_completa
+              }
+              repostos++
+              break
+            }
+          }
+        }
+        if (repostos > 0) {
+          novo.set('itens', itensNovos)
+          restauros.push('vinculo de catalogo (' + repostos + ')')
+        }
+      }
+
+      if (restauros.length) {
+        $app
+          .logger()
+          .warn(
+            'protege orcamento: campos preservados -> ' + restauros.join(', '),
+            'proposta',
+            novo.id,
+          )
       }
     }
   } catch (err) {
-    $app.logger().warn('protege orcamento (proposta) falhou', 'erro', String(err))
+    $app.logger().warn('protege orcamento falhou', 'erro', String(err))
   }
   e.next()
 }, 'crm_propostas')
