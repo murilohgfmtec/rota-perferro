@@ -7,36 +7,57 @@
  * Venda realizada. O pedido deve conter as observações da negociação e a forma
  * de pagamento conforme o orçamento."
  *
- * COMO: quando a negociação passa para uma etapa de GANHO ("Venda Realizada"),
- * este hook monta o pedido a partir do ORÇAMENTO dela e manda para o Bling na
- * situação "Em aberto" (id 6, conferido na API desta conta em 15/12/2026).
+ * ---------------------------------------------------------------------------
+ * O QUE FALHOU DE VERDADE (16/12/2026) — relato do dono:
+ * "O vendedor Régis colocou duas negociações em Venda realizada, a OS não foi
+ * criada automaticamente, a OP não criou o que está correto já que é serviço e
+ * não instalação, mas não criou o pedido de venda em aberto no bling."
  *
- * DE ONDE VEM CADA DADO:
- *   - itens: do orçamento. Cada item com `catalog_item_id` vira `produto.id` do
- *     Bling por `catalog_items.bling_produto_id`.
- *   - forma de pagamento: `crm_propostas.condicoes` (o orçamento), como pedido.
- *   - observações: da negociação (`descricao`) e as do orçamento, juntas.
+ * MEDIDO: as duas negociações ficaram com
+ *   pedido_bling_erro = "Nenhum item do orçamento tem produto vinculado no Bling."
  *
- * TRAVAS QUE EU COLOQUEI (e por quê):
- *   1. SÓ CRIA UMA VEZ. Se a negociação já tem `pedido_bling`, não manda de
- *      novo — pedido duplicado no Bling não se apaga sem cancelamento.
- *   2. ITEM SEM PRODUTO NO BLING NÃO ENTRA EM SILÊNCIO. Se é serviço ou não tem
- *      `bling_produto_id`, eu ANOTO e sigo com os que têm, gravando o motivo.
- *      Pedido com item faltando fatura menos que a venda.
- *   3. FALHA NÃO DERRUBA A VENDA. Se o Bling recusar, a negociação CONTINUA em
- *      Venda Realizada (o vendedor fechou, isso é fato) e o erro fica em
- *      `pedido_bling_erro` e no histórico.
- *   4. NÃO CRIA CONTATO. Procura pelo CNPJ/CPF. Sem contato no Bling, para e
- *      avisa — cadastro duplicado é permanente.
+ * CAUSA RAIZ — e eram DUAS, em cadeia:
+ *
+ *  1) O item do orçamento não tinha `catalog_item_id`. Quando o vendedor digita
+ *     a descrição à mão ("Visita técnica (inspeção/laudo)"), o item nasce SEM
+ *     vínculo com o catálogo — e o Bling exige o id do PRODUTO, não texto. Este
+ *     hook só sabia caminhar `catalog_item_id` -> `bling_produto_id`, então
+ *     desistia.
+ *
+ *  2) O catálogo não tem `bling_produto_id` nos serviços. Medi: dos 132 itens do
+ *     catálogo, 45 não tinham vínculo, e 29 deles são SERVIÇO (mão de obra,
+ *     visita técnica, manutenção preventiva/corretiva). No Bling esses produtos
+ *     EXISTEM — "VISITA TÉCNICA" id 16107903891, "MANUTENÇÃO PREVENTIVA" id
+ *     16573152825, "MÃO DE OBRA" id 15994159073. Só faltava o vínculo.
+ *
+ * TRÊS CORREÇÕES (todas medidas antes de escrever):
+ *
+ *  A) VÍNCULO AUTOMÁTICO POR NOME. Se o item não tem `catalog_item_id`, procuro
+ *     no catálogo pelo NOME exato (sem acento, sem caixa, sem pontuação). Não
+ *     faço casamento por semelhança: produto errado no pedido fatura errado.
+ *
+ *  B) NUNCA PEDIDO PARCIAL. A regra antiga mandava os itens que tinham produto e
+ *     deixava o resto de fora, anotando. Isso é pior que não criar: o pedido do
+ *     Bling é a fonte da verdade do faturamento e sairia com menos itens que a
+ *     venda. Agora, se UM item não tiver produto, o pedido NÃO é criado e o
+ *     motivo fica escrito na negociação (`pedido_bling_erro`) e no histórico.
+ *
+ *  C) MENSAGEM QUE DIZ O QUE FAZER. O vendedor lia "Nenhum item tem produto
+ *     vinculado no Bling" e não sabia o que fazer. Agora a mensagem nomeia o
+ *     item, diz se existe no catálogo e instrui o que cadastrar.
+ *
+ * POR QUE NÃO CRIO O PRODUTO NO BLING SOZINHO: criar produto é escrita no
+ * cadastro fiscal do cliente. Um "VISITA TÉCNICA" duplicado aparece na nota e no
+ * estoque. Quem decide o que é produto é o dono; o hook avisa e espera.
+ *
+ * TRAVAS QUE SE MANTÊM:
+ *   1. SÓ CRIA UMA VEZ. Com `pedido_bling` preenchido, não manda de novo.
+ *   2. FALHA NÃO DERRUBA A VENDA. O vendedor fechou, isso é fato; o erro fica
+ *      registrado.
+ *   3. NÃO CRIA CONTATO. Procura pelo CNPJ/CPF; sem contato, para e avisa.
  *
  * ARMADILHAS DO JSVM: tudo inline (sem função de topo); `e.next()` sempre;
  * campo `json` se lê com getString + JSON.parse.
- */
-
-/**
- * A venda virou ganha na CRIAÇÃO também? Não: negociação nasce "Novo contato".
- * Por isso só o update importa. Mas quando o assistente cria já como ganha, o
- * create cobre.
  */
 onRecordAfterUpdateSuccess((e) => {
   try {
@@ -98,7 +119,43 @@ onRecordAfterUpdateSuccess((e) => {
       return
     }
 
-    // ---------- 5) Itens: catálogo -> produto do Bling ----------
+    // ---------- 5) Itens: orçamento -> catálogo -> produto do Bling ----------
+
+    /**
+     * Índice do catálogo por nome normalizado, montado UMA vez.
+     *
+     * Normalização: maiúsculas, sem acento, só letras e números. "MÃO DE OBRA
+     * TROCA DE HÉLICE" e "MAO DE OBRA TROCA DE HELICE" casam; "CORREIA A57" e
+     * "CORREIA A58" NÃO casam, que é o comportamento certo.
+     */
+    const normalizar = function (txt) {
+      let s = String(txt || '').toUpperCase()
+      s = s
+        .replace(/[ÁÀÂÃÄ]/g, 'A')
+        .replace(/[ÉÈÊË]/g, 'E')
+        .replace(/[ÍÌÎÏ]/g, 'I')
+        .replace(/[ÓÒÔÕÖ]/g, 'O')
+        .replace(/[ÚÙÛÜ]/g, 'U')
+        .replace(/Ç/g, 'C')
+        .replace(/[^A-Z0-9 ]/g, ' ')
+      return s.replace(/\s+/g, ' ').trim()
+    }
+    const compactar = function (txt) {
+      return normalizar(txt).replace(/[^A-Z0-9]/g, '')
+    }
+
+    const porNome = {}
+    const porCompacto = {}
+    try {
+      const catalogo = $app.findRecordsByFilter('catalog_items', 'active = true', '', 1000, 0)
+      for (let i = 0; i < catalogo.length; i++) {
+        const nomeN = normalizar(catalogo[i].getString('name'))
+        const nomeC = compactar(catalogo[i].getString('name'))
+        if (nomeN) porNome[nomeN] = catalogo[i]
+        if (nomeC) porCompacto[nomeC] = catalogo[i]
+      }
+    } catch (_) {}
+
     let bruto = []
     try {
       const txt = prop.getString('itens')
@@ -118,16 +175,34 @@ onRecordAfterUpdateSuccess((e) => {
       const valor = Number(it.valor_unitario || 0)
       if (!(qtd > 0)) continue
 
+      /**
+       * CAMINHO 1: o item já aponta para o catálogo (vendedor escolheu da lista).
+       * CAMINHO 2 (NOVO): o item foi digitado à mão; procuro pelo NOME EXATO no
+       * catálogo. Só o nome idêntico normalizado — sem semelhança parcial.
+       */
+      let cat = null
       const catId = String(it.catalog_item_id || '')
-      let produtoBling = ''
       if (catId) {
         try {
-          const cat = $app.findRecordById('catalog_items', catId)
-          produtoBling = cat.getString('bling_produto_id')
-        } catch (_) {}
+          cat = $app.findRecordById('catalog_items', catId)
+        } catch (_) {
+          cat = null
+        }
       }
+      if (!cat) {
+        const nomeIt = normalizar(it.descricao)
+        cat = porNome[nomeIt] || porCompacto[compactar(it.descricao)] || null
+      }
+
+      let produtoBling = ''
+      if (cat) produtoBling = String(cat.getString('bling_produto_id') || '')
+
       if (!produtoBling) {
-        semProduto.push(String(it.descricao || '').slice(0, 60))
+        semProduto.push({
+          descricao: String(it.descricao || '').slice(0, 70),
+          tem_catalogo: Boolean(cat),
+          nome_catalogo: cat ? cat.getString('name') : '',
+        })
         continue
       }
       itensBling.push({
@@ -139,13 +214,52 @@ onRecordAfterUpdateSuccess((e) => {
       })
     }
 
-    if (!itensBling.length) {
-      neg.set(
-        'pedido_bling_erro',
-        'Nenhum item do orçamento tem produto vinculado no Bling. Sem produto não há pedido.',
-      )
+    /**
+     * NUNCA PEDIDO PARCIAL (correção B).
+     *
+     * Antes: mandava só os itens com produto e deixava o resto fora, anotando.
+     * Isso fazia o pedido do Bling sair com valor MENOR que a venda — e o Bling é
+     * a fonte da verdade do faturamento. Melhor não criar nada e avisar do que
+     * criar um pedido incompleto que alguém vai faturar sem perceber.
+     */
+    if (!itensBling.length || semProduto.length > 0) {
+      let motivo =
+        semProduto.length === 0
+          ? 'O orçamento não tem item nenhum para faturar no Bling.'
+          : 'Pedido NÃO criado: ' + semProduto.length + ' item(ns) sem produto no Bling — '
+      if (semProduto.length) {
+        const partes = []
+        for (let k = 0; k < semProduto.length; k++) {
+          const sp = semProduto[k]
+          let texto = '"' + sp.descricao + '"'
+          if (sp.tem_catalogo) {
+            texto +=
+              ' (existe no catálogo como "' + sp.nome_catalogo + '" mas sem vínculo no Bling)'
+          } else {
+            texto += ' (não encontrado no catálogo do Rota)'
+          }
+          partes.push(texto)
+        }
+        motivo += partes.join('; ')
+        motivo +=
+          '. Para destravar: cadastre ou vincule esse item no Catálogo com o produto do Bling ' +
+          'correspondente. Depois é só abrir e salvar a negociação novamente.'
+      }
+      neg.set('pedido_bling_erro', motivo.slice(0, 1000))
       try {
         $app.save(neg)
+      } catch (_) {}
+
+      // Registra no histórico da negociação: é o que o vendedor vê na tela.
+      try {
+        const colI = $app.findCollectionByNameOrId('crm_interacoes')
+        const inter = new Record(colI)
+        inter.set('negociacao_id', neg.id)
+        inter.set('tipo', 'sistema')
+        inter.set('texto', 'Pedido no Bling não foi criado. ' + motivo.slice(0, 700))
+        inter.set('autor_nome', 'Rota')
+        inter.set('quando', new Date().toISOString())
+        $app.save(inter)
       } catch (_) {}
       return
     }
@@ -237,15 +351,9 @@ onRecordAfterUpdateSuccess((e) => {
        *
        * Medido em 15/12/2026: mandar { id: 6 } ("Em aberto") faz o Bling
        * recusar com VALIDATION_ERROR código 50 — "A venda possui a mesma
-       * situação". O pedido NASCE em aberto sozinho; dizer o que já é vira
-       * erro de validação.
-       *
-       * Ou seja: "pedido em aberto" é o PADRÃO do Bling. Não enviar é o jeito
-       * certo de obter o que o dono pediu.
+       * situação". O pedido NASCE em aberto sozinho.
        */
       observacoes: observacoes,
-      // A FORMA DE PAGAMENTO vai nas observações internas: é a condição
-      // comercial combinada, e o pedido do Bling não tem outro campo livre.
       observacoesInternas: ('Forma de pagamento: ' + condicoes).slice(0, 1000),
     }
 
@@ -315,7 +423,6 @@ onRecordAfterUpdateSuccess((e) => {
         const err = corpo.error || {}
         msg += ': ' + (err.message || err.description || '')
       } catch (_) {}
-      if (semProduto.length) msg += ' | Sem produto no Bling: ' + semProduto.join(', ')
       neg.set('pedido_bling_erro', msg.slice(0, 900))
     }
     try {

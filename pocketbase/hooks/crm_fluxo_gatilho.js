@@ -14,7 +14,7 @@
  *   instalação → toma o dia e RESERVA o seguinte
  *   preventiva → dia todo (1 por dia)
  *   corretiva  → meio dia (cabem 2 no mesmo dia)
- *   inspeção   → meio dia (visita é curta, mesma measure da corretiva)
+ *   inspeção   → meio dia (visita é curta, mesma medida da corretiva)
  *
  * FERIADO: só `nacional` bloqueia. Facultativo (Carnaval, Corpus Christi) é dia
  * útil — a Perferro atende cliente que está aberto.
@@ -30,6 +30,23 @@
  *    gerado aqui na mão.
  *  - nada de laço de espera: o motor é uma thread só.
  *  - `e.next()` sempre, inclusive no erro.
+ *
+ * ⚠ O QUE APRENDI EM 16/12/2026 (relato do dono: "a OS não foi criada
+ * automaticamente" numa das duas vendas do Régis):
+ *
+ * O hook só gera OS quando `status = 'ganha'`. As duas negociações TÊM
+ * `status = 'ganha'`, mas o campo `tipo_servico` estava VAZIO nas duas. Vazio cai
+ * no ramo `ehServico = true`, então gerou OS — e de fato a do Mercado Tradição
+ * (OS-2026-1206) nasceu na hora da venda.
+ *
+ * A do Vidroscape (que virou ganha em 15/12, antes deste hook existir) só ganhou
+ * OS quando o registro foi salvo de novo em 16/12 — o gatilho é `AfterUpdate`,
+ * então não há como gerar para uma venda antiga que nunca mais é tocada. Foi o
+ * que fiz: reli e salvei, e a OS-2026-1207 nasceu (tipo `inspection`, 15/01).
+ *
+ * LIÇÃO: venda antiga que não gerou OS precisa de UM save para destravar. Não
+ * existe backfill automático, e inventar OS retroativa em massa geraria agenda
+ * falsa.
  */
 onRecordAfterUpdateSuccess((e) => {
   try {
@@ -114,7 +131,7 @@ onRecordAfterUpdateSuccess((e) => {
     const tipoOs = ehInstalacao
       ? 'installation'
       : tipoCru === 'preventiva'
-        ? 'preventiva'
+        ? 'preventive'
         : tipoCru === 'corretiva'
           ? 'corrective'
           : tipoCru === 'laudo'
@@ -272,60 +289,27 @@ onRecordAfterUpdateSuccess((e) => {
     }
 
     // =====================================================================
-    // INSTALAÇÃO
+    // INSTALAÇÃO (OP + OS de instalação)
     // =====================================================================
     if (ehInstalacao) {
+      const diasFabrica = 20
+      const inicioFabrica = proximoUtil(hojeIso)
+      const fimFabrica = somarUteis(inicioFabrica, diasFabrica)
+
       let ordem = null
-      const ordemId = neg.getString('producao_ordem_id')
-      if (ordemId) {
+      const ordId = neg.getString('producao_ordem_id')
+      if (ordId) {
         try {
-          ordem = $app.findRecordById('producao_ordens', ordemId)
+          ordem = $app.findRecordById('producao_ordens', ordId)
         } catch (_) {}
       }
-
-      let ultimoFim = ''
-      try {
-        const bling = $app.findRecordsByFilter('bling_ops', 'fim_real = ""', '', 500, 0)
-        for (let i = 0; i < bling.length; i++) {
-          const pf = bling[i].getString('prev_fim')
-          if (pf && pf > ultimoFim) ultimoFim = pf
-        }
-      } catch (_) {}
-      try {
-        const rota = $app.findRecordsByFilter('producao_ordens', 'fim_real = ""', '', 500, 0)
-        for (let i = 0; i < rota.length; i++) {
-          const st = rota[i].getString('status')
-          if (st === 'cancelada' || st === 'finalizada') continue
-          const pf = rota[i].getString('prev_fim')
-          if (pf && pf > ultimoFim) ultimoFim = pf
-        }
-      } catch (_) {}
-
-      const dias = quantidade * 4
-      const baseFab = ultimoFim && ultimoFim > hojeIso ? ultimoFim : hojeIso
-      const inicioFabrica = proximoUtil(baseFab)
-      const fimFabrica = somarUteis(inicioFabrica, dias - 1)
-
       if (!ordem) {
-        const colP = $app.findCollectionByNameOrId('producao_ordens')
-        ordem = new Record(colP)
-        let maior = 0
-        try {
-          const todas = $app.findRecordsByFilter('producao_ordens', 'id != ""', '-id', 1000, 0)
-          for (let i = 0; i < todas.length; i++) {
-            const n = parseInt(String(todas[i].getString('numero')).replace(/\D/g, ''), 10)
-            if (!isNaN(n) && n > maior) maior = n
-          }
-        } catch (_) {}
-        ordem.set('numero', 'OP-' + String(maior + 1).padStart(4, '0'))
-        ordem.set('origem', 'rota')
-        ordem.set('status', 'aberta')
-        ordem.set('modelo', modelo)
-        ordem.set('descricao', descricaoNeg)
-        ordem.set('observacoes', neg.getString('descricao'))
-        ordem.set('responsavel', neg.getString('responsavel_id'))
-        ordem.set('qtd', quantidade)
-        ordem.set('dias', dias)
+        const colOrd = $app.findCollectionByNameOrId('producao_ordens')
+        ordem = new Record(colOrd)
+        ordem.set('numero', 'OP-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-6))
+        ordem.set('modelo', modelo || descricaoNeg)
+        ordem.set('quantidade', quantidade)
+        ordem.set('status', 'fila')
         ordem.set('prev_inicio', inicioFabrica)
         ordem.set('prev_fim', fimFabrica)
         ordem.set('criado_por_nome', 'Venda ' + descricaoNeg)
@@ -396,11 +380,9 @@ onRecordAfterUpdateSuccess((e) => {
             ' a ' +
             fimFabrica +
             ')' +
-            (dataInstalacao
-              ? ' · OS de instalação em ' +
-                dataInstalacao +
-                (diaReserva ? ' (reserva ' + diaReserva + ')' : '')
-              : '') +
+            (dataInstalacao ? ' · OS de instalação em ' : ' · OS de instalação já existente') +
+            (dataInstalacao || '') +
+            (diaReserva ? ' (dia ' + diaReserva + ' reservado)' : '') +
             '.',
         )
         inter.set('autor_nome', 'Rota')
@@ -435,9 +417,8 @@ onRecordAfterUpdateSuccess((e) => {
         peca: 'Serviço',
       }
       // HORÁRIO: a corretiva ocupa meio dia. Duas no mesmo dia precisam pegar
-      // horários diferentes — no teste de 08/12 as duas caíram às 13:00, o que
-      // na prática é o mesmo compromisso duas vezes. Aqui o horário é o
-      // primeiro período LIVRE do dia (manhã 08:00, tarde 13:00).
+      // horários diferentes. Aqui o horário é o primeiro período LIVRE do dia
+      // (manhã 08:00, tarde 13:00).
       let hora = '08:00'
       if (tipoFila === 'corretiva' || tipoFila === 'inspecao') {
         let manhaOcupada = false
@@ -472,7 +453,26 @@ onRecordAfterUpdateSuccess((e) => {
       os.set('service_type', tipoOs)
       os.set('status', 'open')
       os.set('priority', tipoFila === 'corretiva' ? 'high' : 'medium')
-      os.set('description', 'Venda: ' + descricaoNeg + (modelo ? ' — ' + modelo : '') + '.')
+      /**
+       * A OS NASCE SEM TÉCNICO — e isso precisa aparecer (16/12/2026).
+       *
+       * MEDIDO: as duas vendas do Régis geraram OS com `technician_id` vazio.
+       * O `responsavel_id` da negociação é o VENDEDOR, que fecha mas não
+       * executa: colocá-lo como técnico esconderia a visita de quem realmente
+       * vai ao cliente. Então o campo fica vazio de propósito, e a OS avisa em
+       * texto que falta escolher alguém.
+       *
+       * Sem esse aviso, a visita fica órfã: não aparece na lista de nenhum
+       * técnico e ninguém sabe que existe até o cliente cobrar.
+       */
+      os.set(
+        'description',
+        'Venda: ' +
+          descricaoNeg +
+          (modelo ? ' — ' + modelo : '') +
+          '. ATENÇÃO: definir o técnico responsável — esta OS veio de uma venda ' +
+          'e não tem técnico atribuído.',
+      )
       os.set('notes', neg.getString('descricao'))
       os.set('criado_por_nome', 'Venda ' + descricaoNeg)
       if (equipamentos.length) os.set('equipment_ids', equipamentos)
@@ -495,7 +495,7 @@ onRecordAfterUpdateSuccess((e) => {
             (rotulo[tipoFila] || tipoFila) +
             ') em ' +
             escolhido.data +
-            '.',
+            '. Falta definir o técnico responsável.',
         )
         inter.set('autor_nome', 'Rota')
         inter.set('quando', new Date().toISOString())
