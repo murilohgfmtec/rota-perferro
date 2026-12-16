@@ -51,24 +51,22 @@ import { toast } from 'sonner'
  * pega o orçamento, encaminha ao cliente e sinaliza se foi aprovado, para o
  * técnico devolver o equipamento."
  *
- * E depois, corrigindo o desenho:
- * "Deixe essa visualização do card no funil comercial mesmo, mas para
- * vendedores e administradores e não técnicos."
- *
  * MUDANÇA DE 16/12/2026 — O TÉCNICO PASSOU A TRABALHAR AQUI.
  * "A OS de concerto também precisa ficar disponível os técnicos e admin."
- *
- * Antes o técnico não via o funil: ele recebia a ordem por outro caminho e não
+ * Antes o técnico não via o funil: recebia a ordem por outro caminho e não
  * conseguia preencher a própria avaliação pela tela. Agora ele entra, vê as
  * ordens em que é o responsável e trabalha nelas. O que ele NÃO vê continua
- * sendo as etapas de encerramento (`concerto_finalizado` e `sem_concerto`), que
- * são de decisão administrativa — e isso está garantido na regra do servidor,
- * não só na tela.
+ * sendo as etapas de encerramento (decisão administrativa), e isso está na
+ * regra do servidor, não só na tela.
+ *
+ * E: "Não tem como apagar também a OS de concerto criada." A regra do servidor
+ * já permitia ao admin; nenhuma tela chamava. Agora tem botão, em dois toques.
  */
 export default function ConsertosFunil() {
   const { user } = useAuth()
   const ehAdmin = user?.role === 'admin'
   const ehTecnico = user?.role === 'technician'
+  /** Só o admin decide o encerramento (concerto_finalizado / sem_concerto). */
   const podeVerEtapasFinais = ehAdmin
 
   const [itens, setItens] = useState<Conserto[]>([])
@@ -162,9 +160,9 @@ export default function ConsertosFunil() {
             />
           </div>
           {/*
-            O TÉCNICO TAMBÉM ABRE ORDEM (16/12/2026): ele recebe aparelho na mão
-            e, sem isso, precisava pedir para o vendedor cadastrar. Quem abre
-            fica como responsável por padrão.
+            O TÉCNICO TAMBÉM ABRE ORDEM: ele recebe aparelho na mão e, sem isso,
+            precisava pedir para o vendedor cadastrar. Quem abre fica como
+            responsável por padrão (o hook preenche `tecnico_id`).
           */}
           <Button
             size="sm"
@@ -188,7 +186,7 @@ export default function ConsertosFunil() {
       {avisos.length > 0 && !carregando && (
         <PainelAvisos
           avisos={avisos}
-          ehAdmin={podeVerEtapasFinais}
+          papel={ehAdmin ? 'admin' : ehTecnico ? 'technician' : 'sales'}
           onAbrir={(id) => {
             const c = itens.find((x) => x.id === id)
             if (c) abrir(c)
@@ -297,18 +295,34 @@ export default function ConsertosFunil() {
  *
  * O contador do botão diz "tem 2". Este painel diz QUAIS e O QUE FAZER — porque
  * um número sozinho obriga a procurar o cartão no meio de dez colunas.
+ *
+ * TEXTOS POR PAPEL (16/12/2026): antes era um boolean `ehAdmin`, que deixou de
+ * servir quando o técnico entrou no funil. Ele veria "orçamentos prontos para
+ * enviar", que é a tarefa do vendedor. O técnico tem peça para AVALIAR.
  */
 function PainelAvisos({
   avisos,
-  ehAdmin,
+  papel,
   onAbrir,
 }: {
   avisos: AvisoConserto[]
-  ehAdmin: boolean
+  papel: 'admin' | 'sales' | 'technician'
   onAbrir: (id: string) => void
 }) {
   const [expandido, setExpandido] = useState(true)
   const n = avisos.length
+
+  const titulo =
+    papel === 'sales'
+      ? `${n} orçamento${n > 1 ? 's' : ''} pronto${n > 1 ? 's' : ''} para enviar`
+      : `${n} aparelho${n > 1 ? 's' : ''} para avaliar`
+
+  const subtitulo =
+    papel === 'sales'
+      ? 'O técnico terminou a avaliação e espera você'
+      : papel === 'technician'
+        ? 'Estão na sua bancada esperando a avaliação'
+        : 'Chegaram na bancada e você ainda não abriu'
 
   return (
     <Card className="bg-amber-950/25 border-amber-700/50 p-2.5">
@@ -322,16 +336,8 @@ function PainelAvisos({
           <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[#121926]" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-xs font-bold text-amber-100">
-            {ehAdmin
-              ? `${n} aparelho${n > 1 ? 's' : ''} para avaliar`
-              : `${n} orçamento${n > 1 ? 's' : ''} pronto${n > 1 ? 's' : ''} para enviar`}
-          </span>
-          <span className="block text-[10px] text-amber-200/80">
-            {ehAdmin
-              ? 'Chegaram na bancada e você ainda não abriu'
-              : 'O técnico terminou a avaliação e espera você'}
-          </span>
+          <span className="block text-xs font-bold text-amber-100">{titulo}</span>
+          <span className="block text-[10px] text-amber-200/80">{subtitulo}</span>
         </span>
         <ChevronRight
           className={`w-4 h-4 text-amber-300 transition-transform shrink-0 ${expandido ? 'rotate-90' : ''}`}
@@ -378,9 +384,6 @@ function PainelAvisos({
 
 /**
  * CARTÃO — quatro informações e a marca de "novo".
- *
- * O que se pergunta ao olhar para a bancada, nesta ordem: qual aparelho é, de
- * quem, com quem está, e há quanto tempo.
  */
 function CartaoConserto({
   conserto: c,
@@ -474,7 +477,7 @@ function CartaoConserto({
   )
 }
 
-/** Abertura da ordem — o que o VENDEDOR preenche, conforme o pedido do dono. */
+/** Abertura da ordem — o vendedor escolhe o cliente; o técnico já vem nele. */
 function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: () => void }) {
   const { user } = useAuth()
   const [clientes, setClientes] = useState<Array<{ id: string; name: string }>>([])
@@ -519,7 +522,7 @@ function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: 
    *
    * Faltava o `?incluir_admin=1`: sem ele a rota devolve só técnico de campo e
    * o administrador — que na Perferro também abre ordem de bancada — não podia
-   * ser escolhido. É o mesmo parâmetro que o seletor da OS de campo usa desde a
+   * ser escolhido. Mesmo parâmetro que o seletor da OS de campo usa desde a
    * 0.0.521.
    */
   useEffect(() => {
@@ -535,10 +538,9 @@ function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: 
         setTecnicos(lista)
         /**
          * QUEM ABRE FICA RESPONSÁVEL — mas só se for um dos que podem executar.
-         *
-         * O técnico que recebe o aparelho na mão não deveria ter que se escolher
-         * na lista. Já o vendedor que abre a ordem não é técnico: pré-selecionar
-         * ele faria a ordem nascer atribuída a quem não conserta.
+         * O técnico que recebe o aparelho na mão não deveria se escolher na
+         * lista. Já o vendedor que abre não é técnico: pré-selecionar ele faria
+         * a ordem nascer atribuída a quem não conserta.
          */
         if (user?.id && lista.some((t) => t.id === user.id)) setTecnicoId(user.id)
       })
@@ -704,6 +706,9 @@ function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: 
 
 /**
  * DETALHE DA ORDEM — onde o técnico preenche a avaliação e o vendedor decide.
+ *
+ * `podeVerEtapasFinais` e não `ehAdmin`: a pergunta que o componente faz é
+ * "esta pessoa decide o encerramento?", não "esta pessoa é admin?".
  */
 function ModalConserto({
   conserto: c,
@@ -737,15 +742,14 @@ function ModalConserto({
    * EXCLUSÃO EM DOIS TOQUES (16/12/2026).
    *
    * RELATO DO DONO: "Não tem como apagar também a OS de concerto criada."
+   * A regra do servidor já permitia (`deleteRule` admin), mas nenhuma tela
+   * chamava: ordem aberta por engano ficava para sempre no funil, contando nos
+   * avisos e atrapalhando a leitura da bancada.
    *
-   * NÃO EXISTIA botão — a regra do servidor já permitia (`deleteRule` admin),
-   * mas nenhuma tela chamava. Ordem aberta por engano ficava para sempre no
-   * funil, contando nos avisos e atrapalhando a leitura da bancada.
-   *
-   * POR QUE CONFIRMAR EM DOIS PASSOS e não um `confirm()` do navegador: o
-   * `confirm` nativo trava a página e, no celular, é fácil tocar em "OK" sem
-   * ler. Aqui o primeiro toque abre um bloco com o número da ordem e a
-   * consequência escrita; o segundo executa.
+   * POR QUE DOIS PASSOS e não `confirm()` do navegador: o `confirm` nativo trava
+   * a página e, no celular, é fácil tocar em "OK" sem ler. Aqui o primeiro toque
+   * abre um bloco com o número da ordem e a consequência escrita; o segundo
+   * executa.
    *
    * ⚠ APAGAR É PERMANENTE — não há lixeira.
    */
