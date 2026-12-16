@@ -8,53 +8,47 @@
  * de pagamento conforme o orçamento."
  *
  * ---------------------------------------------------------------------------
- * O QUE FALHOU DE VERDADE (16/12/2026) — relato do dono:
- * "O vendedor Régis colocou duas negociações em Venda realizada, a OS não foi
- * criada automaticamente, a OP não criou o que está correto já que é serviço e
- * não instalação, mas não criou o pedido de venda em aberto no bling."
+ * O QUE FALHOU (16/12/2026) — relato do dono: "o vendedor Régis colocou duas
+ * negociações em Venda realizada ... mas não criou o pedido de venda em aberto
+ * no bling."
  *
- * MEDIDO: as duas negociações ficaram com
+ * MEDIDO: as duas ficaram com
  *   pedido_bling_erro = "Nenhum item do orçamento tem produto vinculado no Bling."
  *
- * CAUSA RAIZ — e eram DUAS, em cadeia:
+ * CAUSA RAIZ, em cadeia:
  *
  *  1) O item do orçamento não tinha `catalog_item_id`. Quando o vendedor digita
  *     a descrição à mão ("Visita técnica (inspeção/laudo)"), o item nasce SEM
- *     vínculo com o catálogo — e o Bling exige o id do PRODUTO, não texto. Este
- *     hook só sabia caminhar `catalog_item_id` -> `bling_produto_id`, então
- *     desistia.
+ *     vínculo com o catálogo — e o Bling exige o id do PRODUTO, não texto.
  *
- *  2) O catálogo não tem `bling_produto_id` nos serviços. Medi: dos 132 itens do
- *     catálogo, 45 não tinham vínculo, e 29 deles são SERVIÇO (mão de obra,
- *     visita técnica, manutenção preventiva/corretiva). No Bling esses produtos
- *     EXISTEM — "VISITA TÉCNICA" id 16107903891, "MANUTENÇÃO PREVENTIVA" id
- *     16573152825, "MÃO DE OBRA" id 15994159073. Só faltava o vínculo.
+ *  2) O catálogo não tem `bling_produto_id` nos serviços: dos 132 itens, 45
+ *     estavam sem vínculo e 29 deles são SERVIÇO. No Bling esses produtos
+ *     EXISTEM ("VISITA TÉCNICA" 16107903891, "MÃO DE OBRA" 15994159073).
  *
- * TRÊS CORREÇÕES (todas medidas antes de escrever):
+ * CORREÇÕES:
+ *  A) VÍNCULO AUTOMÁTICO em três degraus, do mais seguro ao menos:
+ *     1. nome exato do catálogo (sem acento/caixa/pontuação);
+ *     2. nome do catálogo contido na descrição do item — vale o MAIS LONGO que
+ *        couber, senão "MÃO DE OBRA DA TROCA DE BOMBA" casaria com "MÃO DE OBRA";
+ *     3. código de modelo em comum (SB2700, CP1500) — só quando aparece em UM
+ *        ÚNICO item do catálogo. Código repetido não identifica nada.
+ *     Nunca por semelhança de texto solta: produto errado fatura errado.
  *
- *  A) VÍNCULO AUTOMÁTICO POR NOME. Se o item não tem `catalog_item_id`, procuro
- *     no catálogo pelo NOME exato (sem acento, sem caixa, sem pontuação). Não
- *     faço casamento por semelhança: produto errado no pedido fatura errado.
- *
- *  B) NUNCA PEDIDO PARCIAL. A regra antiga mandava os itens que tinham produto e
- *     deixava o resto de fora, anotando. Isso é pior que não criar: o pedido do
- *     Bling é a fonte da verdade do faturamento e sairia com menos itens que a
- *     venda. Agora, se UM item não tiver produto, o pedido NÃO é criado e o
- *     motivo fica escrito na negociação (`pedido_bling_erro`) e no histórico.
+ *  B) NUNCA PEDIDO PARCIAL. Antes mandava os itens que tinham produto e deixava
+ *     o resto fora, anotando. O pedido do Bling é a fonte da verdade do
+ *     faturamento: sair com menos itens que a venda é pior que não sair. Agora,
+ *     se UM item ficar sem produto, o pedido NÃO é criado.
  *
  *  C) MENSAGEM QUE DIZ O QUE FAZER. O vendedor lia "Nenhum item tem produto
  *     vinculado no Bling" e não sabia o que fazer. Agora a mensagem nomeia o
- *     item, diz se existe no catálogo e instrui o que cadastrar.
+ *     item, diz se ele existe no catálogo e instrui o que vincular.
  *
- * POR QUE NÃO CRIO O PRODUTO NO BLING SOZINHO: criar produto é escrita no
- * cadastro fiscal do cliente. Um "VISITA TÉCNICA" duplicado aparece na nota e no
- * estoque. Quem decide o que é produto é o dono; o hook avisa e espera.
+ * POR QUE NÃO CRIO PRODUTO NO BLING SOZINHO: é escrita no cadastro fiscal do
+ * cliente. "VISITA TÉCNICA" duplicado aparece na nota e no estoque. Quem decide
+ * o que é produto é o dono; o hook avisa e espera.
  *
- * TRAVAS QUE SE MANTÊM:
- *   1. SÓ CRIA UMA VEZ. Com `pedido_bling` preenchido, não manda de novo.
- *   2. FALHA NÃO DERRUBA A VENDA. O vendedor fechou, isso é fato; o erro fica
- *      registrado.
- *   3. NÃO CRIA CONTATO. Procura pelo CNPJ/CPF; sem contato, para e avisa.
+ * TRAVAS QUE SE MANTÊM: cria uma vez só (`pedido_bling`); falha não derruba a
+ * venda; não cria contato (procura pelo CNPJ/CPF e para se não achar).
  *
  * ARMADILHAS DO JSVM: tudo inline (sem função de topo); `e.next()` sempre;
  * campo `json` se lê com getString + JSON.parse.
@@ -121,13 +115,6 @@ onRecordAfterUpdateSuccess((e) => {
 
     // ---------- 5) Itens: orçamento -> catálogo -> produto do Bling ----------
 
-    /**
-     * Índice do catálogo por nome normalizado, montado UMA vez.
-     *
-     * Normalização: maiúsculas, sem acento, só letras e números. "MÃO DE OBRA
-     * TROCA DE HÉLICE" e "MAO DE OBRA TROCA DE HELICE" casam; "CORREIA A57" e
-     * "CORREIA A58" NÃO casam, que é o comportamento certo.
-     */
     const normalizar = function (txt) {
       let s = String(txt || '').toUpperCase()
       s = s
@@ -143,16 +130,34 @@ onRecordAfterUpdateSuccess((e) => {
     const compactar = function (txt) {
       return normalizar(txt).replace(/[^A-Z0-9]/g, '')
     }
+    const codigosDe = function (txt) {
+      return (
+        String(txt || '')
+          .toUpperCase()
+          .match(/[A-Z]{1,4}[0-9]{3,5}/g) || []
+      )
+    }
 
     const porNome = {}
     const porCompacto = {}
+    const porCodigoModelo = {}
+    const nomesCatalogo = []
     try {
       const catalogo = $app.findRecordsByFilter('catalog_items', 'active = true', '', 1000, 0)
       for (let i = 0; i < catalogo.length; i++) {
-        const nomeN = normalizar(catalogo[i].getString('name'))
-        const nomeC = compactar(catalogo[i].getString('name'))
-        if (nomeN) porNome[nomeN] = catalogo[i]
+        const brutoNome = catalogo[i].getString('name')
+        const nomeN = normalizar(brutoNome)
+        const nomeC = compactar(brutoNome)
+        if (nomeN) {
+          porNome[nomeN] = catalogo[i]
+          nomesCatalogo.push(nomeN)
+        }
         if (nomeC) porCompacto[nomeC] = catalogo[i]
+        const cods = codigosDe(brutoNome)
+        for (let c2 = 0; c2 < cods.length; c2++) {
+          if (!porCodigoModelo[cods[c2]]) porCodigoModelo[cods[c2]] = []
+          porCodigoModelo[cods[c2]].push(catalogo[i])
+        }
       }
     } catch (_) {}
 
@@ -175,11 +180,7 @@ onRecordAfterUpdateSuccess((e) => {
       const valor = Number(it.valor_unitario || 0)
       if (!(qtd > 0)) continue
 
-      /**
-       * CAMINHO 1: o item já aponta para o catálogo (vendedor escolheu da lista).
-       * CAMINHO 2 (NOVO): o item foi digitado à mão; procuro pelo NOME EXATO no
-       * catálogo. Só o nome idêntico normalizado — sem semelhança parcial.
-       */
+      // Degrau 0: o item já aponta para o catálogo (vendedor escolheu da lista).
       let cat = null
       const catId = String(it.catalog_item_id || '')
       if (catId) {
@@ -189,9 +190,34 @@ onRecordAfterUpdateSuccess((e) => {
           cat = null
         }
       }
+
+      const nomeIt = normalizar(it.descricao)
+
+      // Degrau 1: nome exato.
+      if (!cat) cat = porNome[nomeIt] || porCompacto[compactar(it.descricao)] || null
+
+      // Degrau 2: nome do catálogo contido na descrição — o MAIS LONGO.
       if (!cat) {
-        const nomeIt = normalizar(it.descricao)
-        cat = porNome[nomeIt] || porCompacto[compactar(it.descricao)] || null
+        let melhor = null
+        let melhorLen = 0
+        for (let n = 0; n < nomesCatalogo.length; n++) {
+          const nomeCat = nomesCatalogo[n]
+          if (nomeCat.length <= melhorLen) continue
+          if ((' ' + nomeIt + ' ').indexOf(' ' + nomeCat + ' ') >= 0) {
+            melhor = porNome[nomeCat]
+            melhorLen = nomeCat.length
+          }
+        }
+        if (melhor) cat = melhor
+      }
+
+      // Degrau 3: código de modelo em comum, só se identificar UM item.
+      if (!cat) {
+        const noItem = codigosDe(it.descricao)
+        for (let q = 0; q < noItem.length && !cat; q++) {
+          const lista = porCodigoModelo[noItem[q]] || []
+          if (lista.length === 1) cat = lista[0]
+        }
       }
 
       let produtoBling = ''
