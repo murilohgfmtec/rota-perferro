@@ -41,8 +41,7 @@
  *
  * A do Vidroscape (que virou ganha em 15/12, antes deste hook existir) só ganhou
  * OS quando o registro foi salvo de novo em 16/12 — o gatilho é `AfterUpdate`,
- * então não há como gerar para uma venda antiga que nunca mais é tocada. Foi o
- * que fiz: reli e salvei, e a OS-2026-1207 nasceu (tipo `inspection`, 15/01).
+ * então não há como gerar para uma venda antiga que nunca mais é tocada.
  *
  * LIÇÃO: venda antiga que não gerou OS precisa de UM save para destravar. Não
  * existe backfill automático, e inventar OS retroativa em massa geraria agenda
@@ -167,7 +166,48 @@ onRecordAfterUpdateSuccess((e) => {
       }
     } catch (_) {}
 
-    const tecnicoId = neg.getString('responsavel_id') || ''
+    /**
+     * TÉCNICO DAS VENDAS (dono, 16/12/2026).
+     *
+     * PEDIDO: "O único técnico efetivo é o ADRIANO GOMES FERREIRA, logo se uma
+     * negociação o vendedor não colocar [técnico], pode colocar o adriano como
+     * técnico e abrir a OS."
+     *
+     * ANTES: a OS nascia com `technician_id` vazio porque o `responsavel_id` da
+     * negociação é o VENDEDOR, que fecha mas não executa. O dono respondeu:
+     * quem executa é o técnico padrão.
+     *
+     * POR QUE RESOLVO AQUI, ANTES DA AGENDA: o cálculo de ocupação é POR TÉCNICO
+     * e por dia. Usando o vendedor, a conta era feita no calendário de quem não
+     * vai ao cliente — e a vaga do técnico real não era considerada, então duas
+     * vendas podiam cair no mesmo dia dele.
+     *
+     * SE O PADRÃO ESTIVER VAZIO OU INATIVO: cai no `responsavel_id` (comporta-
+     * mento antigo) e a OS nasce sem técnico com aviso no texto. A venda NUNCA
+     * falha por causa disso — venda perdida é pior que OS sem técnico.
+     *
+     * O TÉCNICO PADRÃO VEM DA COLEÇÃO `empresa` (migration 0118), não do código:
+     * o técnico efetivo muda, e id fixo no hook mandaria visita para quem já
+     * saiu da empresa sem ninguém ligar o defeito ao código.
+     */
+    let tecnicoPadrao = ''
+    let nomeTecnicoPadrao = ''
+    try {
+      const empresa = $app.findFirstRecordByFilter('empresa', 'id != ""')
+      tecnicoPadrao = String(empresa.getString('tecnico_padrao_id') || '')
+      // Confiro se a pessoa ainda existe e está ativa: id órfão faria a criação
+      // da OS falhar por relação inexistente.
+      if (tecnicoPadrao) {
+        const pessoa = $app.findRecordById('users', tecnicoPadrao)
+        if (pessoa.getBool('active')) nomeTecnicoPadrao = pessoa.getString('name')
+        else tecnicoPadrao = ''
+      }
+    } catch (_) {
+      tecnicoPadrao = ''
+      nomeTecnicoPadrao = ''
+    }
+
+    const tecnicoId = tecnicoPadrao || neg.getString('responsavel_id') || ''
 
     const acharDia = function (aPartirDe) {
       let meioDias = 1
@@ -353,6 +393,9 @@ onRecordAfterUpdateSuccess((e) => {
         )
         os.set('notes', neg.getString('descricao'))
         os.set('criado_por_nome', 'Venda ' + descricaoNeg)
+        // Técnico padrão também na instalação (dono, 16/12/2026): sem isso a
+        // instalação nasce sem responsável e não aparece na agenda de ninguém.
+        if (tecnicoPadrao) os.set('technician_id', tecnicoPadrao)
         if (equipamentos.length) os.set('equipment_ids', equipamentos)
         os.set('aguarda_producao', true)
         $app.save(os)
@@ -383,7 +426,10 @@ onRecordAfterUpdateSuccess((e) => {
             (dataInstalacao ? ' · OS de instalação em ' : ' · OS de instalação já existente') +
             (dataInstalacao || '') +
             (diaReserva ? ' (dia ' + diaReserva + ' reservado)' : '') +
-            '.',
+            '.' +
+            (tecnicoPadrao
+              ? ' Técnico: ' + (nomeTecnicoPadrao || 'padrão da empresa') + '.'
+              : ' Sem técnico atribuído.'),
         )
         inter.set('autor_nome', 'Rota')
         inter.set('quando', new Date().toISOString())
@@ -454,24 +500,21 @@ onRecordAfterUpdateSuccess((e) => {
       os.set('status', 'open')
       os.set('priority', tipoFila === 'corretiva' ? 'high' : 'medium')
       /**
-       * A OS NASCE SEM TÉCNICO — e isso precisa aparecer (16/12/2026).
+       * TÉCNICO na OS: o padrão da empresa (hoje o Adriano).
        *
-       * MEDIDO: as duas vendas do Régis geraram OS com `technician_id` vazio.
-       * O `responsavel_id` da negociação é o VENDEDOR, que fecha mas não
-       * executa: colocá-lo como técnico esconderia a visita de quem realmente
-       * vai ao cliente. Então o campo fica vazio de propósito, e a OS avisa em
-       * texto que falta escolher alguém.
-       *
-       * Sem esse aviso, a visita fica órfã: não aparece na lista de nenhum
-       * técnico e ninguém sabe que existe até o cliente cobrar.
+       * O aviso "definir técnico" no texto só aparece quando NÃO existe padrão
+       * configurado — avisar isso numa OS que já tem técnico confundiria quem lê.
        */
+      if (tecnicoPadrao) os.set('technician_id', tecnicoPadrao)
       os.set(
         'description',
         'Venda: ' +
           descricaoNeg +
           (modelo ? ' — ' + modelo : '') +
-          '. ATENÇÃO: definir o técnico responsável — esta OS veio de uma venda ' +
-          'e não tem técnico atribuído.',
+          (tecnicoPadrao
+            ? '.'
+            : '. ATENÇÃO: definir o técnico responsável — esta OS veio de uma venda ' +
+              'e não tem técnico atribuído.'),
       )
       os.set('notes', neg.getString('descricao'))
       os.set('criado_por_nome', 'Venda ' + descricaoNeg)
@@ -495,7 +538,10 @@ onRecordAfterUpdateSuccess((e) => {
             (rotulo[tipoFila] || tipoFila) +
             ') em ' +
             escolhido.data +
-            '. Falta definir o técnico responsável.',
+            '.' +
+            (tecnicoPadrao
+              ? ' Técnico: ' + (nomeTecnicoPadrao || 'padrão da empresa') + '.'
+              : ' Falta definir o técnico responsável.'),
         )
         inter.set('autor_nome', 'Rota')
         inter.set('quando', new Date().toISOString())
