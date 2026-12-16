@@ -549,6 +549,166 @@ routerAdd(
 )
 
 // ---------------------------------------------------------------------------
+// 14) PEDIDOS EM UMA SITUACAO DENTRO DE UM PERIODO (16/12/2026)
+// ---------------------------------------------------------------------------
+/**
+ * GET /backend/v1/bling/pedidos/periodo?situacao=76706&de=2026-01-01&ate=2026-12-16
+ *
+ * POR QUE EXISTE: o dono perguntou quantos dos pedidos em ACERTO sao de
+ * 01/01/2026 ate hoje. A rota `contar` responde o total historico; esta
+ * responde o RECORTE — e devolve a contagem por situacao dentro do periodo,
+ * para provar que as parecidas (METALURGICA/ELETRICA ACERTO) ficaram fora.
+ *
+ * SEPARADA DE PROPOSITO: a `contar` esta no ar e funcionando. Uma rota nova
+ * nao arrisca o que ja foi entregue.
+ *
+ * A data do pedido vem como texto `YYYY-MM-DD`; comparo em texto ISO, que
+ * ordena igual a data e nao depende de fuso nem de conversao.
+ * O filtro de data do proprio Bling corta por data de REGISTRO, nao pela data
+ * do pedido — por isso o recorte e feito aqui.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/pedidos/periodo',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador consulta os pedidos do Bling.')
+    }
+
+    const BASE_BLING = 'https://api.bling.com.br/Api/v3'
+    const chave = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+
+    let token = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto && segredo) token = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!token) token = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!token) return e.json(400, { error: 'Bling sem token. Autorize o Bling antes.' })
+
+    const q = e.request.url.query()
+    const situacaoPedida = String(q.get('situacao') || '').trim()
+    const de = String(q.get('de') || '').trim()
+    const ate = String(q.get('ate') || '').trim()
+
+    const cab = { Authorization: 'Bearer ' + token, Accept: 'application/json' }
+    const porSituacao = {}
+    const pedidos = []
+    let pagina = 1
+    let lidos = 0
+    let semData = 0
+    let erroApi = ''
+
+    for (pagina = 1; pagina <= 80; pagina++) {
+      let r = null
+      try {
+        r = $http.send({
+          url: BASE_BLING + '/pedidos/vendas?pagina=' + pagina + '&limite=100',
+          method: 'GET',
+          headers: cab,
+          timeout: 45,
+        })
+      } catch (err) {
+        erroApi = 'falha de rede na pagina ' + pagina + ': ' + String(err)
+        break
+      }
+      if (r.statusCode === 401) {
+        return e.json(401, { error: 'Bling recusou o token. Reautorize o Bling.' })
+      }
+      if (r.statusCode === 429) {
+        const inicio = Date.now()
+        while (Date.now() - inicio < 700) {
+          /* espera ativa — $sleep nao existe no JSVM */
+        }
+        pagina--
+        continue
+      }
+      if (r.statusCode < 200 || r.statusCode >= 300) {
+        erroApi = 'Bling respondeu ' + r.statusCode + ' na pagina ' + pagina
+        break
+      }
+
+      let lista = []
+      try {
+        lista = (r.json && r.json.data) || []
+      } catch (_) {
+        lista = []
+      }
+      if (!lista.length) break
+
+      for (let i = 0; i < lista.length; i++) {
+        const p = lista[i] || {}
+        const situ = p.situacao || {}
+        const idS = String(situ.id || '')
+        const nomeS = String(situ.nome || situ.descricao || '')
+        if (!idS) continue
+        lidos++
+
+        const data = String(p.data || '').slice(0, 10)
+        let dentro = true
+        if (!data) {
+          dentro = false
+          semData++
+        } else {
+          if (de && data < de) dentro = false
+          if (ate && data > ate) dentro = false
+        }
+        if (!dentro) continue
+
+        if (!porSituacao[idS]) porSituacao[idS] = { situacao_id: idS, nome: nomeS, quantidade: 0 }
+        porSituacao[idS].quantidade++
+
+        if (situacaoPedida && idS === situacaoPedida) {
+          pedidos.push({
+            numero: p.numero || '',
+            data: data,
+            cliente: (p.contato && p.contato.nome) || '',
+            total: p.total || 0,
+          })
+        }
+      }
+
+      if (lista.length < 100) break
+    }
+
+    const contagem = []
+    for (const k in porSituacao) contagem.push(porSituacao[k])
+    contagem.sort(function (a, b) {
+      return b.quantidade - a.quantidade
+    })
+
+    let achou = null
+    for (let i = 0; i < contagem.length; i++) {
+      if (String(contagem[i].situacao_id) === situacaoPedida) achou = contagem[i]
+    }
+
+    const soma = (function () {
+      let s = 0
+      for (let i = 0; i < contagem.length; i++) s += contagem[i].quantidade
+      return s
+    })()
+
+    return e.json(200, {
+      situacao_pedida: situacaoPedida,
+      nome_da_situacao: achou ? achou.nome : '',
+      periodo: { de: de, ate: ate },
+      quantidade_no_periodo: achou ? achou.quantidade : 0,
+      soma_de_todas_as_situacoes_no_periodo: soma,
+      total_de_pedidos_lidos_no_bling: lidos,
+      pedidos_sem_data: semData,
+      paginas_lidas: pagina,
+      erro: erroApi,
+      contagem_no_periodo: contagem,
+      pedidos_da_situacao: pedidos.slice(0, 60),
+    })
+  },
+  $apis.requireAuth(),
+)
+
+// ---------------------------------------------------------------------------
 // 10) CRIAR CONTATO (CLIENTE) NO BLING — preservado do original
 // ---------------------------------------------------------------------------
 /**
@@ -1167,6 +1327,13 @@ routerAdd(
     const q = e.request.url.query()
     const situacaoPedida = String(q.get('situacao') || '').trim()
 
+    // PERIODO (16/12/2026). O dono perguntou "quantos desses pedidos sao de 1 de
+    // janeiro de 2026 ate hoje". Comparo em TEXTO ISO (YYYY-MM-DD): funciona
+    // lexicalmente e nao depende de fuso — o Bling devolve a data do pedido
+    // como texto, sem hora.
+    const dataInicial = String(q.get('de') || '').trim()
+    const dataFinal = String(q.get('ate') || '').trim()
+
     const cab = { Authorization: 'Bearer ' + token, Accept: 'application/json' }
 
     // Contagem POR ID de situacao — e o que prova que as parecidas ficaram fora.
@@ -1175,7 +1342,6 @@ routerAdd(
     let pagina = 1
     let totalLido = 0
     let erroApi = ''
-
     for (pagina = 1; pagina <= 60; pagina++) {
       let r = null
       try {
@@ -1234,8 +1400,6 @@ routerAdd(
           })
         }
       }
-
-      if (lista.length < 100) break
     }
 
     const contagem = []
