@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-16T17:33:54.964Z",
+  "generatedAt": "2026-12-16T17:57:12.823Z",
   "collections": [
     {
       "name": "users",
@@ -3073,6 +3073,19 @@
         "CREATE UNIQUE INDEX idx_ciencia_unica ON conserto_ciencia (usuario_id, conserto_id, etapa)",
         "CREATE INDEX idx_ciencia_usuario ON conserto_ciencia (usuario_id)"
       ]
+    },
+    {
+      "name": "bling_vendedores",
+      "type": "base",
+      "apiRules": {
+        "list": null,
+        "view": null,
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [],
+      "indexes": []
     }
   ]
 }

@@ -23,6 +23,24 @@
  * contido na descrição, o mais longo → código de modelo único); NUNCA pedido
  * parcial; e mensagem que diz o que fazer.
  *
+ * ---------------------------------------------------------------------------
+ * VENDEDOR NO PEDIDO (dono, 16/12/2026 — segunda rodada):
+ * "O pedido aberto no bling ficou correto, exceto que ele não colocou o
+ * vendedor, coloquei agora o regis manualmente nos pedidos."
+ *
+ * O pedido de venda do Bling TEM campo próprio de vendedor (`vendedor.id`), e o
+ * id vem de um cadastro de VENDEDORES separado do cadastro de contatos. Eu não
+ * mandava esse campo, então o pedido nascia sem comissão e o dono escolhia a
+ * pessoa na mão, pedido por pedido.
+ *
+ * DE ONDE VEM O ID: do espelho `bling_vendedores`, alimentado pela rota
+ * `/bling/vendedores/sincronizar`. NÃO consulto o Bling aqui de propósito: este
+ * hook já faz duas chamadas (contato e pedido), e uma terceira aumenta a chance
+ * de 504 no gateway e de bater no limite de 3 req/s — já aconteceu neste fluxo.
+ *
+ * QUEM É O VENDEDOR: o `responsavel_id` da negociação, que é quem fechou a
+ * venda. NÃO é o `tecnico_padrao_id` — esse é quem executa o serviço.
+ *
  * ⚠ FILTRO DO CATÁLOGO: uso 'id != ""' e não 'active = true'.
  * Aprendi medindo: `active = true` devolvia lista VAZIA dentro do hook e a
  * conciliação não acontecia, embora a mesma consulta pela API respondesse 131
@@ -278,6 +296,43 @@ onRecordAfterUpdateSuccess((e) => {
       return
     }
 
+    // ---------- 5b) Vendedor do Bling (dono, 16/12/2026) ----------
+    /**
+     * PEDIDO: "O pedido aberto no bling ficou correto, exceto que ele não
+     * colocou o vendedor, coloquei agora o regis manualmente nos pedidos."
+     *
+     * O pedido de venda do Bling tem campo PRÓPRIO de vendedor (`vendedor.id`),
+     * e esse id vem de um cadastro separado do de contatos. Sem ele o pedido
+     * nasce sem comissão e alguém escolhe a pessoa na mão em cada pedido.
+     *
+     * DE ONDE VEM O ID: do espelho `bling_vendedores`, alimentado pela rota
+     * `/bling/vendedores/sincronizar`. NÃO consulto o Bling aqui de propósito:
+     * este hook já faz duas chamadas (contato e pedido) e uma terceira aumenta
+     * a chance de 504/limite de 3 req/s — já aconteceu neste fluxo.
+     *
+     * QUEM É O VENDEDOR: o `responsavel_id` da negociação, que é quem fechou a
+     * venda. NÃO é o `tecnico_padrao_id` — esse é quem executa o serviço.
+     *
+     * SE NÃO ACHAR O VÍNCULO: mando o pedido SEM vendedor, em vez de travar a
+     * venda. Venda sem comissão se corrige no Bling em dois cliques; venda que
+     * não vira pedido trava o faturamento.
+     */
+    let vendedorBling = ''
+    let nomeVendedorBling = ''
+    try {
+      const respId = neg.getString('responsavel_id')
+      if (respId) {
+        const vinculo = $app.findFirstRecordByFilter('bling_vendedores', 'usuario_rota_id = {:u}', {
+          u: respId,
+        })
+        vendedorBling = String(vinculo.getString('bling_id') || '')
+        nomeVendedorBling = String(vinculo.getString('nome') || '')
+      }
+    } catch (_) {
+      // Sem espelho ou sem vínculo: segue sem vendedor. Nunca lança.
+      vendedorBling = ''
+    }
+
     // ---------- 6) Observações e forma de pagamento ----------
     const pedacos = []
     const descNeg = String(neg.getString('descricao') || '').trim()
@@ -360,6 +415,13 @@ onRecordAfterUpdateSuccess((e) => {
         numeroDocumento: contato.numeroDocumento,
       },
       itens: itensBling,
+      /**
+       * VENDEDOR DO PEDIDO (16/12/2026). Só entra quando o vínculo existe:
+       * `{ id: 0 }` ou nome vazio fariam o Bling recusar o pedido inteiro por
+       * referência inválida — e aí eu perderia a venda para não perder a
+       * comissão.
+       */
+      ...(vendedorBling ? { vendedor: { id: Number(vendedorBling) } } : {}),
       /**
        * NÃO ENVIO `situacao`.
        *
@@ -454,7 +516,11 @@ onRecordAfterUpdateSuccess((e) => {
         ok
           ? 'Pedido criado no Bling (Em aberto): ' +
               (corpo.data ? corpo.data.numero || '' : '') +
-              '.'
+              '.' +
+              (vendedorBling
+                ? ' Vendedor: ' + (nomeVendedorBling || vendedorBling) + '.'
+                : ' SEM vendedor: nenhum vínculo entre o responsável e um vendedor do Bling' +
+                  ' — vincule em Bling › Vendedores para a comissão sair automática.')
           : 'Não foi possível criar o pedido no Bling: ' + neg.getString('pedido_bling_erro'),
       )
       inter.set('quando', new Date().toISOString())
