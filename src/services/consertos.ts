@@ -154,6 +154,25 @@ export interface RespostaConsertos {
   total?: number
 }
 
+/** Um aviso: o conserto que está esperando esta pessoa numa etapa. */
+export interface AvisoConserto {
+  id: string
+  numero: string
+  equipamento: string
+  cliente: string
+  valor: number
+  entrada_em: string
+  avaliado_em: string
+  etapa: EtapaConserto
+}
+
+export interface RespostaAvisos {
+  papel: string
+  etapa: string
+  total: number
+  itens: AvisoConserto[]
+}
+
 export interface DadosAbertura {
   client_id: string
   cliente_nome?: string
@@ -177,6 +196,45 @@ export const consertosService = {
       throw new Error('Não foi possível carregar os consertos.')
     }
     return (await res.json()) as RespostaConsertos
+  },
+
+  /**
+   * QUANTOS AVISOS ESTA PESSOA TEM — é o número do contador.
+   *
+   * "Novo" = o conserto está na etapa que interessa ao papel dela (o admin: em
+   * avaliação; o vendedor: avaliação finalizada) E ela ainda não abriu.
+   *
+   * Falha de rede devolve zero em vez de estourar: o contador é um aviso, não
+   * pode derrubar o funil de vendas que está aberto.
+   */
+  async avisos(): Promise<RespostaAvisos> {
+    try {
+      const res = await fetch(`${baseUrl}/backend/v1/consertos/avisos`, {
+        headers: { Authorization: pb.authStore.token },
+      })
+      if (!res.ok) return { papel: '', etapa: '', total: 0, itens: [] }
+      return (await res.json()) as RespostaAvisos
+    } catch {
+      return { papel: '', etapa: '', total: 0, itens: [] }
+    }
+  },
+
+  /**
+   * MARCA COMO VISTO — chamado ao abrir o conserto.
+   *
+   * É o que faz o contador baixar. Falha em silêncio: se não marcar, o número
+   * continua lá, o que é melhor que um erro na cara de quem só abriu um cartão.
+   */
+  async marcarVisto(consertoId: string, etapa?: EtapaConserto): Promise<void> {
+    try {
+      await fetch(`${baseUrl}/backend/v1/consertos/visto`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
+        body: JSON.stringify({ conserto_id: consertoId, etapa }),
+      })
+    } catch {
+      /* o contador tenta de novo na próxima abertura */
+    }
   },
 
   async criar(dados: DadosAbertura): Promise<Conserto> {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import {
@@ -6,6 +6,7 @@ import {
   ETAPAS_CONSERTO,
   COR_ETAPA_CONSERTO,
   diasDesde,
+  type AvisoConserto,
   type Conserto,
   type EtapaConserto,
 } from '@/services/consertos'
@@ -26,7 +27,6 @@ import {
   Plus,
   Search,
   Loader2,
-  ChevronRight,
   User,
   Clock,
   Wallet,
@@ -35,7 +35,8 @@ import {
   CheckCircle2,
   XCircle,
   PackageCheck,
-  ChevronDown,
+  Bell,
+  ChevronRight,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -55,51 +56,67 @@ import { toast } from 'sonner'
  * avaliação, Avaliação finalizada, Pronto para retirada, Concerto finalizado
  * (apenas admin), Sem concerto (apenas admin)."
  *
- * AS DUAS VISÕES
- *  - VENDEDOR: três colunas. Ele abre a ordem, o técnico avalia, o orçamento
- *    chega em "Avaliação finalizada", o vendedor envia ao cliente e marca
- *    aprovado → "Pronto para retirada". As duas últimas colunas não existem
- *    para ele (regra na coleção, não só na tela).
- *  - ADMIN: as cinco colunas, incluindo o encerramento (entregue) e o
- *    "Sem concerto".
+ * OS AVISOS (segundo pedido, mesma data)
+ * "Para os administradores quando alguém criar uma nova OS de concerto; para os
+ * vendedores quando tiverem novos orçamentos de concertos. Um contador ou
+ * alguma coisa mostrando no botão que troca a tela para o funil de concertos."
  *
- * O TÉCNICO não entra aqui — decisão do dono. O trabalho dele é preencher a
- * avaliação; ele chega pela ordem de serviço, não pelo funil.
+ * Resposta em três camadas, da mais discreta para a mais visível:
+ *  1. CONTADOR no botão "Consertos" (em `ComercialFunil.tsx`): número pequeno,
+ *     só aparece quando há algo novo. Um zero permanente é ruído.
+ *  2. PAINEL DE AVISOS no topo da aba: lista o que está esperando ESTA pessoa,
+ *     com o número e o que fazer. Só aparece quando há algo.
+ *  3. DESTAQUE no cartão: o conserto novo ganha uma marca, para não se perder
+ *     entre os antigos da mesma coluna.
+ *
+ * "NOVO" É POR PESSOA: abrir o cartão marca como visto só para quem abriu. É
+ * por isso que a ciência vive numa tabela (`conserto_ciencia`) e não num campo
+ * do conserto — senão o primeiro vendedor a olhar apagaria o aviso do outro.
  */
 export default function ConsertosFunil() {
   const { user } = useAuth()
   const ehAdmin = user?.role === 'admin'
 
   const [itens, setItens] = useState<Conserto[]>([])
+  const [avisos, setAvisos] = useState<AvisoConserto[]>([])
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
   const [busca, setBusca] = useState('')
 
-  // nova ordem
   const [novaAberta, setNovaAberta] = useState(false)
-
-  // detalhe
   const [aberto, setAberto] = useState<Conserto | null>(null)
 
-  const carregar = async () => {
+  const carregar = useCallback(async () => {
     setCarregando(true)
     setErro('')
     try {
-      const r = await consertosService.lista()
+      const [r, a] = await Promise.all([consertosService.lista(), consertosService.avisos()])
       setItens(r.itens || [])
+      setAvisos(a.itens || [])
     } catch (e) {
       setErro(e instanceof Error ? e.message : 'Não foi possível carregar os consertos.')
     } finally {
       setCarregando(false)
     }
-  }
+  }, [])
 
   useEffect(() => {
     void carregar()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [carregar])
 
-  /** Colunas que ESTE usuário enxerga. */
+  /**
+   * ABRIR O CARTÃO MARCA COMO VISTO — e o aviso sai da lista na hora.
+   *
+   * Faço a remoção local ANTES da resposta do servidor: o contador precisa
+   * responder ao clique, não à rede. Se a chamada falhar, o item volta na
+   * próxima carga — e o número continua certo no servidor.
+   */
+  const abrir = (c: Conserto) => {
+    setAberto(c)
+    setAvisos((atual) => atual.filter((a) => a.id !== c.id))
+    void consertosService.marcarVisto(c.id, c.status)
+  }
+
   const colunas = useMemo(
     () => ETAPAS_CONSERTO.filter((e) => e.visivel_para === 'todos' || ehAdmin),
     [ehAdmin],
@@ -119,8 +136,8 @@ export default function ConsertosFunil() {
   }, [itens, busca])
 
   const porEtapa = (chave: EtapaConserto) => filtrados.filter((c) => c.status === chave)
+  const idsNovos = useMemo(() => new Set(avisos.map((a) => a.id)), [avisos])
 
-  /** Total em bancada: o que ainda não foi entregue nem descartado. */
   const emBancada = filtrados.filter(
     (c) => c.status !== 'concerto_finalizado' && c.status !== 'sem_concerto',
   ).length
@@ -145,7 +162,7 @@ export default function ConsertosFunil() {
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
               placeholder="Cliente, aparelho ou nº"
-              className="bg-slate-900 border-slate-700 text-xs text-white h-8 pl-8 w-44 sm:w-56"
+              className="bg-slate-900 border-slate-700 text-xs text-white h-8 pl-8 w-40 sm:w-56"
             />
           </div>
           <Button
@@ -166,13 +183,24 @@ export default function ConsertosFunil() {
         </Card>
       )}
 
+      {/* ---------- PAINEL DE AVISOS ---------- */}
+      {avisos.length > 0 && !carregando && (
+        <PainelAvisos
+          avisos={avisos}
+          ehAdmin={ehAdmin}
+          onAbrir={(id) => {
+            const c = itens.find((x) => x.id === id)
+            if (c) abrir(c)
+          }}
+        />
+      )}
+
       {carregando ? (
         <div className="flex items-center gap-2 text-[11px] text-slate-400">
           <Loader2 className="w-3.5 h-3.5 animate-spin" /> Carregando consertos...
         </div>
       ) : (
         <>
-          {/* ---------- Kanban (desktop) ---------- */}
           <div className="hidden lg:flex gap-3 overflow-x-auto pb-2">
             {colunas.map((etapa) => {
               const lista = porEtapa(etapa.chave)
@@ -184,9 +212,14 @@ export default function ConsertosFunil() {
                     <span className="text-[11px] font-bold text-white">{etapa.nome}</span>
                     <span className="text-[10px] text-slate-500 ml-auto">{lista.length}</span>
                   </div>
-                  <div className="space-y-1.5 max-h-[calc(100vh-320px)] overflow-y-auto pr-0.5">
+                  <div className="space-y-1.5 max-h-[calc(100vh-360px)] overflow-y-auto pr-0.5">
                     {lista.map((c) => (
-                      <CartaoConserto key={c.id} conserto={c} onAbrir={() => setAberto(c)} />
+                      <CartaoConserto
+                        key={c.id}
+                        conserto={c}
+                        novo={idsNovos.has(c.id)}
+                        onAbrir={() => abrir(c)}
+                      />
                     ))}
                     {lista.length === 0 && (
                       <p className="text-[10px] text-slate-600 px-2 py-3 border border-dashed border-slate-800 rounded-lg text-center">
@@ -199,7 +232,6 @@ export default function ConsertosFunil() {
             })}
           </div>
 
-          {/* ---------- Lista por etapa (celular) ---------- */}
           <div className="lg:hidden space-y-2.5">
             {colunas.map((etapa) => {
               const lista = porEtapa(etapa.chave)
@@ -214,7 +246,12 @@ export default function ConsertosFunil() {
                   </div>
                   <div className="space-y-1.5">
                     {lista.map((c) => (
-                      <CartaoConserto key={c.id} conserto={c} onAbrir={() => setAberto(c)} />
+                      <CartaoConserto
+                        key={c.id}
+                        conserto={c}
+                        novo={idsNovos.has(c.id)}
+                        onAbrir={() => abrir(c)}
+                      />
                     ))}
                   </div>
                 </Card>
@@ -255,30 +292,136 @@ export default function ConsertosFunil() {
 }
 
 /**
- * CARTÃO — quatro informações, no padrão aprovado no painel de produção.
+ * PAINEL DE AVISOS — o recado explícito no topo da aba.
+ *
+ * O contador do botão diz "tem 2". Este painel diz QUAIS e O QUE FAZER — porque
+ * um número sozinho obriga a procurar o cartão no meio de dez colunas.
+ *
+ * Texto diferente por papel, porque a ação é diferente:
+ *  - admin: "N aparelho(s) chegaram para avaliação" (ele distribui/conferere)
+ *  - vendedor: "N orçamento(s) prontos para enviar ao cliente" (ele age)
+ */
+function PainelAvisos({
+  avisos,
+  ehAdmin,
+  onAbrir,
+}: {
+  avisos: AvisoConserto[]
+  ehAdmin: boolean
+  onAbrir: (id: string) => void
+}) {
+  const [expandido, setExpandido] = useState(true)
+  const n = avisos.length
+
+  return (
+    <Card className="bg-amber-950/25 border-amber-700/50 p-2.5">
+      <button
+        type="button"
+        onClick={() => setExpandido((v) => !v)}
+        className="w-full flex items-center gap-2 min-h-[36px] text-left"
+      >
+        <span className="relative shrink-0">
+          <Bell className="w-4 h-4 text-amber-300" />
+          {/* bolinha: o mesmo sinal do contador, para a pessoa ligar os dois */}
+          <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[#121926]" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-xs font-bold text-amber-100">
+            {ehAdmin
+              ? `${n} aparelho${n > 1 ? 's' : ''} para avaliar`
+              : `${n} orçamento${n > 1 ? 's' : ''} pronto${n > 1 ? 's' : ''} para enviar`}
+          </span>
+          <span className="block text-[10px] text-amber-200/80">
+            {ehAdmin
+              ? 'Chegaram na bancada e você ainda não abriu'
+              : 'O técnico terminou a avaliação e espera você'}
+          </span>
+        </span>
+        <ChevronRight
+          className={`w-4 h-4 text-amber-300 transition-transform shrink-0 ${expandido ? 'rotate-90' : ''}`}
+        />
+      </button>
+
+      {expandido && (
+        <div className="mt-2 space-y-1.5">
+          {avisos.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => onAbrir(a.id)}
+              className="w-full text-left rounded-lg bg-[#121926]/80 border border-amber-800/40 px-2.5 py-2 hover:border-amber-600/60 transition-colors min-h-[44px]"
+            >
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-[11px] font-bold text-white shrink-0">
+                  {a.numero}
+                </span>
+                {a.valor > 0 && (
+                  <span className="text-[10px] font-semibold text-[#81C64D] shrink-0">
+                    {moeda(a.valor)}
+                  </span>
+                )}
+                <span className="text-[10px] text-amber-300 ml-auto shrink-0">
+                  {a.avaliado_em
+                    ? `avaliado em ${br(a.avaliado_em)}`
+                    : a.entrada_em
+                      ? `entrou em ${br(a.entrada_em)}`
+                      : ''}
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-200 truncate mt-0.5">
+                {a.equipamento}
+                {a.cliente ? ` · ${a.cliente}` : ''}
+              </p>
+            </button>
+          ))}
+        </div>
+      )}
+    </Card>
+  )
+}
+
+/**
+ * CARTÃO — quatro informações e a marca de "novo".
  *
  * O que se pergunta ao olhar para a bancada, nesta ordem: qual aparelho é, de
- * quem, com quem está, e há quanto tempo. O valor aparece só quando já existe
- * (é o que o vendedor precisa para cobrar), e nunca em vermelho.
+ * quem, com quem está, e há quanto tempo.
+ *
+ * "NOVO" é um ponto âmbar no canto e uma borda âmbar: discreto o bastante para
+ * não virar alarme, visível o bastante para achar o cartão na coluna.
  */
-function CartaoConserto({ conserto: c, onAbrir }: { conserto: Conserto; onAbrir: () => void }) {
+function CartaoConserto({
+  conserto: c,
+  novo,
+  onAbrir,
+}: {
+  conserto: Conserto
+  novo?: boolean
+  onAbrir: () => void
+}) {
   const etapa = ETAPAS_CONSERTO.find((e) => e.chave === c.status)
   const cor = COR_ETAPA_CONSERTO[etapa?.cor || 'sky']
   const dias = diasDesde(c.entrada_em)
   const parado = dias >= 7 && c.status !== 'concerto_finalizado' && c.status !== 'sem_concerto'
 
+  const borda = novo ? 'border-amber-500/60' : parado ? 'border-rose-700/70' : 'border-slate-700'
+
   return (
     <button
       type="button"
       onClick={onAbrir}
-      className={`w-full text-left rounded-xl bg-slate-900/70 border overflow-hidden ${
-        parado ? 'border-rose-700/70' : 'border-slate-700'
-      } hover:border-slate-500 transition-colors`}
+      className={`relative w-full text-left rounded-xl bg-slate-900/70 border overflow-hidden ${borda} hover:border-slate-500 transition-colors`}
     >
+      {novo && (
+        <span
+          className="absolute top-2 right-2 w-2 h-2 rounded-full bg-amber-400"
+          title="Novo para você"
+        />
+      )}
+
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5">
         <span className="font-mono text-xs font-bold text-white shrink-0">{c.numero}</span>
         <span
-          className={`text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wide shrink-0 ${cor.chip}`}
+          className={`text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase tracking-wide shrink-0 ${cor.chip} ${novo ? 'mr-3' : ''}`}
         >
           {etapa?.nome || c.status}
         </span>
@@ -354,20 +497,27 @@ function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: 
   const [salvando, setSalvando] = useState(false)
 
   useEffect(() => {
+    let ativo = true
     const t = setTimeout(() => {
       pb.collection('clients')
         .getList(1, 20, {
           filter: buscaCliente ? `name ~ "${buscaCliente.replace(/"/g, '')}"` : '',
           sort: 'name',
         })
-        .then((r) => setClientes(r.items as Array<{ id: string; name: string }>))
-        .catch(() => setClientes([]))
+        .then((r) => {
+          if (ativo) setClientes(r.items as Array<{ id: string; name: string }>)
+        })
+        .catch(() => {
+          if (ativo) setClientes([])
+        })
     }, 300)
-    return () => clearTimeout(t)
+    return () => {
+      ativo = false
+      clearTimeout(t)
+    }
   }, [buscaCliente])
 
   useEffect(() => {
-    // Técnicos: usa a rota da equipe, que já resolve quem pode executar OS.
     fetch(`${import.meta.env.VITE_POCKETBASE_URL || ''}/backend/v1/equipe/tecnicos`, {
       headers: { Authorization: pb.authStore.token },
     })
@@ -541,10 +691,8 @@ function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: 
  *    como ser resolvida.
  *  - DIAGNÓSTICO + SERVIÇOS + PEÇAS: o que foi feito, em texto. Não virou
  *    item de catálogo de propósito — é conserto avulso, não venda.
- *  - FOTOS ANTES e DEPOIS: campo de arquivo, comprimido no navegador.
+ *  - FOTOS ANTES e DEPOIS: campo de arquivo.
  *  - VALOR: o orçamento. O servidor recusa finalizar a avaliação sem ele.
- *  - BOTÕES DE ETAPA: cada um leva à próxima etapa possível, e o rótulo diz o
- *    que vai acontecer. O vendedor não vê os botões das etapas finais.
  */
 function ModalConserto({
   conserto: c,
@@ -574,7 +722,6 @@ function ModalConserto({
   const etapa = ETAPAS_CONSERTO.find((e) => e.chave === c.status)
   const cor = COR_ETAPA_CONSERTO[etapa?.cor || 'sky']
 
-  /** Salva os campos de texto e, se houver, as fotos novas. */
   const salvarCampos = async (silencioso = false): Promise<boolean> => {
     setSalvando(true)
     try {
@@ -587,11 +734,6 @@ function ModalConserto({
       }
       if (motivo && ehAdmin) dados.motivo_sem_concerto = motivo
 
-      /**
-       * FOTOS — o PocketBase substitui o campo inteiro quando recebe FormData.
-       * Para ACRESCENTAR, mando os nomes que já existem + os novos arquivos.
-       * Mandar só os novos apagaria as fotos anteriores (lição do catálogo).
-       */
       if (antes.length || depois.length) {
         const fd = new FormData()
         for (const [k, v] of Object.entries(dados)) fd.append(k, String(v ?? ''))
@@ -614,8 +756,6 @@ function ModalConserto({
   }
 
   const mover = async (status: EtapaConserto, extras?: Record<string, unknown>) => {
-    // Salva o que está na tela antes de mudar de etapa: o servidor valida o
-    // valor e o diagnóstico JÁ gravados, não o que está no formulário.
     const ok = await salvarCampos(true)
     if (!ok) return
     setSalvando(true)
@@ -704,7 +844,6 @@ function ModalConserto({
   return (
     <div className="fixed inset-0 z-50 bg-black/70 flex items-start justify-center p-2 sm:p-3 overflow-y-auto">
       <div className="w-full max-w-2xl bg-[#121926] border border-slate-700 rounded-xl my-2 sm:my-4">
-        {/* cabeçalho */}
         <div className="flex items-start justify-between gap-2 p-3 border-b border-slate-800">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 flex-wrap">
@@ -733,7 +872,6 @@ function ModalConserto({
         </div>
 
         <div className="p-3 space-y-3">
-          {/* o que o cliente disse — somente leitura, foi digitado na abertura */}
           {c.problema_cliente && (
             <div className="rounded-lg bg-slate-800/60 border border-slate-700 p-2.5">
               <p className="text-[10px] uppercase tracking-wide text-slate-400 font-semibold mb-0.5">
@@ -773,7 +911,6 @@ function ModalConserto({
             {galeria('fotos_depois', 'Fotos — depois', c.fotos_depois || [])}
           </div>
 
-          {/* motivo de não ter conserto — só admin encerra assim */}
           {ehAdmin &&
             (mostrarSemConcerto || c.status === 'sem_concerto' || c.motivo_sem_concerto) && (
               <div className="space-y-1">
@@ -789,7 +926,6 @@ function ModalConserto({
             )}
         </div>
 
-        {/* ações */}
         <div className="p-3 border-t border-slate-800 space-y-2">
           <Button
             onClick={() => void salvarCampos()}
@@ -801,7 +937,6 @@ function ModalConserto({
           </Button>
 
           <div className="flex flex-wrap gap-2">
-            {/* EM AVALIAÇÃO → finaliza a avaliação (valor obrigatório) */}
             {c.status === 'em_avaliacao' && (
               <Button
                 onClick={() => void mover('avaliacao_finalizada')}
@@ -812,7 +947,6 @@ function ModalConserto({
               </Button>
             )}
 
-            {/* AVALIAÇÃO FINALIZADA → o vendedor decide o que o cliente respondeu */}
             {c.status === 'avaliacao_finalizada' && (
               <>
                 <Button
@@ -835,7 +969,6 @@ function ModalConserto({
               </>
             )}
 
-            {/* PRONTO PARA RETIRADA → admin fecha a entrega */}
             {ehAdmin && c.status === 'pronto_retirada' && (
               <Button
                 onClick={() => void mover('concerto_finalizado')}
@@ -846,7 +979,6 @@ function ModalConserto({
               </Button>
             )}
 
-            {/* SEM CONCERTO — só admin */}
             {ehAdmin && c.status !== 'sem_concerto' && mostrarSemConcerto && (
               <Button
                 onClick={() => void mover('sem_concerto', { motivo_sem_concerto: motivo })}
@@ -871,8 +1003,8 @@ function ModalConserto({
           {c.status === 'avaliacao_finalizada' && (
             <p className="text-[10px] text-slate-500 text-center">
               <Clock className="w-3 h-3 inline mr-1" />
-              Enviado ao cliente em {c.enviado_em || '—'} · parado há{' '}
-              {diasDesde(c.avaliado_em || c.entrada_em)} dia(s)
+              Avaliado em {br(c.avaliado_em)} · parado há {diasDesde(c.avaliado_em || c.entrada_em)}{' '}
+              dia(s)
             </p>
           )}
         </div>
@@ -887,4 +1019,10 @@ function moeda(v: number): string {
     currency: 'BRL',
     maximumFractionDigits: 2,
   })
+}
+
+/** Data ISO em dd/mm — para caber no painel de avisos. */
+function br(iso: string): string {
+  if (!iso || iso.length < 10) return '—'
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 }

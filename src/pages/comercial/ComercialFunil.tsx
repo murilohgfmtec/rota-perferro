@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import { crmService, type EtapaFunil, type Negociacao } from '@/services/crm'
 import ConsertosFunil from './ConsertosFunil'
+import { consertosService } from '@/services/consertos'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -89,12 +89,46 @@ export default function ComercialFunil() {
   const [busca, setBusca] = useState('')
   const [mostrarFinalizadas, setMostrarFinalizadas] = useState(false)
 
-  /**
-   * ABA DO FUNIL.
-   * Duas abas porque são duas coisas diferentes: o funil comercial de sempre e
-   * a bancada de conserto. O técnico não entra aqui (decisão do dono).
-   */
   const [aba, setAba] = useState<'vendas' | 'consertos'>('vendas')
+
+  /**
+   * CONTADOR DE CONSERTOS NOVOS (15/12/2026).
+   *
+   * PEDIDO DO DONO: "um contador ou alguma coisa mostrando no botão que troca a
+   * tela para o funil de concertos".
+   *
+   * O QUE O NÚMERO É: quantos consertos estão esperando ESTA pessoa e ela ainda
+   * não abriu — para o admin, os que chegaram para avaliação; para o vendedor,
+   * os orçamentos prontos. A conta é do servidor (`/consertos/avisos`), porque
+   * depende de quem já viu o quê.
+   *
+   * POR QUE NÃO APARECE "0": um zero permanente vira paisagem e em uma semana
+   * ninguém mais olha. O selo só existe quando há algo.
+   *
+   * POR QUE BUSCAR JÁ NA ABA DE VENDAS: é aí que a pessoa está distraída. O
+   * aviso só serve se chegar antes de ela pensar em conserto.
+   */
+  const [avisosConserto, setAvisosConserto] = useState(0)
+
+  useEffect(() => {
+    let ativo = true
+    const buscar = () => {
+      consertosService
+        .avisos()
+        .then((r) => {
+          if (ativo) setAvisosConserto(r.total || 0)
+        })
+        .catch(() => {})
+    }
+    buscar()
+    // 2 minutos: aviso de bancada não é tempo real. Abrir a aba Consertos
+    // também atualiza (a lista recarrega ao montar).
+    const t = setInterval(buscar, 120000)
+    return () => {
+      ativo = false
+      clearInterval(t)
+    }
+  }, [aba])
 
   // modal de nova negociação
   const [novaAberta, setNovaAberta] = useState(false)
@@ -107,28 +141,12 @@ export default function ComercialFunil() {
   const [fContato, setFContato] = useState('')
   const [fTelefone, setFTelefone] = useState('')
   const [fDesc, setFDesc] = useState('')
-  /**
-   * REVENDEDOR NA NEGOCIAÇÃO (pedido do dono, 07/12/2026).
-   *
-   * O parceiro é definido no primeiro contato, não na hora do orçamento —
-   * antes só dava para escolher dentro do orçamento, quando o negócio já
-   * estava no funil. Aqui ele entra desde a criação.
-   */
   const [fRevendedor, setFRevendedor] = useState('')
   const [revendedores, setRevendedores] = useState<
     Array<{ id: string; nome: string; cidade?: string; ativo?: boolean }>
   >([])
   const [salvando, setSalvando] = useState(false)
 
-  // modal de mover
-  // ---------- arrastar e soltar ----------
-  //
-  // PEDIDO DO DONO (19/11/2026): mover a negociação arrastando com o mouse,
-  // não só pelo botão. Uso o drag-and-drop nativo do navegador porque:
-  //  - não exige biblioteca extra (o bundle já é grande);
-  //  - funciona no desktop, que é onde há mouse;
-  //  - no celular o botão "Mover" continua sendo o caminho — arrastar com o
-  //    dedo em coluna que rola na horizontal briga com o gesto de rolagem.
   const [arrastandoId, setArrastandoId] = useState<string | null>(null)
   const [colunaAlvo, setColunaAlvo] = useState<string | null>(null)
   const [moverNeg, setMoverNeg] = useState<Negociacao | null>(null)
@@ -144,7 +162,6 @@ export default function ComercialFunil() {
       crmService.etapas(),
       crmService.negociacoes(),
       crmService.motivosPerda(),
-      // Revendedores: falha aqui não pode derrubar o funil (parceiro é opcional).
       crmService.revendedores().catch(() => []),
     ])
       .then(([et, neg, mot, rev]) => {
@@ -213,7 +230,7 @@ export default function ComercialFunil() {
     if (!fCliente) return toast.error('Escolha o cliente.')
     setSalvando(true)
     try {
-      await crmService.criarNegociacao({
+      const r = await crmService.criarNegociacao({
         titulo: fTitulo.trim(),
         client_id: fCliente,
         valor: fValor ? Number(fValor.replace(',', '.')) : 0,
@@ -223,6 +240,7 @@ export default function ComercialFunil() {
         descricao: fDesc || undefined,
         revendedor_id: fRevendedor || undefined,
       })
+      if (!r.ok) throw new Error(r.erro || 'Não foi possível criar.')
       toast.success('Negociação criada.')
       setNovaAberta(false)
       setFTitulo('')
@@ -258,10 +276,11 @@ export default function ComercialFunil() {
     }
     setMovendo(true)
     try {
-      await crmService.moverNegociacao(moverNeg.id, moverEtapa, {
+      const r = await crmService.moverNegociacao(moverNeg.id, moverEtapa, {
         motivo_perda_id: moverMotivo || undefined,
         motivo_perda_texto: moverTexto || undefined,
       })
+      if (!r.ok) throw new Error(r.erro || 'Não foi possível mover.')
       toast.success(`Movida para ${etapa.nome}.`)
       setMoverNeg(null)
       carregar()
@@ -277,7 +296,6 @@ export default function ComercialFunil() {
     if (!neg || neg.etapa_id === etapaId) return
     const etapa = etapas.find((e) => e.id === etapaId)
     if (!etapa) return
-    // Etapa de perda exige motivo: abre o modal em vez de mover direto.
     if (etapa.eh_perdido) {
       setMoverNeg(neg)
       setMoverEtapa(etapaId)
@@ -298,38 +316,45 @@ export default function ComercialFunil() {
 
   const etapaDestino = etapas.find((e) => e.id === moverEtapa)
 
-  /**
-   * SELETOR DE ABA — antes do conteúdo, e só para quem vê conserto.
-   * O técnico não entra aqui (decisão do dono); para ele a tela é a de antes.
-   */
-  const seletorAba = (
-    <div className="flex gap-1.5 p-1 rounded-xl bg-slate-900/80 border border-slate-800 w-fit">
-      <button
-        type="button"
-        onClick={() => setAba('vendas')}
-        className={`px-3 min-h-[34px] rounded-lg text-[11px] font-semibold transition-colors ${
-          aba === 'vendas' ? 'bg-[#81C64D] text-[#121926]' : 'text-slate-400 hover:text-slate-200'
-        }`}
-      >
-        Vendas
-      </button>
-      <button
-        type="button"
-        onClick={() => setAba('consertos')}
-        className={`px-3 min-h-[34px] rounded-lg text-[11px] font-semibold transition-colors ${
-          aba === 'consertos'
-            ? 'bg-[#81C64D] text-[#121926]'
-            : 'text-slate-400 hover:text-slate-200'
-        }`}
-      >
-        Consertos
-      </button>
-    </div>
-  )
-
   return (
     <div className="space-y-4">
-      {seletorAba}
+      {/* SELETOR DE ABA — com o contador de consertos novos */}
+      <div className="flex gap-1.5 p-1 rounded-xl bg-slate-900/80 border border-slate-800 w-fit">
+        <button
+          type="button"
+          onClick={() => setAba('vendas')}
+          className={`px-3 min-h-[34px] rounded-lg text-[11px] font-semibold transition-colors ${
+            aba === 'vendas' ? 'bg-[#81C64D] text-[#121926]' : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Vendas
+        </button>
+        <button
+          type="button"
+          onClick={() => setAba('consertos')}
+          className={`relative px-3 min-h-[34px] rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center gap-1.5 ${
+            aba === 'consertos'
+              ? 'bg-[#81C64D] text-[#121926]'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Consertos
+          {/*
+            O SELO. Fundo âmbar para não competir com o verde da aba ativa, e
+            `aria-label` porque o número sozinho não diz nada a um leitor de tela.
+          */}
+          {avisosConserto > 0 && (
+            <span
+              aria-label={`${avisosConserto} conserto(s) novo(s)`}
+              className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ${
+                aba === 'consertos' ? 'bg-[#121926] text-amber-300' : 'bg-amber-400 text-[#121926]'
+              }`}
+            >
+              {avisosConserto > 9 ? '9+' : avisosConserto}
+            </span>
+          )}
+        </button>
+      </div>
 
       {aba === 'consertos' ? (
         <ConsertosFunil />
@@ -388,7 +413,6 @@ export default function ComercialFunil() {
             </div>
           ) : (
             <>
-              {/* ---------- Kanban (desktop) ---------- */}
               <div className="hidden lg:flex gap-3 overflow-x-auto pb-2">
                 {etapas.map((etapa) => {
                   const lista = porEtapa(etapa.id)
@@ -459,7 +483,6 @@ export default function ComercialFunil() {
                 })}
               </div>
 
-              {/* ---------- Lista por etapa (celular) ---------- */}
               <div className="lg:hidden space-y-3">
                 {etapas.map((etapa) => {
                   const lista = porEtapa(etapa.id)
@@ -496,7 +519,6 @@ export default function ComercialFunil() {
             </>
           )}
 
-          {/* ---------- Modal: nova negociação ---------- */}
           <Dialog open={novaAberta} onOpenChange={setNovaAberta}>
             <DialogContent className="bg-[#121926] border-slate-700 text-slate-100 max-w-lg max-h-[90vh] overflow-y-auto">
               <DialogHeader>
@@ -615,7 +637,6 @@ export default function ComercialFunil() {
             </DialogContent>
           </Dialog>
 
-          {/* ---------- Modal: mover ---------- */}
           <Dialog open={!!moverNeg} onOpenChange={(v) => !v && setMoverNeg(null)}>
             <DialogContent className="bg-[#121926] border-slate-700 text-slate-100 max-w-md">
               <DialogHeader>
@@ -688,10 +709,6 @@ export default function ComercialFunil() {
   )
 }
 
-/**
- * CARTÃO DA NEGOCIAÇÃO — inalterado em estrutura, apenas com o arrastar
- * opcional (o funil de conserto usa o próprio cartão, em `ConsertosFunil`).
- */
 function CartaoNegociacao({
   neg,
   etapa,
