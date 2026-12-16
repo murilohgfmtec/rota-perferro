@@ -925,12 +925,32 @@ routerAdd(
 
       try {
         rec.set('bling_id', idBling)
-        rec.set('nome', String(v.nome || v.contato || ''))
-        rec.set('email', String(v.email || ''))
+        /**
+         * O NOME DO VENDEDOR VEM COMO OBJETO (medido 16/12/2026).
+         *
+         * `String(v.nome)` em objeto vira "[object Object]" — foi o que
+         * apareceu na primeira sincronização: 10 vendedores gravados, todos
+         * com nome "[object Object]" e nenhum vínculo. A API devolve o nome
+         * dentro de uma estrutura (contato/obj), então trato os formatos
+         * possíveis em vez de supor um só.
+         */
+        const nomeDe = function (obj) {
+          if (!obj) return ''
+          if (typeof obj === 'string') return obj
+          try {
+            if (obj.contato && obj.contato.nome) return String(obj.contato.nome)
+            if (obj.nome && typeof obj.nome === 'string') return obj.nome
+            if (obj.nome && obj.nome.nome) return String(obj.nome.nome)
+            if (obj.descricao) return String(obj.descricao)
+          } catch (_) {}
+          return ''
+        }
+        const nomeVendedor =
+          nomeDe(v) || nomeDe(v.contato) || nomeDe(v.nome) || String(v.nome || '')
+        rec.set('nome', nomeVendedor)
+        rec.set('email', String(v.email || (v.contato && v.contato.email) || ''))
         rec.set('situacao', String(v.situacao || ''))
         rec.set('sincronizado_em', new Date().toISOString())
-
-        // NAO sobrescrevo vinculo ja gravado: a escolha manual vale mais.
         if (!rec.getString('usuario_rota_id')) {
           const nomeBling = normalizar(rec.getString('nome'))
           let achado = ''
