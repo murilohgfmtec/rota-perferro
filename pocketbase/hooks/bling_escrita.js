@@ -995,7 +995,10 @@ routerAdd(
     }
     const itens = []
     try {
-      const regs = $app.findRecordsByFilter('bling_vendedores', 'id != ""', 'nome', 500, 0)
+      // Ordeno em memoria: 'nome' NAO e um sort valido no findRecordsByFilter
+      // deste JSVM (responde 400 "invalid sort field"). Ordenar por campo de
+      // texto aqui ja custou uma rodada neste projeto.
+      const regs = $app.findRecordsByFilter('bling_vendedores', 'id != ""', '-id', 500, 0)
       for (let i = 0; i < regs.length; i++) {
         const usid = regs[i].getString('usuario_rota_id')
         let nomeRota = ''
