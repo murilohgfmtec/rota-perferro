@@ -4,7 +4,14 @@
  * CONSERTO INTERNO — regras, lista e avisos.
  *
  * Regra que vale é regra no servidor: a etapa decide quem vê o cartão, e
- * `concerto_finalizado`/`sem_concerto` são invisíveis para o vendedor.
+ * `concerto_finalizado`/`sem_concerto` são invisíveis para quem não é admin.
+ *
+ * MUDANÇA DE 16/12/2026 — O TÉCNICO ENTROU NO FUNIL.
+ * Pedido do dono: "A OS de concerto também precisa ficar disponível os técnicos
+ * e admin." Antes a rota devolvia vazio para quem não fosse admin ou vendedor, e
+ * o técnico — que é justamente quem avalia a peça — não conseguia abrir a ordem
+ * dele. Ele agora vê SÓ as ordens em que é o responsável, e continua sem ver as
+ * etapas de encerramento (decisão administrativa).
  */
 
 onRecordCreateRequest((e) => {
@@ -26,6 +33,17 @@ onRecordCreateRequest((e) => {
     if (!r.getString('criado_por')) r.set('criado_por', e.auth.id)
     if (!r.getString('criado_por_nome')) {
       r.set('criado_por_nome', e.auth.getString('name') || e.auth.email())
+    }
+    /**
+     * TÉCNICO QUE ABRE FICA RESPONSÁVEL (16/12/2026).
+     *
+     * Ele recebe o aparelho na mão e abre a ordem ali mesmo. Sem isso a ordem
+     * nasceria sem responsável, não apareceria na lista dele (que filtra por
+     * `tecnico_id`) e ele acabaria de criar algo que não consegue enxergar.
+     */
+    if (e.auth.getString('role') === 'technician' && !r.getString('tecnico_id')) {
+      r.set('tecnico_id', e.auth.id)
+      r.set('tecnico_nome', e.auth.getString('name') || '')
     }
   }
   e.next()
@@ -84,6 +102,18 @@ onRecordUpdate((e) => {
 
 /**
  * LISTA DO FUNIL — `GET /backend/v1/consertos/lista`
+ *
+ * Devolve tudo numa chamada, com cliente e técnico já resolvidos (o vendedor e o
+ * técnico não leem `users`, então `expand` voltaria nulo).
+ *
+ * QUEM VÊ O QUÊ (16/12/2026):
+ *   - admin    → tudo;
+ *   - vendedor → as três etapas do fluxo dele;
+ *   - técnico  → SÓ as ordens em que é o responsável, e sem as etapas finais.
+ *
+ * O filtro do técnico é aplicado AQUI, e não só na regra da coleção: esta rota
+ * roda com privilégio de servidor, então ela precisa repetir a restrição. Regra
+ * que existe só na coleção não protege caminho que não passa por ela.
  */
 routerAdd(
   'GET',
@@ -94,7 +124,8 @@ routerAdd(
     const papel = e.auth.getString('role')
     const ehAdmin = papel === 'admin'
     const ehVendedor = papel === 'sales'
-    if (!ehAdmin && !ehVendedor) {
+    const ehTecnico = papel === 'technician'
+    if (!ehAdmin && !ehVendedor && !ehTecnico) {
       return e.json(200, { itens: [], por_etapa: {}, etapas: [], pode: false })
     }
 
@@ -114,7 +145,12 @@ routerAdd(
     for (let i = 0; i < registros.length; i++) {
       const r = registros[i]
       const st = r.getString('status') || 'em_avaliacao'
+
+      // Etapas de encerramento: só admin.
       if (!ehAdmin && ocultas.indexOf(st) >= 0) continue
+
+      // O técnico só enxerga o que está na mão dele.
+      if (ehTecnico && !ehAdmin && r.getString('tecnico_id') !== e.auth.id) continue
 
       const clId = r.getString('client_id')
       const tcId = r.getString('tecnico_id')
@@ -186,18 +222,19 @@ routerAdd(
 /**
  * AVISOS — `GET /backend/v1/consertos/avisos`
  *
- * Pedido do dono: contador no botão que troca para o funil de consertos, e ao
- * ENTRAR um aviso de que há avaliações a fazer (admin) ou orçamentos criados
- * (vendedor).
- *
  * "Novo" = está na etapa que interessa ao papel E esta pessoa ainda não abriu.
  * A ciência vive em `conserto_ciencia`, uma linha por (pessoa, conserto, etapa)
  * — se fosse um campo no conserto, o primeiro que abrisse apagaria o aviso dos
  * outros.
  *
- * QUEM CRIOU NÃO É AVISADO DA PRÓPRIA ORDEM: o admin que abriu a ordem já sabe
- * dela; avisá-lo seria contar como novidade o que ele mesmo digitou, e em duas
- * semanas ele pararia de confiar no número.
+ * ETAPA DE INTERESSE POR PAPEL:
+ *   - admin    → `em_avaliacao` (chegou aparelho na bancada);
+ *   - vendedor → `avaliacao_finalizada` (orçamento pronto para enviar);
+ *   - técnico  → `em_avaliacao`, mas só das ordens dele (tem peça para avaliar
+ *                na mão dele). É o mesmo aviso do admin, com alcance menor.
+ *
+ * QUEM CRIOU NÃO É AVISADO DA PRÓPRIA ORDEM: contar como novidade o que a pessoa
+ * mesma digitou faz o número inflar e, em duas semanas, ninguém confiar nele.
  */
 routerAdd(
   'GET',
@@ -208,11 +245,12 @@ routerAdd(
     const papel = e.auth.getString('role')
     const ehAdmin = papel === 'admin'
     const ehVendedor = papel === 'sales'
-    if (!ehAdmin && !ehVendedor) {
+    const ehTecnico = papel === 'technician'
+    if (!ehAdmin && !ehVendedor && !ehTecnico) {
       return e.json(200, { total: 0, itens: [], papel: papel })
     }
 
-    const etapaDeInteresse = ehAdmin ? 'em_avaliacao' : 'avaliacao_finalizada'
+    const etapaDeInteresse = ehVendedor ? 'avaliacao_finalizada' : 'em_avaliacao'
 
     const vistos = {}
     try {
@@ -243,8 +281,11 @@ routerAdd(
       const r = naEtapa[i]
       if (vistos[r.id]) continue
 
-      // O admin não recebe aviso da ordem que ele mesmo criou.
-      if (ehAdmin && r.getString('criado_por') === e.auth.id) continue
+      // O técnico só é avisado do que é dele.
+      if (ehTecnico && !ehAdmin && r.getString('tecnico_id') !== e.auth.id) continue
+
+      // Ninguém é avisado da ordem que ele mesmo criou.
+      if (r.getString('criado_por') === e.auth.id) continue
 
       let cliente = r.getString('cliente_nome')
       if (!cliente) {

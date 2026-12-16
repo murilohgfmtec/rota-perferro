@@ -37,6 +37,7 @@ import {
   PackageCheck,
   Bell,
   ChevronRight,
+  Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -52,30 +53,23 @@ import { toast } from 'sonner'
  *
  * E depois, corrigindo o desenho:
  * "Deixe essa visualização do card no funil comercial mesmo, mas para
- * vendedores e administradores e não técnicos. Simplifique as etapas para: Em
- * avaliação, Avaliação finalizada, Pronto para retirada, Concerto finalizado
- * (apenas admin), Sem concerto (apenas admin)."
+ * vendedores e administradores e não técnicos."
  *
- * OS AVISOS (segundo pedido, mesma data)
- * "Para os administradores quando alguém criar uma nova OS de concerto; para os
- * vendedores quando tiverem novos orçamentos de concertos. Um contador ou
- * alguma coisa mostrando no botão que troca a tela para o funil de concertos."
+ * MUDANÇA DE 16/12/2026 — O TÉCNICO PASSOU A TRABALHAR AQUI.
+ * "A OS de concerto também precisa ficar disponível os técnicos e admin."
  *
- * Resposta em três camadas, da mais discreta para a mais visível:
- *  1. CONTADOR no botão "Consertos" (em `ComercialFunil.tsx`): número pequeno,
- *     só aparece quando há algo novo. Um zero permanente é ruído.
- *  2. PAINEL DE AVISOS no topo da aba: lista o que está esperando ESTA pessoa,
- *     com o número e o que fazer. Só aparece quando há algo.
- *  3. DESTAQUE no cartão: o conserto novo ganha uma marca, para não se perder
- *     entre os antigos da mesma coluna.
- *
- * "NOVO" É POR PESSOA: abrir o cartão marca como visto só para quem abriu. É
- * por isso que a ciência vive numa tabela (`conserto_ciencia`) e não num campo
- * do conserto — senão o primeiro vendedor a olhar apagaria o aviso do outro.
+ * Antes o técnico não via o funil: ele recebia a ordem por outro caminho e não
+ * conseguia preencher a própria avaliação pela tela. Agora ele entra, vê as
+ * ordens em que é o responsável e trabalha nelas. O que ele NÃO vê continua
+ * sendo as etapas de encerramento (`concerto_finalizado` e `sem_concerto`), que
+ * são de decisão administrativa — e isso está garantido na regra do servidor,
+ * não só na tela.
  */
 export default function ConsertosFunil() {
   const { user } = useAuth()
   const ehAdmin = user?.role === 'admin'
+  const ehTecnico = user?.role === 'technician'
+  const podeVerEtapasFinais = ehAdmin
 
   const [itens, setItens] = useState<Conserto[]>([])
   const [avisos, setAvisos] = useState<AvisoConserto[]>([])
@@ -118,8 +112,8 @@ export default function ConsertosFunil() {
   }
 
   const colunas = useMemo(
-    () => ETAPAS_CONSERTO.filter((e) => e.visivel_para === 'todos' || ehAdmin),
-    [ehAdmin],
+    () => ETAPAS_CONSERTO.filter((e) => e.visivel_para === 'todos' || podeVerEtapasFinais),
+    [podeVerEtapasFinais],
   )
 
   const filtrados = useMemo(() => {
@@ -151,8 +145,10 @@ export default function ConsertosFunil() {
             Consertos
           </h2>
           <p className="text-[11px] text-slate-400">
-            {emBancada} aparelho(s) na bancada
-            {ehAdmin ? ' · você vê também as etapas de encerramento' : ''}
+            {ehTecnico && !ehAdmin
+              ? `${emBancada} aparelho(s) na bancada com você`
+              : `${emBancada} aparelho(s) na bancada`}
+            {podeVerEtapasFinais ? ' · você vê também as etapas de encerramento' : ''}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -165,6 +161,11 @@ export default function ConsertosFunil() {
               className="bg-slate-900 border-slate-700 text-xs text-white h-8 pl-8 w-40 sm:w-56"
             />
           </div>
+          {/*
+            O TÉCNICO TAMBÉM ABRE ORDEM (16/12/2026): ele recebe aparelho na mão
+            e, sem isso, precisava pedir para o vendedor cadastrar. Quem abre
+            fica como responsável por padrão.
+          */}
           <Button
             size="sm"
             onClick={() => setNovaAberta(true)}
@@ -187,7 +188,7 @@ export default function ConsertosFunil() {
       {avisos.length > 0 && !carregando && (
         <PainelAvisos
           avisos={avisos}
-          ehAdmin={ehAdmin}
+          ehAdmin={podeVerEtapasFinais}
           onAbrir={(id) => {
             const c = itens.find((x) => x.id === id)
             if (c) abrir(c)
@@ -279,7 +280,7 @@ export default function ConsertosFunil() {
       {aberto && (
         <ModalConserto
           conserto={aberto}
-          ehAdmin={ehAdmin}
+          podeVerEtapasFinais={podeVerEtapasFinais}
           onFechar={() => setAberto(null)}
           onSalvo={() => {
             setAberto(null)
@@ -296,10 +297,6 @@ export default function ConsertosFunil() {
  *
  * O contador do botão diz "tem 2". Este painel diz QUAIS e O QUE FAZER — porque
  * um número sozinho obriga a procurar o cartão no meio de dez colunas.
- *
- * Texto diferente por papel, porque a ação é diferente:
- *  - admin: "N aparelho(s) chegaram para avaliação" (ele distribui/conferere)
- *  - vendedor: "N orçamento(s) prontos para enviar ao cliente" (ele age)
  */
 function PainelAvisos({
   avisos,
@@ -322,7 +319,6 @@ function PainelAvisos({
       >
         <span className="relative shrink-0">
           <Bell className="w-4 h-4 text-amber-300" />
-          {/* bolinha: o mesmo sinal do contador, para a pessoa ligar os dois */}
           <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[#121926]" />
         </span>
         <span className="min-w-0 flex-1">
@@ -385,9 +381,6 @@ function PainelAvisos({
  *
  * O que se pergunta ao olhar para a bancada, nesta ordem: qual aparelho é, de
  * quem, com quem está, e há quanto tempo.
- *
- * "NOVO" é um ponto âmbar no canto e uma borda âmbar: discreto o bastante para
- * não virar alarme, visível o bastante para achar o cartão na coluna.
  */
 function CartaoConserto({
   conserto: c,
@@ -483,6 +476,7 @@ function CartaoConserto({
 
 /** Abertura da ordem — o que o VENDEDOR preenche, conforme o pedido do dono. */
 function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: () => void }) {
+  const { user } = useAuth()
   const [clientes, setClientes] = useState<Array<{ id: string; name: string }>>([])
   const [buscaCliente, setBuscaCliente] = useState('')
   const [clientId, setClientId] = useState('')
@@ -492,7 +486,7 @@ function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: 
   const [marcaModelo, setMarcaModelo] = useState('')
   const [serie, setSerie] = useState('')
   const [problema, setProblema] = useState('')
-  const [tecnicos, setTecnicos] = useState<Array<{ id: string; name: string }>>([])
+  const [tecnicos, setTecnicos] = useState<Array<{ id: string; name: string; role?: string }>>([])
   const [tecnicoId, setTecnicoId] = useState('')
   const [salvando, setSalvando] = useState(false)
 
@@ -517,14 +511,39 @@ function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: 
     }
   }, [buscaCliente])
 
+  /**
+   * TÉCNICOS **E ADMINISTRADORES** (16/12/2026).
+   *
+   * PEDIDO DO DONO: "A OS de concerto também precisa ficar disponível os
+   * técnicos e admin".
+   *
+   * Faltava o `?incluir_admin=1`: sem ele a rota devolve só técnico de campo e
+   * o administrador — que na Perferro também abre ordem de bancada — não podia
+   * ser escolhido. É o mesmo parâmetro que o seletor da OS de campo usa desde a
+   * 0.0.521.
+   */
   useEffect(() => {
-    fetch(`${import.meta.env.VITE_POCKETBASE_URL || ''}/backend/v1/equipe/tecnicos`, {
-      headers: { Authorization: pb.authStore.token },
-    })
+    fetch(
+      `${import.meta.env.VITE_POCKETBASE_URL || ''}/backend/v1/equipe/tecnicos?incluir_admin=1`,
+      {
+        headers: { Authorization: pb.authStore.token },
+      },
+    )
       .then((r) => (r.ok ? r.json() : { items: [] }))
-      .then((d) => setTecnicos(d.items || []))
+      .then((d) => {
+        const lista = (d.items || []) as Array<{ id: string; name: string; role?: string }>
+        setTecnicos(lista)
+        /**
+         * QUEM ABRE FICA RESPONSÁVEL — mas só se for um dos que podem executar.
+         *
+         * O técnico que recebe o aparelho na mão não deveria ter que se escolher
+         * na lista. Já o vendedor que abre a ordem não é técnico: pré-selecionar
+         * ele faria a ordem nascer atribuída a quem não conserta.
+         */
+        if (user?.id && lista.some((t) => t.id === user.id)) setTecnicoId(user.id)
+      })
       .catch(() => setTecnicos([]))
-  }, [])
+  }, [user?.id])
 
   const salvar = async () => {
     if (!clientId) return toast.error('Escolha o cliente.')
@@ -612,6 +631,7 @@ function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: 
                 {tecnicos.map((t) => (
                   <SelectItem key={t.id} value={t.id}>
                     {t.name}
+                    {t.role === 'admin' ? ' (admin)' : ''}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -684,24 +704,15 @@ function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: 
 
 /**
  * DETALHE DA ORDEM — onde o técnico preenche a avaliação e o vendedor decide.
- *
- * O QUE FICA AQUI, e por quê:
- *  - RELATO DO TÉCNICO (como a peça chegou): separa "o que o cliente disse" de
- *    "o que o técnico viu". Sem isso, uma discussão sobre o defeito não tem
- *    como ser resolvida.
- *  - DIAGNÓSTICO + SERVIÇOS + PEÇAS: o que foi feito, em texto. Não virou
- *    item de catálogo de propósito — é conserto avulso, não venda.
- *  - FOTOS ANTES e DEPOIS: campo de arquivo.
- *  - VALOR: o orçamento. O servidor recusa finalizar a avaliação sem ele.
  */
 function ModalConserto({
   conserto: c,
-  ehAdmin,
+  podeVerEtapasFinais,
   onFechar,
   onSalvo,
 }: {
   conserto: Conserto
-  ehAdmin: boolean
+  podeVerEtapasFinais: boolean
   onFechar: () => void
   onSalvo: () => void
 }) {
@@ -722,6 +733,38 @@ function ModalConserto({
   const etapa = ETAPAS_CONSERTO.find((e) => e.chave === c.status)
   const cor = COR_ETAPA_CONSERTO[etapa?.cor || 'sky']
 
+  /**
+   * EXCLUSÃO EM DOIS TOQUES (16/12/2026).
+   *
+   * RELATO DO DONO: "Não tem como apagar também a OS de concerto criada."
+   *
+   * NÃO EXISTIA botão — a regra do servidor já permitia (`deleteRule` admin),
+   * mas nenhuma tela chamava. Ordem aberta por engano ficava para sempre no
+   * funil, contando nos avisos e atrapalhando a leitura da bancada.
+   *
+   * POR QUE CONFIRMAR EM DOIS PASSOS e não um `confirm()` do navegador: o
+   * `confirm` nativo trava a página e, no celular, é fácil tocar em "OK" sem
+   * ler. Aqui o primeiro toque abre um bloco com o número da ordem e a
+   * consequência escrita; o segundo executa.
+   *
+   * ⚠ APAGAR É PERMANENTE — não há lixeira.
+   */
+  const [confirmandoApagar, setConfirmandoApagar] = useState(false)
+  const [apagando, setApagando] = useState(false)
+
+  const apagar = async () => {
+    setApagando(true)
+    try {
+      await consertosService.apagar(c.id)
+      toast.success(`${c.numero} apagada.`)
+      onSalvo()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : 'Não foi possível apagar.')
+    } finally {
+      setApagando(false)
+    }
+  }
+
   const salvarCampos = async (silencioso = false): Promise<boolean> => {
     setSalvando(true)
     try {
@@ -732,7 +775,7 @@ function ModalConserto({
         pecas_utilizadas: pecas,
         valor: valor ? Number(valor.replace(',', '.')) : 0,
       }
-      if (motivo && ehAdmin) dados.motivo_sem_concerto = motivo
+      if (motivo && podeVerEtapasFinais) dados.motivo_sem_concerto = motivo
 
       if (antes.length || depois.length) {
         const fd = new FormData()
@@ -911,7 +954,7 @@ function ModalConserto({
             {galeria('fotos_depois', 'Fotos — depois', c.fotos_depois || [])}
           </div>
 
-          {ehAdmin &&
+          {podeVerEtapasFinais &&
             (mostrarSemConcerto || c.status === 'sem_concerto' || c.motivo_sem_concerto) && (
               <div className="space-y-1">
                 <Label className="text-[11px] text-slate-300">Motivo de não ter conserto</Label>
@@ -956,7 +999,7 @@ function ModalConserto({
                 >
                   <PackageCheck className="w-4 h-4 mr-1.5" /> Cliente aprovou — consertar
                 </Button>
-                {ehAdmin && (
+                {podeVerEtapasFinais && (
                   <Button
                     onClick={() => setMostrarSemConcerto(true)}
                     disabled={salvando}
@@ -969,7 +1012,7 @@ function ModalConserto({
               </>
             )}
 
-            {ehAdmin && c.status === 'pronto_retirada' && (
+            {podeVerEtapasFinais && c.status === 'pronto_retirada' && (
               <Button
                 onClick={() => void mover('concerto_finalizado')}
                 disabled={salvando}
@@ -979,7 +1022,7 @@ function ModalConserto({
               </Button>
             )}
 
-            {ehAdmin && c.status !== 'sem_concerto' && mostrarSemConcerto && (
+            {podeVerEtapasFinais && c.status !== 'sem_concerto' && mostrarSemConcerto && (
               <Button
                 onClick={() => void mover('sem_concerto', { motivo_sem_concerto: motivo })}
                 disabled={salvando || !motivo.trim()}
@@ -988,7 +1031,7 @@ function ModalConserto({
                 <XCircle className="w-4 h-4 mr-1.5" /> Confirmar sem conserto
               </Button>
             )}
-            {ehAdmin && c.status !== 'sem_concerto' && !mostrarSemConcerto && (
+            {podeVerEtapasFinais && c.status !== 'sem_concerto' && !mostrarSemConcerto && (
               <Button
                 onClick={() => setMostrarSemConcerto(true)}
                 disabled={salvando}
@@ -1006,6 +1049,50 @@ function ModalConserto({
               Avaliado em {br(c.avaliado_em)} · parado há {diasDesde(c.avaliado_em || c.entrada_em)}{' '}
               dia(s)
             </p>
+          )}
+
+          {/* EXCLUIR — só admin. Fica separado do fluxo normal, embaixo, para
+              não ser tocado por engano no meio de uma avaliação. */}
+          {podeVerEtapasFinais && (
+            <div className="pt-2 border-t border-slate-800/70">
+              {!confirmandoApagar ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmandoApagar(true)}
+                  disabled={salvando || apagando}
+                  className="text-[11px] text-rose-300 hover:text-rose-200 inline-flex items-center gap-1 min-h-[36px] px-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Apagar esta ordem
+                </button>
+              ) : (
+                <div className="rounded-lg border border-rose-800/60 bg-rose-950/30 p-2.5 space-y-2">
+                  <p className="text-[11px] text-rose-100 font-semibold">
+                    Apagar {c.numero} — {c.equipamento}?
+                  </p>
+                  <p className="text-[10px] text-rose-200/80">
+                    Não dá para desfazer: a ordem e as fotos somem do sistema. Se o aparelho só saiu
+                    da bancada, use “Entregue ao cliente” em vez de apagar.
+                  </p>
+                  <div className="flex gap-2">
+                    <Button
+                      onClick={() => void apagar()}
+                      disabled={apagando}
+                      className="flex-1 bg-rose-700 hover:bg-rose-600 text-white text-xs h-9 font-semibold"
+                    >
+                      {apagando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Sim, apagar'}
+                    </Button>
+                    <Button
+                      onClick={() => setConfirmandoApagar(false)}
+                      disabled={apagando}
+                      variant="outline"
+                      className="flex-1 border-slate-700 text-slate-300 text-xs h-9"
+                    >
+                      Cancelar
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </div>
