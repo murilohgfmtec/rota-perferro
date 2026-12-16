@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
 import { crmService, type EtapaFunil, type Negociacao } from '@/services/crm'
 import ConsertosFunil from './ConsertosFunil'
-import { consertosService } from '@/services/consertos'
+import { consertosService, type AvisoConserto } from '@/services/consertos'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
@@ -28,6 +28,8 @@ import {
   AlertTriangle,
   CalendarClock,
   MoreVertical,
+  Bell,
+  X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -109,6 +111,13 @@ export default function ComercialFunil() {
    * aviso só serve se chegar antes de ela pensar em conserto.
    */
   const [avisosConserto, setAvisosConserto] = useState(0)
+  /**
+   * A LISTA, não só o número. O contador do botão usa o total; o aviso de
+   * entrada usa os itens, para dizer QUAIS estão esperando. Duas chamadas para
+   * a mesma rota não fariam sentido.
+   */
+  const [listaAvisos, setListaAvisos] = useState<AvisoConserto[]>([])
+  const [papelAviso, setPapelAviso] = useState('')
 
   useEffect(() => {
     let ativo = true
@@ -116,7 +125,10 @@ export default function ComercialFunil() {
       consertosService
         .avisos()
         .then((r) => {
-          if (ativo) setAvisosConserto(r.total || 0)
+          if (!ativo) return
+          setAvisosConserto(r.total || 0)
+          setListaAvisos(r.itens || [])
+          setPapelAviso(r.papel || '')
         })
         .catch(() => {})
     }
@@ -316,8 +328,86 @@ export default function ComercialFunil() {
 
   const etapaDestino = etapas.find((e) => e.id === moverEtapa)
 
+  /**
+   * AVISO DE ENTRADA (15/12/2026) — pedido do dono: "ao entrar um aviso de que
+   * existe avaliações para fazer no admin e orçamentos criados no vendedor".
+   *
+   * POR QUE NÃO É UM TOAST: o toast some em 4 segundos e a pessoa pode entrar
+   * olhando para outro canto. Aqui ele fica até ser dispensado ou resolvido.
+   *
+   * POR QUE NÃO ABRE A ABA SOZINHO: quem entra no funil pode estar no meio de
+   * uma venda. Trocar de tela sem pedir é o tipo de ajuda que atrapalha. O
+   * aviso informa e oferece o caminho — o clique é de quem lê.
+   *
+   * DISPENSAR NÃO É RESOLVER: fechar o bloco esconde o recado desta sessão; o
+   * selo do botão continua contando, porque o trabalho ainda está lá.
+   */
+  const [avisoDispensado, setAvisoDispensado] = useState(false)
+
   return (
     <div className="space-y-4">
+      {/*
+        AVISO DE ENTRADA — aparece assim que a tela abre, já na aba Vendas.
+      */}
+      {!avisoDispensado && listaAvisos.length > 0 && aba === 'vendas' && (
+        <Card className="bg-amber-950/25 border-amber-700/50 p-2.5">
+          <div className="flex items-start gap-2">
+            <span className="relative shrink-0 mt-0.5">
+              <Bell className="w-4 h-4 text-amber-300" />
+              <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[#0f1624]" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-amber-100">
+                {papelAviso === 'admin'
+                  ? `${listaAvisos.length} avaliação(ões) de conserto esperando você`
+                  : `${listaAvisos.length} orçamento(s) de conserto criado(s)`}
+              </p>
+              <p className="text-[10px] text-amber-200/80 mt-0.5">
+                {papelAviso === 'admin'
+                  ? 'Aparelhos que chegaram na bancada e ainda não foram abertos por você.'
+                  : 'O técnico terminou a avaliação. É você quem envia o valor ao cliente.'}
+              </p>
+
+              {/* até 3, com o número e o aparelho: dá para reconhecer sem abrir */}
+              <div className="flex flex-wrap gap-1.5 mt-1.5">
+                {listaAvisos.slice(0, 3).map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => setAba('consertos')}
+                    className="text-[10px] font-semibold bg-[#121926]/80 border border-amber-800/50 text-amber-100 rounded px-2 py-1 min-h-[26px] hover:border-amber-600/70 max-w-full truncate"
+                  >
+                    {a.numero} · {a.equipamento}
+                  </button>
+                ))}
+                {listaAvisos.length > 3 && (
+                  <span className="text-[10px] text-amber-300/80 self-center">
+                    +{listaAvisos.length - 3}
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setAba('consertos')}
+                className="mt-2 text-[11px] font-bold text-[#121926] bg-amber-400 hover:bg-amber-300 rounded-lg px-3 min-h-[34px] inline-flex items-center gap-1"
+              >
+                {papelAviso === 'admin' ? 'Ver avaliações' : 'Ver orçamentos'}
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAvisoDispensado(true)}
+              className="text-amber-300/70 hover:text-amber-200 p-1.5 -mr-1 -mt-1 shrink-0"
+              title="Esconder por agora (o selo continua contando)"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </Card>
+      )}
+
       {/* SELETOR DE ABA — com o contador de consertos novos */}
       <div className="flex gap-1.5 p-1 rounded-xl bg-slate-900/80 border border-slate-800 w-fit">
         <button

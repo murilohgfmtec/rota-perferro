@@ -84,8 +84,6 @@ onRecordUpdate((e) => {
 
 /**
  * LISTA DO FUNIL — `GET /backend/v1/consertos/lista`
- * Devolve tudo numa chamada, com cliente e técnico já resolvidos (o vendedor
- * não lê `users`, então `expand` voltaria nulo).
  */
 routerAdd(
   'GET',
@@ -188,13 +186,18 @@ routerAdd(
 /**
  * AVISOS — `GET /backend/v1/consertos/avisos`
  *
- * Pedido do dono: contador no botão que troca para o funil de consertos, para o
- * admin quando chega ordem nova e para o vendedor quando há orçamento pronto.
+ * Pedido do dono: contador no botão que troca para o funil de consertos, e ao
+ * ENTRAR um aviso de que há avaliações a fazer (admin) ou orçamentos criados
+ * (vendedor).
  *
  * "Novo" = está na etapa que interessa ao papel E esta pessoa ainda não abriu.
  * A ciência vive em `conserto_ciencia`, uma linha por (pessoa, conserto, etapa)
  * — se fosse um campo no conserto, o primeiro que abrisse apagaria o aviso dos
  * outros.
+ *
+ * QUEM CRIOU NÃO É AVISADO DA PRÓPRIA ORDEM: o admin que abriu a ordem já sabe
+ * dela; avisá-lo seria contar como novidade o que ele mesmo digitou, e em duas
+ * semanas ele pararia de confiar no número.
  */
 routerAdd(
   'GET',
@@ -239,6 +242,9 @@ routerAdd(
     for (let i = 0; i < naEtapa.length; i++) {
       const r = naEtapa[i]
       if (vistos[r.id]) continue
+
+      // O admin não recebe aviso da ordem que ele mesmo criou.
+      if (ehAdmin && r.getString('criado_por') === e.auth.id) continue
 
       let cliente = r.getString('cliente_nome')
       if (!cliente) {
