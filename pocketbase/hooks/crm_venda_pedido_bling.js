@@ -317,22 +317,34 @@ onRecordAfterUpdateSuccess((e) => {
      * venda. Venda sem comissão se corrige no Bling em dois cliques; venda que
      * não vira pedido trava o faturamento.
      */
+    /**
+     * VENDEDOR DO PEDIDO — lido do cadastro da pessoa (16/12/2026).
+     *
+     * A primeira tentativa foi um espelho de vendedores do Bling casado por
+     * nome. Medi e não funcionou: 10 vendedores gravados e nenhum vínculo
+     * confiável — casar nome é frágil ("REGIS" x "REGIS HATTANDA") e vendedor
+     * errado no pedido é comissão errada.
+     *
+     * O caminho explícito é melhor: o dono informa, UMA vez por pessoa, o id do
+     * vendedor no Bling (`users.bling_vendedor_id`) e o hook só lê. Sem
+     * adivinhação, sem sincronização, sem depender de rede.
+     *
+     * Sem o campo preenchido: o pedido sai SEM vendedor, como antes. Venda sem
+     * comissão se corrige no Bling em dois cliques; venda que não vira pedido
+     * trava o faturamento.
+     */
     let vendedorBling = ''
     let nomeVendedorBling = ''
     try {
       const respId = neg.getString('responsavel_id')
       if (respId) {
-        const vinculo = $app.findFirstRecordByFilter('bling_vendedores', 'usuario_rota_id = {:u}', {
-          u: respId,
-        })
-        vendedorBling = String(vinculo.getString('bling_id') || '')
-        nomeVendedorBling = String(vinculo.getString('nome') || '')
+        const pessoa = $app.findRecordById('users', respId)
+        vendedorBling = String(pessoa.getString('bling_vendedor_id') || '')
+        nomeVendedorBling = String(pessoa.getString('name') || '')
       }
     } catch (_) {
-      // Sem espelho ou sem vínculo: segue sem vendedor. Nunca lança.
       vendedorBling = ''
     }
-
     // ---------- 6) Observações e forma de pagamento ----------
     const pedacos = []
     const descNeg = String(neg.getString('descricao') || '').trim()
