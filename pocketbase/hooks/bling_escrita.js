@@ -1046,6 +1046,83 @@ routerAdd(
 )
 
 // ---------------------------------------------------------------------------
+// 12) VENDEDORES AO VIVO (16/12/2026)
+// ---------------------------------------------------------------------------
+/**
+ * GET /backend/v1/bling/vendedores/ao-vivo
+ *
+ * Lê o cadastro de vendedores DIRETO do Bling, sem passar pelo espelho.
+ *
+ * POR QUE EXISTE: o espelho `bling_vendedores` nasceu com defeito — o `set()`
+ * dos campos é ignorado quando a coluna não está no schema, e o resultado foram
+ * registros vazios acumulando a cada sincronização. Em vez de insistir no
+ * espelho, leio a fonte: o id do vendedor não muda e essa leitura é barata.
+ *
+ * Serve para o dono descobrir o id de cada pessoa UMA vez e gravá-lo no
+ * cadastro do usuário (`users.bling_vendedor_id`), que é o que o hook do pedido
+ * lê hoje.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/vendedores/ao-vivo',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador vê os vendedores do Bling.')
+    }
+
+    const chave = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    let token = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto && segredo) token = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!token) token = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!token) return e.json(400, { error: 'Bling sem token. Autorize o Bling antes.' })
+
+    const r = $http.send({
+      url: 'https://api.bling.com.br/Api/v3/vendedores?pagina=1&limite=100',
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+      timeout: 30,
+    })
+
+    if (r.statusCode === 401) return e.json(401, { error: 'Bling recusou o token. Reautorize.' })
+    if (r.statusCode === 403) {
+      return e.json(403, {
+        error:
+          'O app do Bling não tem o escopo de Vendedores. Ative em Preferências › Aplicativos e autorize de novo.',
+      })
+    }
+
+    const corpo = r.json || {}
+    const lista = corpo.data || []
+    const saida = []
+    for (let i = 0; i < lista.length; i++) {
+      const v = lista[i] || {}
+      // O nome pode vir direto ou aninhado; devolvo os dois jeitos para o dono
+      // reconhecer a pessoa sem eu adivinhar qual campo é o certo.
+      let nome = ''
+      if (typeof v.nome === 'string') nome = v.nome
+      else if (v.contato && typeof v.contato.nome === 'string') nome = v.contato.nome
+      else if (typeof v.descricao === 'string') nome = v.descricao
+      saida.push({
+        bling_id: String(v.id || ''),
+        nome: nome,
+        email: v.email || (v.contato && v.contato.email) || '',
+        situacao: String(v.situacao || ''),
+        campos: Object.keys(v),
+      })
+    }
+
+    return e.json(200, { total: saida.length, vendedores: saida })
+  },
+  $apis.requireAuth(),
+)
+
+// ---------------------------------------------------------------------------
 // 4) SONDA — O QUE A LISTA DE CONTATOS TRAZ E O QUE SÓ VEM NO DETALHE
 // ---------------------------------------------------------------------------
 /**
