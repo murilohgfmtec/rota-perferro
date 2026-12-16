@@ -8,6 +8,7 @@ import Dashboard from './pages/Dashboard'
 import ServicesList from './pages/ServicesList'
 import ServiceDetail from './pages/ServiceDetail'
 import ServiceReportPrint from './pages/ServiceReportPrint'
+import ConsertoReportPrint from './pages/ConsertoReportPrint'
 import NewServiceOrder from './pages/NewServiceOrder'
 import ExecuteService from './pages/ExecuteService'
 import ClientsList from './pages/ClientsList'
@@ -123,6 +124,29 @@ const App = () => (
             }
           />
 
+          {/*
+            RELATÓRIO DE CONSERTO EM TELA CHEIA (16/12/2026).
+
+            Pedido do dono: "O relatório de OS de consertos não vira PDF igual o
+            relatório de OS de campo." Não existia.
+
+            Fica FORA do <Layout> pelo mesmo motivo do relatório de OS: é
+            documento, e menu/barra não podem sair no papel.
+
+            A trava de acesso é a MESMA do funil de conserto (`crm` OU
+            `service_orders`), porque quem abre o cartão é quem pode imprimir —
+            admin, vendedor ou o técnico dono da ordem. Quem não tem nenhum dos
+            dois cai no painel, como nas outras telas.
+          */}
+          <Route
+            path="/comercial/conserto/:id/relatorio"
+            element={
+              <ProtectedRoute requiredAny={['crm', 'service_orders']}>
+                <ConsertoReportPrint />
+              </ProtectedRoute>
+            }
+          />
+
           {/* Protected App Routes wrapped with main layout */}
           <Route
             element={
@@ -218,12 +242,23 @@ const App = () => (
                 </ProtectedRoute>
               }
             />
-            {/* Relatório em PDF — COMERCIAL e DE OS usam a mesma tela. */}
+            {/* Relatório comercial em PDF. O Assistente Comercial entrega o
+                link para cá: agente calcula os números, o sistema monta o
+                documento com a identidade da empresa. Agente não escreve PDF. */}
+            {/* Relatório em PDF — COMERCIAL e DE OS usam a mesma tela.
+
+                A rota NÃO exige a área `crm`: o técnico também gera relatório
+                de OS, e ele não tem acesso ao comercial. Quem protege o dado é
+                a REGRA DA COLEÇÃO (`crm_relatorios`): cada usuário lê só os
+                relatórios que criou, e o admin lê todos. */}
             <Route path="/comercial/relatorio" element={<RelatorioComercial />} />
+            {/* Endereço curto e neutro para o MESMO documento. É este que o
+                assistente de Serviços entrega. */}
             <Route path="/relatorio" element={<RelatorioComercial />} />
 
-            {/* PAINEL DE ORDENS DE PRODUÇÃO: a área `settings` separa
-                administrador de técnico/vendedor no Rota. A trava final é da
+            {/* PAINEL DE ORDENS DE PRODUÇÃO (07/12/2026).
+                A área de permissão é `settings` porque é o que separa
+                administrador de técnico/vendedor no Rota. A trava FINAL é da
                 rota e da coleção, que checam `role = 'admin'`. */}
             <Route
               path="/producao"
@@ -258,7 +293,8 @@ const App = () => (
               }
             />
             {/* TELA DE EXECUÇÃO: só quem executa.
-                Esconder o botão não basta se a rota continua aberta. `canEdit`
+                Esconder o botão não basta se a rota continua aberta — o vendedor
+                poderia chegar por link ou pelo histórico do navegador. `canEdit`
                 em OS é o que separa quem executa (técnico/admin) de quem só
                 acompanha (vendedor). */}
             <Route

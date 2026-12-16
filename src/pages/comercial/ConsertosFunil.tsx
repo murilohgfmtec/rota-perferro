@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import {
@@ -38,6 +39,7 @@ import {
   Bell,
   ChevronRight,
   Trash2,
+  FileText,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { mensagemErro } from '@/lib/pocketbase/errors'
@@ -56,6 +58,8 @@ import { mensagemErro } from '@/lib/pocketbase/errors'
  *    em dois toques, só para admin.
  *  - "todos os erros precisam estar em português" — nada de mensagem crua do
  *    servidor indo para a tela; tudo passa por `mensagemErro`.
+ *  - "O relatório de OS de consertos não vira PDF igual o relatório de OS de
+ *    campo" — botão "Relatório em PDF", abrindo a rota de impressão.
  *
  * "NOVO" É POR PESSOA: abrir o cartão marca como visto só para quem abriu. É
  * por isso que a ciência vive numa tabela (`conserto_ciencia`) e não num campo
@@ -63,6 +67,7 @@ import { mensagemErro } from '@/lib/pocketbase/errors'
  */
 export default function ConsertosFunil() {
   const { user } = useAuth()
+  const navigate = useNavigate()
   const ehAdmin = user?.role === 'admin'
   /**
    * O TÉCNICO PASSOU A TRABALHAR AQUI (16/12/2026).
@@ -278,6 +283,22 @@ export default function ConsertosFunil() {
         <ModalConserto
           conserto={aberto}
           podeVerEtapasFinais={podeVerEtapasFinais}
+          /**
+           * RELATÓRIO EM PDF (16/12/2026).
+           *
+           * Pedido do dono: "O relatório de OS de consertos não vira PDF igual o
+           * relatório de OS de campo." O botão abre a rota de impressão em tela
+           * cheia — o mesmo caminho do relatório de campo, que imprime pelo
+           * próprio aparelho (no celular há "Salvar como PDF").
+           *
+           * Fecho o modal antes de navegar: dois documentos abertos ao mesmo
+           * tempo confundem, e ao voltar o funil precisa estar limpo.
+           */
+          onRelatorio={() => {
+            const alvo = aberto.id
+            setAberto(null)
+            navigate(`/comercial/conserto/${alvo}/relatorio`)
+          }}
           onFechar={() => setAberto(null)}
           onSalvo={() => {
             setAberto(null)
@@ -713,11 +734,20 @@ function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: 
 function ModalConserto({
   conserto: c,
   podeVerEtapasFinais,
+  onRelatorio,
   onFechar,
   onSalvo,
 }: {
   conserto: Conserto
+  /**
+   * Antes era `ehAdmin`. Passou a ser `podeVerEtapasFinais` porque a pergunta
+   * que o componente realmente faz é "esta pessoa decide o encerramento?", e não
+   * "esta pessoa é admin?" — quem decide o encerramento é o admin, mas quem abre
+   * o modal pode ser técnico ou vendedor.
+   */
   podeVerEtapasFinais: boolean
+  /** Abre o relatório em PDF (rota de impressão em tela cheia). */
+  onRelatorio: () => void
   onFechar: () => void
   onSalvo: () => void
 }) {
@@ -769,8 +799,7 @@ function ModalConserto({
        * Antes o erro subia cru do servidor ("Failed to delete record. Make sure
        * that the record is not part of a required relation reference.") e a
        * pessoa não sabia o que fazer. Agora `mensagemErro` traduz, e a lista é
-       * recarregada para a tela refletir o estado real — não adianta fingir que
-       * sumiu.
+       * recarregada para a tela refletir o estado real.
        */
       toast.error(mensagemErro(e, 'Não foi possível apagar esta ordem.'), { duration: 7000 })
       onSalvo()
@@ -984,6 +1013,19 @@ function ModalConserto({
         </div>
 
         <div className="p-3 border-t border-slate-800 space-y-2">
+          {/*
+            RELATÓRIO — acima do salvar porque é o que a pessoa mais quer depois
+            de fechar a ordem: o papel para o cliente. Disponível em qualquer
+            etapa: mesmo "sem conserto" precisa de documento, e é ele que
+            registra o motivo.
+          */}
+          <Button
+            onClick={onRelatorio}
+            className="w-full bg-[#314366] hover:bg-[#3d527d] text-white text-xs h-10 font-semibold"
+          >
+            <FileText className="w-4 h-4 mr-1.5" /> Relatório em PDF
+          </Button>
+
           <Button
             onClick={() => void salvarCampos()}
             disabled={salvando}
