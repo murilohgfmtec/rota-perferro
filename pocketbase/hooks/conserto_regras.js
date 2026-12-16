@@ -1,32 +1,14 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 /**
- * REGRAS DO CONSERTO INTERNO — numeração e transições de etapa.
+ * CONSERTO INTERNO — regras, lista e avisos.
  *
- * POR QUE NO SERVIDOR
- * A etapa manda em quem vê o cartão: `concerto_finalizado` e `sem_concerto` são
- * invisíveis para o vendedor (regra da coleção). Se a tela decidisse a
- * transição, qualquer chamada à API pularia a regra e o vendedor veria o que o
- * dono pediu para esconder. Regra que vale é regra no servidor.
- *
- * O QUE ESTE HOOK GARANTE
- *  1. NÚMERO: `C-0001` sequencial pelo MAIOR existente — nunca pela contagem,
- *     que colide quando há ordem apagada no meio.
- *  2. DATA DE ENTRADA: preenchida na criação, para o cartão poder mostrar
- *     "há N dias na bancada".
- *  3. QUEM ASSINA: `criado_por` sai do usuário logado.
- *  4. TRANSIÇÕES COERENTES (só quando o status MUDA, nunca na edição comum):
- *       em_avaliacao → avaliacao_finalizada   exige valor preenchido
- *       avaliacao_finalizada → pronto_retirada exige o diagnóstico
- *       pronto_retirada → concerto_finalizado preenche `entregue_em`
- *       qualquer → sem_concerto               exige motivo
- *     Sem isso o cartão anda vazio e o vendedor envia ao cliente um orçamento
- *     sem preço.
+ * Regra que vale é regra no servidor: a etapa decide quem vê o cartão, e
+ * `concerto_finalizado`/`sem_concerto` são invisíveis para o vendedor.
  */
+
 onRecordCreateRequest((e) => {
   const r = e.record
-
-  // ---------- número ----------
   if (!r.getString('numero')) {
     let maior = 0
     try {
@@ -38,11 +20,7 @@ onRecordCreateRequest((e) => {
     } catch (_) {}
     r.set('numero', 'C-' + String(maior + 1).padStart(4, '0'))
   }
-
-  // ---------- etapa inicial ----------
   if (!r.getString('status')) r.set('status', 'em_avaliacao')
-
-  // ---------- datas e autor ----------
   if (!r.getString('entrada_em')) r.set('entrada_em', new Date().toISOString().slice(0, 10))
   if (e.auth) {
     if (!r.getString('criado_por')) r.set('criado_por', e.auth.id)
@@ -50,20 +28,9 @@ onRecordCreateRequest((e) => {
       r.set('criado_por_nome', e.auth.getString('name') || e.auth.email())
     }
   }
-
   e.next()
 }, 'consertos')
 
-/**
- * TRANSIÇÕES — roda na atualização por HTTP e também no `$app.save()`.
- *
- * Leio o registro ANTES (`findRecordById`) porque o `e.record` traz o valor
- * novo; comparar os dois é o único jeito de saber se a etapa mudou de fato.
- * Sem isso, toda edição de texto passaria pela validação de transição.
- *
- * ⚠ `e.next()` em todo caminho que deve gravar: em hook de registro a escrita
- * acontece DENTRO dele. Recusar é `throw`, nunca `return` vazio.
- */
 onRecordUpdate((e) => {
   const novo = e.record
   let anterior = null
@@ -78,11 +45,6 @@ onRecordUpdate((e) => {
   const mudou = de && para && de !== para
 
   if (mudou) {
-    /**
-     * AVALIAÇÃO FINALIZADA exige VALOR.
-     * É o orçamento que o vendedor vai mandar ao cliente. Sem número, o
-     * cartão chega no vendedor vazio e ele tem que voltar no técnico.
-     */
     if (para === 'avaliacao_finalizada') {
       if (!(Number(novo.get('valor')) > 0)) {
         throw new BadRequestError(
@@ -93,12 +55,6 @@ onRecordUpdate((e) => {
         novo.set('avaliado_em', new Date().toISOString().slice(0, 10))
       }
     }
-
-    /**
-     * PRONTO PARA RETIRADA exige o DIAGNÓSTICO.
-     * "Pronto" sem dizer o que foi feito é o cartão que ninguém consegue
-     * explicar ao cliente depois.
-     */
     if (para === 'pronto_retirada') {
       const diag = novo.getString('diagnostico') + novo.getString('servicos_realizados')
       if (!diag.trim()) {
@@ -107,23 +63,14 @@ onRecordUpdate((e) => {
         )
       }
     }
-
-    // ENTREGUE: a data marca o encerramento de verdade.
     if (para === 'concerto_finalizado' && !novo.getString('entregue_em')) {
       novo.set('entregue_em', new Date().toISOString().slice(0, 10))
     }
-
-    /**
-     * SEM CONCERTO exige MOTIVO — decisão do dono não, decisão de produto:
-     * é a frase que o cliente ouve ao buscar o aparelho. "Sem conserto" sem
-     * motivo vira discussão no balcão.
-     */
     if (para === 'sem_concerto' && !novo.getString('motivo_sem_concerto').trim()) {
       throw new BadRequestError(
         'Informe o motivo de não ter conserto (peça inexistente, custo maior que o aparelho etc.).',
       )
     }
-
     $app
       .logger()
       .info('conserto mudou de etapa', 'numero', novo.getString('numero'), 'de', de, 'para', para)
@@ -132,24 +79,13 @@ onRecordUpdate((e) => {
   if (!novo.getString('entrada_em')) {
     novo.set('entrada_em', new Date().toISOString().slice(0, 10))
   }
-
   e.next()
 }, 'consertos')
 
 /**
  * LISTA DO FUNIL — `GET /backend/v1/consertos/lista`
- *
- * Uma chamada devolve tudo o que o funil precisa: os consertos com o nome do
- * cliente e do técnico já resolvidos, o total por etapa e os indicadores.
- *
- * POR QUE NÃO LER A COLEÇÃO DIRETO DA TELA
- * O vendedor não pode ler `users` (regra da coleção), então `expand` do técnico
- * voltaria nulo — o mesmo problema que o cartão de OS teve. Aqui o nome é
- * resolvido no servidor e a tela recebe pronto.
- *
- * A REGRA DE QUEM VÊ está aplicada: o vendedor não recebe as etapas finais.
- * Ela já está na coleção, mas repetir aqui é barato e evita depender de a tela
- * filtrar.
+ * Devolve tudo numa chamada, com cliente e técnico já resolvidos (o vendedor
+ * não lê `users`, então `expand` voltaria nulo).
  */
 routerAdd(
   'GET',
@@ -161,9 +97,6 @@ routerAdd(
     const ehAdmin = papel === 'admin'
     const ehVendedor = papel === 'sales'
     if (!ehAdmin && !ehVendedor) {
-      // Técnico não tem o funil (decisão do dono). Ele recebe o trabalho por
-      // outro caminho; aqui respondemos vazio em vez de erro, para a tela não
-      // quebrar se um técnico abrir o endereço.
       return e.json(200, { itens: [], por_etapa: {}, etapas: [], pode: false })
     }
 
@@ -174,19 +107,15 @@ routerAdd(
       registros = []
     }
 
-    // Nomes resolvidos em memória: o JSVM não tem join.
     const nomesCliente = {}
     const nomesTecnico = {}
     const itens = []
-
     const ocultas = ['concerto_finalizado', 'sem_concerto']
     const contaEtapa = {}
 
     for (let i = 0; i < registros.length; i++) {
       const r = registros[i]
       const st = r.getString('status') || 'em_avaliacao'
-
-      // O vendedor não recebe as etapas finais — nem para contar.
       if (!ehAdmin && ocultas.indexOf(st) >= 0) continue
 
       const clId = r.getString('client_id')
@@ -252,6 +181,153 @@ routerAdd(
       pode: true,
       total: itens.length,
     })
+  },
+  $apis.requireAuth(),
+)
+
+/**
+ * AVISOS — `GET /backend/v1/consertos/avisos`
+ *
+ * Pedido do dono: contador no botão que troca para o funil de consertos, para o
+ * admin quando chega ordem nova e para o vendedor quando há orçamento pronto.
+ *
+ * "Novo" = está na etapa que interessa ao papel E esta pessoa ainda não abriu.
+ * A ciência vive em `conserto_ciencia`, uma linha por (pessoa, conserto, etapa)
+ * — se fosse um campo no conserto, o primeiro que abrisse apagaria o aviso dos
+ * outros.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/consertos/avisos',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+
+    const papel = e.auth.getString('role')
+    const ehAdmin = papel === 'admin'
+    const ehVendedor = papel === 'sales'
+    if (!ehAdmin && !ehVendedor) {
+      return e.json(200, { total: 0, itens: [], papel: papel })
+    }
+
+    const etapaDeInteresse = ehAdmin ? 'em_avaliacao' : 'avaliacao_finalizada'
+
+    const vistos = {}
+    try {
+      const ciencias = $app.findRecordsByFilter(
+        'conserto_ciencia',
+        'usuario_id = {:u} && etapa = {:e}',
+        '',
+        2000,
+        0,
+        { u: e.auth.id, e: etapaDeInteresse },
+      )
+      for (let i = 0; i < ciencias.length; i++) {
+        vistos[ciencias[i].getString('conserto_id')] = true
+      }
+    } catch (_) {}
+
+    let naEtapa = []
+    try {
+      naEtapa = $app.findRecordsByFilter('consertos', 'status = {:s}', '-id', 500, 0, {
+        s: etapaDeInteresse,
+      })
+    } catch (_) {
+      naEtapa = []
+    }
+
+    const novos = []
+    for (let i = 0; i < naEtapa.length; i++) {
+      const r = naEtapa[i]
+      if (vistos[r.id]) continue
+
+      let cliente = r.getString('cliente_nome')
+      if (!cliente) {
+        const clId = r.getString('client_id')
+        if (clId) {
+          try {
+            cliente = $app.findRecordById('clients', clId).getString('name')
+          } catch (_) {}
+        }
+      }
+
+      novos.push({
+        id: r.id,
+        numero: r.getString('numero'),
+        equipamento: r.getString('equipamento'),
+        cliente: cliente,
+        valor: r.get('valor') || 0,
+        entrada_em: r.getString('entrada_em'),
+        avaliado_em: r.getString('avaliado_em'),
+        etapa: etapaDeInteresse,
+      })
+    }
+
+    // O que espera há mais tempo aparece primeiro: é a ordem que faz agir.
+    novos.sort(function (a, b) {
+      const da = a.entrada_em || ''
+      const db = b.entrada_em || ''
+      if (da !== db) return da < db ? -1 : 1
+      return 0
+    })
+
+    return e.json(200, {
+      papel: papel,
+      etapa: etapaDeInteresse,
+      total: novos.length,
+      itens: novos,
+    })
+  },
+  $apis.requireAuth(),
+)
+
+/**
+ * MARCAR COMO VISTO — `POST /backend/v1/consertos/visto`
+ * Idempotente: abrir duas vezes não dá erro nem conta duas vezes.
+ */
+routerAdd(
+  'POST',
+  '/backend/v1/consertos/visto',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+
+    const body = e.requestInfo().body || {}
+    const consertoId = String(body.conserto_id || '')
+    if (!consertoId) return e.json(400, { error: 'Informe o conserto.' })
+
+    let reg = null
+    try {
+      reg = $app.findRecordById('consertos', consertoId)
+    } catch (_) {
+      return e.json(404, { error: 'Conserto não encontrado.' })
+    }
+
+    const etapa = String(body.etapa || reg.getString('status') || '')
+    if (!etapa) return e.json(400, { error: 'Conserto sem etapa.' })
+
+    try {
+      const ja = $app.findFirstRecordByFilter(
+        'conserto_ciencia',
+        'usuario_id = {:u} && conserto_id = {:c} && etapa = {:e}',
+        { u: e.auth.id, c: consertoId, e: etapa },
+      )
+      if (ja) return e.json(200, { ok: true, ja_estava: true })
+    } catch (_) {}
+
+    try {
+      const col = $app.findCollectionByNameOrId('conserto_ciencia')
+      const novo = new Record(col)
+      novo.set('usuario_id', e.auth.id)
+      novo.set('conserto_id', consertoId)
+      novo.set('etapa', etapa)
+      novo.set('visto_em', new Date().toISOString())
+      $app.save(novo)
+    } catch (err) {
+      // Corrida entre duas abas pode dar unique violation: o objetivo foi
+      // cumprido, então não é erro para quem chamou.
+      return e.json(200, { ok: true, corrida: true })
+    }
+
+    return e.json(200, { ok: true })
   },
   $apis.requireAuth(),
 )
