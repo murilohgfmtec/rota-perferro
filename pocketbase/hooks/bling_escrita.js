@@ -1123,6 +1123,147 @@ routerAdd(
 )
 
 // ---------------------------------------------------------------------------
+// 13) CONTAGEM DE PEDIDOS POR SITUACAO, AO VIVO (16/12/2026)
+// ---------------------------------------------------------------------------
+/**
+ * GET /backend/v1/bling/pedidos/contar?situacao=76706
+ *
+ * POR QUE EXISTE: o dono pediu "quantos pedidos de venda estao em ACERTO".
+ * O cache local (`bling_pedidos`) responde rapido, mas fica velho: ele so tem
+ * o que a ultima sincronizacao trouxe. A rota de pedidos do projeto NAO filtra
+ * por situacao (o parametro e ignorado — testado em 16/12/2026). Responder
+ * pelo cache seria chutar.
+ *
+ * CONTA DIRETO NO BLING, paginando, e devolve tambem a CONTAGEM DE CADA
+ * SITUACAO encontrada — e a prova de que ACERTO nao foi somado com
+ * "METALURGICA  ACERTO" nem com "ELETRICA  ACERTO".
+ *
+ * O filtro e POR ID, nunca por nome: no Bling convivem "Acerto" (76706),
+ * "METALURGICA  ACERTO" (467269) e "ELETRICA  ACERTO" (490222) — comparar
+ * nome, ou usar "contem", somaria as tres.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/pedidos/contar',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador consulta os pedidos do Bling.')
+    }
+
+    const BASE_BLING = 'https://api.bling.com.br/Api/v3'
+    const chave = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+
+    let token = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto && segredo) token = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!token) token = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!token) return e.json(400, { error: 'Bling sem token. Autorize o Bling antes.' })
+
+    const q = e.request.url.query()
+    const situacaoPedida = String(q.get('situacao') || '').trim()
+
+    const cab = { Authorization: 'Bearer ' + token, Accept: 'application/json' }
+
+    // Contagem POR ID de situacao — e o que prova que as parecidas ficaram fora.
+    const porSituacao = {}
+    const pedidosDaSituacao = []
+    let pagina = 1
+    let totalLido = 0
+    let erroApi = ''
+
+    for (pagina = 1; pagina <= 60; pagina++) {
+      let r = null
+      try {
+        r = $http.send({
+          url: BASE_BLING + '/pedidos/vendas?pagina=' + pagina + '&limite=100',
+          method: 'GET',
+          headers: cab,
+          timeout: 40,
+        })
+      } catch (err) {
+        erroApi = 'falha de rede na pagina ' + pagina + ': ' + String(err)
+        break
+      }
+      if (r.statusCode === 401) {
+        return e.json(401, { error: 'Bling recusou o token. Reautorize o Bling.' })
+      }
+      if (r.statusCode === 429) {
+        // Limite de 3 req/s. `$sleep` nao existe no JSVM; a espera e por relogio
+        // e curta de proposito (o motor e uma thread so).
+        const inicio = Date.now()
+        while (Date.now() - inicio < 700) {
+          /* espera ativa */
+        }
+        pagina--
+        continue
+      }
+      if (r.statusCode < 200 || r.statusCode >= 300) {
+        erroApi = 'Bling respondeu ' + r.statusCode + ' na pagina ' + pagina
+        break
+      }
+
+      let lista = []
+      try {
+        lista = (r.json && r.json.data) || []
+      } catch (_) {
+        lista = []
+      }
+      if (!lista.length) break
+
+      for (let i = 0; i < lista.length; i++) {
+        const p = lista[i] || {}
+        const situ = p.situacao || {}
+        const idS = String(situ.id || '')
+        const nomeS = String(situ.nome || situ.descricao || '')
+        if (!idS) continue
+        totalLido++
+        if (!porSituacao[idS]) porSituacao[idS] = { situacao_id: idS, nome: nomeS, quantidade: 0 }
+        porSituacao[idS].quantidade++
+
+        if (situacaoPedida && idS === situacaoPedida) {
+          pedidosDaSituacao.push({
+            numero: p.numero || '',
+            data: p.data || '',
+            cliente: (p.contato && p.contato.nome) || '',
+            total: p.total || 0,
+          })
+        }
+      }
+
+      if (lista.length < 100) break
+    }
+
+    const contagem = []
+    for (const k in porSituacao) contagem.push(porSituacao[k])
+    contagem.sort(function (a, b) {
+      return b.quantidade - a.quantidade
+    })
+
+    let achouSituacao = null
+    for (let i = 0; i < contagem.length; i++) {
+      if (String(contagem[i].situacao_id) === situacaoPedida) achouSituacao = contagem[i]
+    }
+
+    return e.json(200, {
+      situacao_pedida: situacaoPedida,
+      nome_da_situacao: achouSituacao ? achouSituacao.nome : '',
+      quantidade: achouSituacao ? achouSituacao.quantidade : 0,
+      total_de_pedidos_lidos: totalLido,
+      paginas_lidas: pagina,
+      erro: erroApi,
+      contagem_por_situacao: contagem,
+      pedidos_da_situacao: pedidosDaSituacao.slice(0, 60),
+    })
+  },
+  $apis.requireAuth(),
+)
+
+// ---------------------------------------------------------------------------
 // 4) SONDA — O QUE A LISTA DE CONTATOS TRAZ E O QUE SÓ VEM NO DETALHE
 // ---------------------------------------------------------------------------
 /**
