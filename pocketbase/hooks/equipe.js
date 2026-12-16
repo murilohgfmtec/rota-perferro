@@ -56,7 +56,7 @@ routerAdd(
     }
 
     /**
-     * QUEM É "TÉCNICO" PARA A OS — e a regra ficou estreita de propósito.
+     * QUEM É "TÉCNICO" PARA A OS.
      *
      * Primeira versão desta correção incluía TODO administrador ("admin
      * executa OS"), e o resultado foi 5 pessoas na lista: três administradores,
@@ -65,20 +65,39 @@ routerAdd(
      * "técnico responsável" é pior que não oferecer ninguém: o vendedor escolhe
      * o primeiro da lista e a OS nasce atribuída a quem não vai a campo.
      *
-     * Regra final:
+     * ⚠ MUDANÇA DE 16/12/2026 — PEDIDO DIRETO DO DONO:
+     * "Para o vendedor, só aparece o técnico para colocar na OS, quero que
+     * apareça os admin também."
+     *
+     * A exclusão do admin deixa de ser regra fixa e vira PARÂMETRO. Quem chama
+     * decide:
+     *   - a TELA DE EQUIPE chama sem parâmetro → continua mostrando só quem é
+     *     técnico de campo, porque é o que aquela tela promete ("Técnico de
+     *     Campo Ativo");
+     *   - o SELETOR DE OS chama com `incluir_admin=1` → mostra os
+     *     administradores junto, para o vendedor poder escalar um deles quando
+     *     for o caso.
+     *
+     * Por que não incluir sempre: a tela Equipe escreve "Técnico de Campo Ativo"
+     * embaixo de cada nome. Um administrador ali seria uma informação falsa na
+     * cara do dono.
+     *
+     * Regra:
      *   - PAPEL técnico: entra (é o caso óbvio);
      *   - PAPEL personalizado: entra SÓ se tiver permissão de OS marcada — é o
-     *     caso do Adriano, e é exatamente o que o dono pediu;
-     *   - PAPEL admin: NÃO entra por padrão (é escritório). Se um administrador
-     *     de fato executa serviço, ele precisa ser marcado como técnico ou
-     *     personalizado — decisão de cadastro, não adivinhação minha;
+     *     caso do Adriano;
+     *   - PAPEL admin: entra SÓ com `incluir_admin=1` (seletor de OS);
      *   - PAPEL vendedor: NÃO entra, mesmo com `service_orders.view` (vendedor vê
      *     OS para agendar; isso não o torna executante).
      */
+    const q = e.request.url.query()
+    const incluirAdmin = String(q.get('incluir_admin') || '0') === '1'
+
     const podeExecutarOS = function (u) {
-      const papel = u.getString('role')
-      if (papel === 'technician') return true
-      if (papel !== 'custom') return false
+      const papelUsuario = u.getString('role')
+      if (papelUsuario === 'technician') return true
+      if (papelUsuario === 'admin') return incluirAdmin
+      if (papelUsuario !== 'custom') return false
       let perms = null
       try {
         const bruto = u.getString('permissions') || ''
@@ -114,7 +133,7 @@ routerAdd(
       })
     }
 
-    return e.json(200, { items: itens, total: itens.length })
+    return e.json(200, { items: itens, total: itens.length, incluir_admin: incluirAdmin })
   },
   $apis.requireAuth(),
 )
@@ -135,10 +154,6 @@ routerAdd(
  * POR QUE NÃO AFROUXAR `users`: a coleção guarda hash de senha, permissões e
  * situação de acesso. Aberta, qualquer logado leria as permissões dos colegas —
  * mapa para escalar privilégio. Esta rota devolve SÓ id e nome.
- *
- * A TELA usa este mapa em `src/services/serviceOrders.ts` e preenche
- * `expand.technician_id` quando o PocketBase não conseguiu — assim a lista de
- * OS, o Painel, a Agenda e o detalhe mostram o nome sem precisar mudar cada um.
  */
 routerAdd(
   'GET',
@@ -167,8 +182,17 @@ routerAdd(
       registros = []
     }
 
-    // Mesma regra de `equipe/tecnicos`: técnico sempre; personalizado com
-    // permissão de OS; administrador e vendedor não.
+    /**
+     * AQUI O ADMIN ENTRA SEMPRE — e é diferente da rota de técnicos.
+     *
+     * Esta rota não monta seletor: ela RESOLVE NOME de quem já está na OS. Se o
+     * vendedor atribuiu uma OS a um administrador (agora permitido no seletor) e
+     * o nome não resolvesse, o cartão voltaria a mostrar "Não atribuído" — o
+     * defeito que esta rota existe para consertar.
+     *
+     * Devolver nome de administrador não expõe nada: é o mesmo nome que aparece
+     * na lista de OS para toda a equipe.
+     */
     const itens = []
     const vistos = {}
     for (let i = 0; i < registros.length; i++) {
@@ -176,6 +200,8 @@ routerAdd(
       const p = u.getString('role')
       let entra = false
       if (p === 'technician') {
+        entra = true
+      } else if (p === 'admin') {
         entra = true
       } else if (p === 'custom') {
         let perms = null

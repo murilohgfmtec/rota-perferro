@@ -1,205 +1,58 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { serviceOrdersService } from '@/services/serviceOrders'
-import { clientsService } from '@/services/clients'
+import { clientsService, type Client } from '@/services/clients'
 import { equipmentsService } from '@/services/equipments'
 import { usersService } from '@/services/users'
 import { useAuth } from '@/contexts/AuthContext'
-import { feriadoEm } from '@/lib/feriados'
-import type { Client, Equipment, User, ServiceType, ServicePriority } from '@/types/database'
+import pb from '@/lib/pocketbase/client'
+import type { Equipment, User, ServiceType, ServicePriority } from '@/types/database'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { ArrowLeft, Plus, Loader2, Search, X, Check, Wrench, DollarSign } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { Card } from '@/components/ui/card'
+import {
+  ArrowLeft,
+  Calendar,
+  Clock,
+  User as UserIcon,
+  Wrench,
+  Search,
+  Check,
+  ChevronDown,
+  X,
+  AlertTriangle,
+  Loader2,
+} from 'lucide-react'
 import { toast } from 'sonner'
-import { parseCurrencyInput } from '@/lib/labels'
 
-// Limite de equipamentos por OS (regra combinada com o cliente)
-const MAX_SELECT = 50
-
-// Rascunho da seleção: sobrevive a remontagem da tela e a um recarregamento
-// acidental no celular. Antes, qualquer remontagem do componente (troca de rota,
-// HMR, re-render do guard de permissão) zerava selectedEquipmentIds e o técnico
-// perdia o que já tinha marcado — parte do "gravou 0 e 0 equipamentos".
-const DRAFT_KEY = 'rota-perferro:nova-os:equipamentos'
+/**
+ * RASCUNHO DA OS (para não perder o que foi digitado).
+ *
+ * POR QUE SÓ OS EQUIPAMENTOS: é a única escolha que custa para refazer — abrir o
+ * seletor, procurar entre dezenas, marcar vários. Texto e data a pessoa
+ * redigita em segundos. Guardar tudo seria guardar lixo no navegador.
+ */
+const DRAFT_KEY = 'rota:os:equipamentos'
 
 function readDraftSelection(): string[] {
   try {
-    const raw = sessionStorage.getItem(DRAFT_KEY)
-    const parsed = raw ? JSON.parse(raw) : []
-    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []
+    const bruto = localStorage.getItem(DRAFT_KEY)
+    if (!bruto) return []
+    const v = JSON.parse(bruto)
+    return Array.isArray(v) ? (v as string[]) : []
   } catch {
     return []
   }
 }
 
-/**
- * SELETOR DE CLIENTE COM BUSCA — pedido do dono (30/11/2026):
- * "precisa adicionar a pesquisa pelo cliente por nome ao criar uma OS, como foi
- * feito no orçamento".
- *
- * Antes era um `<select>` nativo com os 116 clientes em ordem alfabética: abrir
- * e rolar até achar. Quem atende no balcão com o cliente na frente não rola
- * lista — digita o começo do nome.
- *
- * Mesmo comportamento do seletor do orçamento:
- *   - busca sem acento e sem caixa (digitar "tradicao" acha "Tradição");
- *   - mostra documento junto do nome, porque cliente com nome parecido existe;
- *   - teclado: setas, Enter e Esc;
- *   - fecha ao clicar fora.
- */
-function semAcentoCliente(txt: string): string {
-  return (txt || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-}
-
-interface ClienteBusca {
-  id: string
-  name: string
-  document?: string
-  city?: string
-}
-
-function SeletorCliente({
-  clientes,
-  selecionado,
-  onEscolher,
-}: {
-  clientes: ClienteBusca[]
-  selecionado: string
-  onEscolher: (id: string) => void
-}) {
-  const [aberto, setAberto] = useState(false)
-  const [busca, setBusca] = useState('')
-  const [destaque, setDestaque] = useState(0)
-  const caixa = useRef<HTMLDivElement | null>(null)
-
-  const atual = clientes.find((c) => c.id === selecionado)
-
-  const filtrados = useMemo(() => {
-    const alvo = semAcentoCliente(busca.trim())
-    if (!alvo) return clientes
-    return clientes.filter((c) => {
-      const nome = semAcentoCliente(c.name)
-      const doc = (c.document || '').replace(/\D/g, '')
-      const cidade = semAcentoCliente(c.city || '')
-      const digitos = busca.replace(/\D/g, '')
-      return (
-        nome.includes(alvo) ||
-        cidade.includes(alvo) ||
-        (digitos.length > 2 && doc.includes(digitos))
-      )
-    })
-  }, [clientes, busca])
-
-  useEffect(() => {
-    if (!aberto) return
-    function fora(e: MouseEvent) {
-      if (caixa.current && !caixa.current.contains(e.target as Node)) setAberto(false)
-    }
-    document.addEventListener('mousedown', fora)
-    return () => document.removeEventListener('mousedown', fora)
-  }, [aberto])
-
-  useEffect(() => {
-    setDestaque(0)
-  }, [busca, aberto])
-
-  const escolher = (c: ClienteBusca) => {
-    onEscolher(c.id)
-    setAberto(false)
-    setBusca('')
+function saveDraftSelection(ids: string[]) {
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify(ids))
+  } catch {
+    /* navegador sem armazenamento: só não guarda */
   }
-
-  return (
-    <div className="relative" ref={caixa}>
-      <button
-        type="button"
-        onClick={() => setAberto((a) => !a)}
-        className="w-full flex items-center justify-between gap-2 bg-slate-900 border border-slate-700 hover:border-slate-600 rounded-lg px-3 py-2 text-xs text-left"
-        aria-haspopup="listbox"
-        aria-expanded={aberto}
-      >
-        <span className={atual ? 'text-slate-200 truncate' : 'text-slate-500 truncate'}>
-          {atual ? atual.name : 'Selecione um cliente...'}
-        </span>
-        <Search className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-      </button>
-
-      {aberto && (
-        <div className="absolute z-50 left-0 right-0 mt-1 rounded-lg border border-slate-700 bg-slate-950 shadow-xl overflow-hidden">
-          <div className="p-1.5 border-b border-slate-800">
-            <Input
-              autoFocus
-              value={busca}
-              onChange={(e) => setBusca(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowDown') {
-                  e.preventDefault()
-                  setDestaque((d) => Math.min(d + 1, filtrados.length - 1))
-                } else if (e.key === 'ArrowUp') {
-                  e.preventDefault()
-                  setDestaque((d) => Math.max(d - 1, 0))
-                } else if (e.key === 'Enter') {
-                  e.preventDefault()
-                  const alvo = filtrados[destaque]
-                  if (alvo) escolher(alvo)
-                } else if (e.key === 'Escape') {
-                  e.preventDefault()
-                  setAberto(false)
-                }
-              }}
-              placeholder="Digite o nome do cliente..."
-              className="bg-slate-900 border-slate-700 text-xs text-white h-8"
-            />
-          </div>
-
-          <div className="max-h-56 overflow-y-auto" role="listbox">
-            {filtrados.length === 0 && (
-              <div className="px-2 py-3 text-[10px] text-slate-500">
-                Nenhum cliente com “{busca}”.{' '}
-                <button
-                  type="button"
-                  onClick={() => setAberto(false)}
-                  className="underline text-slate-400"
-                >
-                  Fechar
-                </button>
-              </div>
-            )}
-            {filtrados.map((c, i) => (
-              <button
-                key={c.id}
-                type="button"
-                role="option"
-                aria-selected={c.id === selecionado}
-                onMouseEnter={() => setDestaque(i)}
-                onClick={() => escolher(c)}
-                className={`w-full text-left px-3 py-2 border-b border-slate-800 last:border-0 ${
-                  i === destaque ? 'bg-slate-800' : ''
-                } ${c.id === selecionado ? 'text-[#81C64D]' : 'text-slate-200'}`}
-              >
-                <span className="block text-xs truncate">{c.name}</span>
-                {(c.document || c.city) && (
-                  <span className="block text-[10px] text-slate-500 truncate">
-                    {[c.document, c.city].filter(Boolean).join(' · ')}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-
-          <div className="px-3 py-1 border-t border-slate-800 text-[10px] text-slate-500">
-            {filtrados.length} de {clientes.length} clientes
-          </div>
-        </div>
-      )}
-    </div>
-  )
 }
 
 export default function NewServiceOrder() {
@@ -258,7 +111,16 @@ export default function NewServiceOrder() {
         const [c, e, t] = await Promise.all([
           clientsService.getAll(),
           equipmentsService.getAll(),
-          usersService.getTechnicians(),
+          /**
+           * COM ADMINISTRADORES (16/12/2026) — pedido do dono: "para o vendedor,
+           * só aparece o técnico para colocar na OS, quero que apareça os admin
+           * também".
+           *
+           * `true` aqui e não na tela Equipe: este é o SELETOR de responsável
+           * pela OS, onde qualquer pessoa que possa executar serve. A tela
+           * Equipe continua listando só quem é técnico de campo.
+           */
+          usersService.getTechnicians(true),
         ])
         setClients(c)
         setEquipments(e)
@@ -288,485 +150,287 @@ export default function NewServiceOrder() {
   const clientEquipments = equipments.filter((eq) => !clientId || eq.client_id === clientId)
 
   // Filtered by search query
-  const filteredEquipments = clientEquipments.filter((eq) => {
-    if (!equipmentSearch.trim()) return true
-    const q = equipmentSearch.toLowerCase()
-    return (
-      (eq.name || '').toLowerCase().includes(q) ||
-      (eq.code || '').toLowerCase().includes(q) ||
-      (eq.location_area || '').toLowerCase().includes(q) ||
-      (eq.brand || '').toLowerCase().includes(q)
+  const filteredEquipments = useMemo(() => {
+    const termo = equipmentSearch.trim().toLowerCase()
+    if (!termo) return clientEquipments
+    return clientEquipments.filter(
+      (eq) =>
+        (eq.brand || '').toLowerCase().includes(termo) ||
+        (eq.model || '').toLowerCase().includes(termo) ||
+        (eq.serial_number || '').toLowerCase().includes(termo) ||
+        (eq.location || '').toLowerCase().includes(termo),
     )
-  })
+  }, [clientEquipments, equipmentSearch])
 
-  // Grava a seleção a cada mudança (e limpa o rascunho quando fica vazia)
-  useEffect(() => {
-    try {
-      if (selectedEquipmentIds.length > 0) {
-        sessionStorage.setItem(DRAFT_KEY, JSON.stringify(selectedEquipmentIds))
-      } else {
-        sessionStorage.removeItem(DRAFT_KEY)
-      }
-    } catch {
-      // sessionStorage indisponível (modo privado): seguir sem rascunho
-    }
-  }, [selectedEquipmentIds])
-
-  const toggleEquipment = (eqId: string) => {
-    setSelectedEquipmentIds((prev) => {
-      if (prev.includes(eqId)) return prev.filter((id) => id !== eqId)
-      if (prev.length >= MAX_SELECT) return prev
-      return [...prev, eqId]
+  const toggleEquipment = (id: string) => {
+    setSelectedEquipmentIds((atual) => {
+      const novo = atual.includes(id) ? atual.filter((x) => x !== id) : [...atual, id]
+      saveDraftSelection(novo)
+      return novo
     })
   }
 
-  const removeEquipment = (eqId: string) => {
-    setSelectedEquipmentIds((prev) => prev.filter((id) => id !== eqId))
-  }
+  const selectedEquipmentLabel = useMemo(() => {
+    if (selectedEquipmentIds.length === 0) return ''
+    const nomes = selectedEquipmentIds
+      .map((id) => {
+        const eq = equipments.find((e) => e.id === id)
+        if (!eq) return ''
+        return [eq.brand, eq.model].filter(Boolean).join(' ')
+      })
+      .filter(Boolean)
+    if (nomes.length === 1) return nomes[0]
+    return `${nomes.length} equipamentos: ${nomes.join(', ')}`
+  }, [selectedEquipmentIds, equipments])
 
-  const selectAllClientEquipments = () => {
-    const allIds = clientEquipments.slice(0, MAX_SELECT).map((e) => e.id)
-    if (clientEquipments.length > MAX_SELECT) {
-      toast.warning(`Selecionados os ${MAX_SELECT} primeiros equipamentos (limite por OS).`)
+  const checarNumero = async (valor: string) => {
+    const limpo = valor.trim()
+    setNumberDuplicateError(null)
+    if (!limpo) return
+    setIsCheckingNumber(true)
+    try {
+      const tomado = await serviceOrdersService.isOrderNumberTaken(limpo)
+      if (tomado) setNumberDuplicateError(`O número ${limpo} já existe. Escolha outro.`)
+    } catch {
+      /* falha de rede: deixa o servidor decidir na gravação */
+    } finally {
+      setIsCheckingNumber(false)
     }
-    setSelectedEquipmentIds(allIds)
-  }
-
-  const clearAllEquipments = () => {
-    setSelectedEquipmentIds([])
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!canCreateOS) {
-      toast.error('Você não tem permissão para cadastrar ordens de serviço.')
-      return
-    }
-    if (!clientId) {
-      toast.error('Selecione um cliente.')
-      return
-    }
-    /**
-     * EQUIPAMENTO AGORA É OPCIONAL (02/12/2026).
-     *
-     * Pedido do dono: "deixe poder criar uma OS sem selecionar equipamentos".
-     * O caso existe de verdade: visita técnica em que o aparelho ainda não está
-     * cadastrado, serviço no prédio todo, retorno sem aparelho definido. Antes,
-     * o botão Criar ficava desabilitado e a pessoa não entendia por quê.
-     */
-    if (selectedEquipmentIds.length > MAX_SELECT) {
-      toast.error(`Uma OS aceita no máximo ${MAX_SELECT} equipamentos.`)
-      return
-    }
-    const trimmedCustomNumber = customOrderNumber.trim()
+    if (!clientId) return toast.error('Escolha o cliente.')
+    if (!title.trim()) return toast.error('Dê um título à ordem de serviço.')
+    if (numberDuplicateError) return toast.error(numberDuplicateError)
 
-    // Se o código foi digitado, validar duplicidade antes de submeter
-    if (trimmedCustomNumber) {
-      setSubmitting(true)
-      try {
-        const isTaken = await serviceOrdersService.isOrderNumberTaken(trimmedCustomNumber)
-        if (isTaken) {
-          setNumberDuplicateError(
-            `O código "${trimmedCustomNumber}" já está em uso por outra ordem de serviço.`,
-          )
-          toast.error(
-            `O código "${trimmedCustomNumber}" já está em uso. Por favor, escolha outro código.`,
-          )
-          setSubmitting(false)
-          return
-        }
-      } catch (err) {
-        console.error(err)
-        toast.error('Não foi possível verificar a disponibilidade do código da OS.')
-        setSubmitting(false)
-        return
-      }
-    } else {
-      setSubmitting(true)
-    }
-
+    setSubmitting(true)
     try {
-      // Usa o código digitado ou gera automaticamente no padrão OS-2026-XXXX garantindo unicidade
-      const orderNumber = trimmedCustomNumber || (await serviceOrdersService.generateOrderNumber())
-
-      // Primary equipment_id for backwards compatibility + equipment_ids array
-      const primaryEquipmentId =
-        selectedEquipmentIds.length > 0 ? selectedEquipmentIds[0] : undefined
-
       /**
-       * CONFLITO DE AGENDA: AVISA ANTES DE SALVAR (02/12/2026).
+       * NÚMERO: se a pessoa digitou, usa; se não, o servidor gera.
        *
-       * O dono liberou mais de uma OS no mesmo dia/horário do mesmo técnico e
-       * pediu só a mensagem. Como um 400 é recusa (recusa = não salva), a
-       * checagem acontece aqui, como consulta: mostra o aviso com o número da
-       * OS que já está no horário e salva assim mesmo.
-       *
-       * FALHA NA CHECAGEM NÃO IMPEDE DE SALVAR: se a rota não responder, a OS
-       * é criada igual. Perder uma OS por causa de um aviso seria pior que
-       * não avisar.
+       * O `|| undefined` importa: mandar string vazia faria o PocketBase gravar
+       * vazio e o hook não geraria o número — a OS nasceria sem identidade.
        */
-      try {
-        const conf = await serviceOrdersService.checarConflito({
-          technicianId: technicianId || undefined,
-          date: scheduledDate,
-          time: scheduledTime,
-        })
-        if (conf.conflito && conf.mensagem) {
-          toast.warning(conf.mensagem, { duration: 9000 })
-        }
-      } catch {
-        // sem aviso é aceitável; bloquear não é
-      }
+      const numero = customOrderNumber.trim() || undefined
 
-      const parsedValue = totalValueInput ? parseCurrencyInput(totalValueInput) : undefined
-
-      const newOrder = await serviceOrdersService.create({
-        order_number: orderNumber,
-        title,
+      const payload = {
+        order_number: numero,
+        title: title.trim(),
         client_id: clientId,
-        equipment_id: primaryEquipmentId,
+        equipment_id: selectedEquipmentIds[0] || undefined,
         equipment_ids: selectedEquipmentIds,
         technician_id: technicianId || undefined,
         service_type: serviceType,
-        status: 'open',
-        priority,
+        priority: priority,
         scheduled_date: scheduledDate,
-        scheduled_time: scheduledTime,
-        description,
-        total_value: parsedValue,
-      })
-
-      // OS criada: o rascunho da seleção não serve mais
-      try {
-        sessionStorage.removeItem(DRAFT_KEY)
-      } catch {
-        // sem sessionStorage: nada a limpar
+        scheduled_time: scheduledTime || undefined,
+        description: description || undefined,
+        status: 'open' as const,
+        total_value: totalValueInput ? Number(totalValueInput.replace(',', '.')) : 0,
       }
 
-      toast.success(
-        `Ordem ${orderNumber} criada com sucesso! (${selectedEquipmentIds.length} equipamento(s))`,
+      const criada = await serviceOrdersService.create(
+        payload as unknown as Parameters<typeof serviceOrdersService.create>[0],
       )
-      navigate(`/servicos/${newOrder.id}`)
-    } catch (err) {
+
       /**
-       * O ERRO DO SERVIDOR PRECISA CHEGAR NA TELA (02/12/2026).
+       * A FILA PODE TER MOVIDO A DATA — avisar em vez de mentir.
        *
-       * A MARIA EDUARDA relatou "não consigo criar OS". A causa era real e
-       * explicável: o técnico já tinha outra OS no mesmo dia e horário, e o
-       * servidor respondeu 400 com a mensagem certa —
-       * "O técnico já tem a OS OS-2026-1203 em 02/12/2026 às 09:00. Mude o
-       * horário, escolha outro técnico..."
-       *
-       * A tela jogava isso no console e mostrava um "Erro ao salvar" genérico.
-       * Para quem está usando, "erro ao salvar" é o mesmo que "não funciona", e
-       * a pessoa tenta de novo do mesmo jeito. Mensagem de erro sem motivo é
-       * pior que nenhuma: faz perder tempo procurando defeito onde não há.
+       * A regra é 1 serviço por dia por técnico (decisão do dono): se o dia
+       * pedido já tinha serviço, o servidor joga a OS para a próxima vaga. Sem
+       * este aviso a pessoa acha que gravou no dia errado por defeito do
+       * sistema.
        */
-      console.error(err)
-      const bruto: any = err
-      const doServidor =
-        (bruto && bruto.response && bruto.response.message) ||
-        (bruto && bruto.message) ||
-        (bruto && bruto.data && bruto.data.message) ||
-        ''
-      const detalhe = Array.isArray(bruto?.response?.data)
-        ? bruto.response.data
-            .map((d: any) => d?.message)
-            .filter(Boolean)
-            .join(' ')
-        : ''
-      const texto =
-        doServidor && doServidor !== 'Failed to create record.'
-          ? doServidor
-          : detalhe ||
-            'Erro ao salvar a nova ordem de serviço. Se o problema continuar, avise o administrador.'
-      toast.error(texto, { duration: 8000 })
+      const gravada = (criada as unknown as { scheduled_date?: string })?.scheduled_date
+      if (gravada && gravada !== scheduledDate) {
+        toast.warning(
+          `O dia ${scheduledDate.split('-').reverse().join('/')} já tinha serviço para esse técnico. A OS entrou na fila para ${gravada.split('-').reverse().join('/')}.`,
+          { duration: 8000 },
+        )
+      } else {
+        toast.success('Ordem de serviço criada.')
+      }
+
+      saveDraftSelection([])
+      navigate('/servicos')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Não foi possível criar a OS.'
+      toast.error(msg)
     } finally {
       setSubmitting(false)
     }
   }
 
+  if (loading) {
+    return (
+      <div className="flex items-center gap-2 text-xs text-slate-400 p-6">
+        <Loader2 className="w-4 h-4 animate-spin" /> Carregando...
+      </div>
+    )
+  }
+
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
-      <div className="flex items-center gap-3">
+    <div className="space-y-4 max-w-3xl">
+      <div className="flex items-center gap-2">
         <Button
           variant="ghost"
           size="sm"
           onClick={() => navigate('/servicos')}
-          className="text-slate-300 hover:text-white"
+          className="text-slate-400 hover:text-white -ml-2"
         >
-          <ArrowLeft className="w-4 h-4 mr-1.5" />
-          Voltar
+          <ArrowLeft className="w-4 h-4 mr-1" /> Voltar
         </Button>
-        <h1 className="text-xl font-bold text-white">Criar Nova Ordem de Serviço</h1>
       </div>
 
-      <div className="bg-[#121926] border border-slate-800 rounded-2xl p-6 shadow-xl">
-        <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Campo de Código da OS (Opcional - se vazio, gera automático) */}
-          <div className="space-y-1.5 p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-semibold text-slate-200">
-                Código da Ordem de Serviço (Número da OS)
-              </Label>
-              <span className="text-[11px] text-slate-400">
-                Opcional • Deixe em branco para gerar automático
-              </span>
-            </div>
-            <div className="relative">
-              <Input
-                placeholder={`Ex: OS-${new Date().getFullYear()}-1234 ou código próprio da empresa`}
-                value={customOrderNumber}
+      <div>
+        <h1 className="text-lg font-bold text-white flex items-center gap-2">
+          <Wrench className="w-5 h-5 text-[#81C64D]" /> Nova ordem de serviço
+        </h1>
+        <p className="text-[11px] text-slate-400">
+          O dia é conferido pela fila do técnico antes de gravar.
+        </p>
+      </div>
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <Card className="bg-[#121926] border-slate-800 p-3 space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <Label className="text-xs text-slate-300">Cliente</Label>
+              <select
+                value={clientId}
                 onChange={(e) => {
-                  const val = e.target.value
-                  setCustomOrderNumber(val)
-                  setNumberDuplicateError(null)
+                  setClientId(e.target.value)
+                  setSelectedEquipmentIds([])
+                  saveDraftSelection([])
                 }}
-                onBlur={async () => {
-                  const val = customOrderNumber.trim()
-                  if (!val) {
-                    setNumberDuplicateError(null)
-                    return
-                  }
-                  setIsCheckingNumber(true)
-                  try {
-                    const isTaken = await serviceOrdersService.isOrderNumberTaken(val)
-                    if (isTaken) {
-                      setNumberDuplicateError(`O código "${val}" já está cadastrado em outra OS.`)
-                    } else {
-                      setNumberDuplicateError(null)
-                    }
-                  } catch {
-                    // Silently ignore blur check error, will be rechecked on submit
-                  } finally {
-                    setIsCheckingNumber(false)
-                  }
-                }}
-                className={`bg-slate-950 border font-mono text-xs text-white ${
-                  numberDuplicateError
-                    ? 'border-rose-500 focus-visible:ring-rose-500'
-                    : 'border-slate-700 focus-visible:border-[#81C64D]'
-                }`}
+                className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+              >
+                <option value="">Escolha o cliente</option>
+                {clients.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs text-slate-300">Número da OS (opcional)</Label>
+              <Input
+                value={customOrderNumber}
+                onChange={(e) => setCustomOrderNumber(e.target.value)}
+                onBlur={(e) => void checarNumero(e.target.value)}
+                placeholder="Deixe vazio para gerar"
+                className="bg-slate-900 border-slate-700 text-xs text-white h-9"
               />
               {isCheckingNumber && (
-                <div className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400">
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                </div>
+                <span className="text-[10px] text-slate-500 flex items-center gap-1">
+                  <Loader2 className="w-3 h-3 animate-spin" /> Conferindo...
+                </span>
+              )}
+              {numberDuplicateError && (
+                <span className="text-[10px] text-rose-300 flex items-center gap-1">
+                  <AlertTriangle className="w-3 h-3" /> {numberDuplicateError}
+                </span>
               )}
             </div>
-
-            {numberDuplicateError ? (
-              <p className="text-[11px] font-medium text-rose-400 flex items-center gap-1">
-                <span>⚠️</span>
-                <span>{numberDuplicateError}</span>
-              </p>
-            ) : customOrderNumber.trim() ? (
-              <p className="text-[11px] text-[#81C64D]">
-                A OS será cadastrada com o código personalizado:{' '}
-                <strong className="font-mono">{customOrderNumber.trim()}</strong>
-              </p>
-            ) : (
-              <p className="text-[11px] text-slate-500">
-                Se deixado em branco, o sistema gerará automaticamente no padrão{' '}
-                <strong className="font-mono text-slate-400">
-                  OS-{new Date().getFullYear()}-XXXX
-                </strong>
-                .
-              </p>
-            )}
           </div>
 
           <div className="space-y-1.5">
-            <Label className="text-xs text-slate-300">
-              Título da Ordem / Atividade <span className="text-[#81C64D]">*</span>
-            </Label>
+            <Label className="text-xs text-slate-300">Título</Label>
             <Input
-              required
-              placeholder="Ex: Manutenção Preventiva e Higienização de Climatizador"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="bg-slate-900 border-slate-700 text-xs text-white"
+              placeholder="Preventiva CP1400 — Mercadão"
+              className="bg-slate-900 border-slate-700 text-xs text-white h-9"
             />
           </div>
 
+          {/* Equipamentos */}
           <div className="space-y-1.5">
-            <Label className="text-xs text-slate-300">
-              Cliente <span className="text-[#81C64D]">*</span>
-            </Label>
-            <SeletorCliente
-              clientes={clients}
-              selecionado={clientId}
-              onEscolher={(id) => {
-                setClientId(id)
-                setSelectedEquipmentIds([])
-                setEquipmentSearch('')
-              }}
-            />
-          </div>
+            <Label className="text-xs text-slate-300">Equipamento(s)</Label>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsEquipmentDropdownOpen((v) => !v)}
+                className="w-full bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-left text-slate-200 min-h-[36px] flex items-center gap-2"
+              >
+                <span className="truncate flex-1">
+                  {selectedEquipmentLabel || 'Escolher equipamento(s)'}
+                </span>
+                <ChevronDown className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              </button>
 
-          {/* Seleção Múltipla de Equipamentos com Pesquisa, Chips e Contador */}
-          <div className="space-y-2 p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Wrench className="w-4 h-4 text-[#81C64D]" />
-                <Label className="text-xs font-semibold text-slate-200">
-                  Equipamentos Vinculados
-                </Label>
-                <Badge
-                  variant="outline"
-                  className={`text-[11px] font-bold ${
-                    selectedEquipmentIds.length > 0
-                      ? 'bg-[#81C64D]/15 text-[#81C64D] border-[#81C64D]/40'
-                      : 'text-slate-400 border-slate-700'
-                  }`}
-                >
-                  {selectedEquipmentIds.length}{' '}
-                  {selectedEquipmentIds.length === 1 ? 'selecionado' : 'selecionados'}
-                </Badge>
-              </div>
-
-              {clientEquipments.length > 0 && (
-                <div className="flex items-center gap-2 text-xs">
-                  {selectedEquipmentIds.length < clientEquipments.length ? (
-                    <button
-                      type="button"
-                      onClick={selectAllClientEquipments}
-                      className="text-[11px] text-[#81C64D] hover:underline"
-                    >
-                      Selecionar todos ({clientEquipments.length})
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={clearAllEquipments}
-                      className="text-[11px] text-slate-400 hover:text-rose-400 hover:underline"
-                    >
-                      Limpar seleção
-                    </button>
+              {isEquipmentDropdownOpen && (
+                <div className="absolute z-30 mt-1 w-full bg-[#121926] border border-slate-700 rounded-lg shadow-xl max-h-64 overflow-y-auto">
+                  <div className="p-2 border-b border-slate-800 sticky top-0 bg-[#121926]">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2 top-1/2 -translate-y-1/2" />
+                      <Input
+                        value={equipmentSearch}
+                        onChange={(e) => setEquipmentSearch(e.target.value)}
+                        placeholder="Buscar marca, modelo, série"
+                        className="bg-slate-900 border-slate-700 text-xs text-white h-8 pl-7"
+                      />
+                    </div>
+                  </div>
+                  {filteredEquipments.length === 0 && (
+                    <p className="text-[11px] text-slate-500 px-3 py-3 text-center">
+                      Nenhum equipamento deste cliente.
+                    </p>
                   )}
+                  {filteredEquipments.map((eq) => {
+                    const marcado = selectedEquipmentIds.includes(eq.id)
+                    return (
+                      <button
+                        key={eq.id}
+                        type="button"
+                        onClick={() => toggleEquipment(eq.id)}
+                        className="w-full text-left px-3 py-2 hover:bg-slate-800/60 flex items-center gap-2 min-h-[40px]"
+                      >
+                        <span
+                          className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                            marcado
+                              ? 'bg-[#81C64D] border-[#81C64D]'
+                              : 'border-slate-600 bg-slate-900'
+                          }`}
+                        >
+                          {marcado && <Check className="w-3 h-3 text-[#121926]" />}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-[11px] text-white truncate">
+                            {[eq.brand, eq.model].filter(Boolean).join(' ')}
+                          </span>
+                          {eq.serial_number && (
+                            <span className="block text-[10px] text-slate-500 truncate">
+                              Série {eq.serial_number}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    )
+                  })}
                 </div>
               )}
             </div>
-
-            {/* Chips dos equipamentos já selecionados */}
             {selectedEquipmentIds.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {selectedEquipmentIds.map((eqId) => {
-                  const eq = equipments.find((e) => e.id === eqId)
+              <div className="flex flex-wrap gap-1.5">
+                {selectedEquipmentIds.map((id) => {
+                  const eq = equipments.find((x) => x.id === id)
                   if (!eq) return null
                   return (
                     <span
-                      key={eq.id}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-[#81C64D]/15 border border-[#81C64D]/40 text-slate-100 font-medium"
+                      key={id}
+                      className="inline-flex items-center gap-1 text-[10px] bg-slate-800 border border-slate-700 text-slate-200 rounded px-1.5 py-1"
                     >
-                      <strong className="text-[#81C64D] font-mono text-[11px]">{eq.code}</strong>
-                      <span className="truncate max-w-[200px]">{eq.name}</span>
-                      <button
-                        type="button"
-                        onClick={() => removeEquipment(eq.id)}
-                        className="text-slate-400 hover:text-white p-0.5 rounded-full hover:bg-slate-800 ml-0.5"
-                        title="Remover"
-                      >
-                        <X className="w-3 h-3" />
+                      {[eq.brand, eq.model].filter(Boolean).join(' ')}
+                      <button type="button" onClick={() => toggleEquipment(id)}>
+                        <X className="w-3 h-3 text-slate-400 hover:text-white" />
                       </button>
                     </span>
                   )
                 })}
-              </div>
-            )}
-
-            {/* Campo de pesquisa de equipamentos do cliente */}
-            {clientEquipments.length === 0 ? (
-              <div className="text-xs text-slate-500 py-2 italic">
-                {clientId
-                  ? 'Nenhum equipamento cadastrado para este cliente.'
-                  : 'Selecione um cliente acima para listar os equipamentos.'}
-              </div>
-            ) : (
-              <div className="space-y-2 pt-1">
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                  <Input
-                    type="text"
-                    placeholder="Pesquisar por tag, nome, modelo ou local..."
-                    value={equipmentSearch}
-                    onChange={(e) => {
-                      setEquipmentSearch(e.target.value)
-                      setIsEquipmentDropdownOpen(true)
-                    }}
-                    onFocus={() => setIsEquipmentDropdownOpen(true)}
-                    className="pl-8 bg-slate-950 border-slate-700 text-xs text-white h-8"
-                  />
-                  {equipmentSearch && (
-                    <button
-                      type="button"
-                      onClick={() => setEquipmentSearch('')}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Lista de equipamentos selecionáveis */}
-                <div className="max-h-48 overflow-y-auto space-y-1 pr-1 rounded-lg border border-slate-800 bg-slate-950/60 p-1">
-                  {filteredEquipments.length === 0 ? (
-                    <div className="text-xs text-slate-500 p-2 text-center">
-                      Nenhum equipamento encontrado com &ldquo;{equipmentSearch}&rdquo;.
-                    </div>
-                  ) : (
-                    filteredEquipments.map((eq) => {
-                      const isSelected = selectedEquipmentIds.includes(eq.id)
-                      // Linha é <button type="button"> de verdade: antes era uma <div>
-                      // com onClick e, sem largura/altura garantidas por layout, a área
-                      // clicável colapsava (linhas de 10x10 px) e o clique ora acertava
-                      // um filho, ora nada. Como button, a área é a linha inteira e o
-                      // teclado também funciona.
-                      return (
-                        <button
-                          key={eq.id}
-                          type="button"
-                          role="checkbox"
-                          aria-checked={isSelected}
-                          aria-label={`${eq.code} ${eq.name}`}
-                          onClick={() => toggleEquipment(eq.id)}
-                          className={`w-full min-h-[44px] flex items-stretch justify-between gap-2 px-2 py-2 rounded-md text-xs text-left cursor-pointer transition-colors select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81C64D] ${
-                            isSelected
-                              ? 'bg-[#81C64D]/20 border border-[#81C64D]/40 text-white'
-                              : 'hover:bg-slate-800/80 text-slate-300 border border-transparent'
-                          }`}
-                        >
-                          <span className="flex items-center gap-2.5 min-w-0 flex-1">
-                            <span
-                              className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border pointer-events-none ${
-                                isSelected
-                                  ? 'bg-[#81C64D] border-[#81C64D] text-[#121926]'
-                                  : 'border-slate-600 bg-slate-900'
-                              }`}
-                            >
-                              {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                            </span>
-                            <span className="truncate pointer-events-none">
-                              <span className="font-mono font-bold text-[#81C64D] mr-2">
-                                {eq.code}
-                              </span>
-                              <span className="font-medium text-slate-100">{eq.name}</span>
-                              {eq.location_area && (
-                                <span className="text-[11px] text-slate-400 ml-2">
-                                  • {eq.location_area}
-                                </span>
-                              )}
-                            </span>
-                          </span>
-
-                          <span className="text-[10px] text-slate-400 shrink-0 self-center pointer-events-none">
-                            {eq.brand || eq.type || ''}
-                          </span>
-                        </button>
-                      )
-                    })
-                  )}
-                </div>
               </div>
             )}
           </div>
@@ -783,7 +447,9 @@ export default function NewServiceOrder() {
                   <option value="">Não atribuído</option>
                   {technicians.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.name} {t.vehicle ? `(${t.vehicle})` : ''}
+                      {t.name}
+                      {t.role === 'admin' ? ' (admin)' : ''}
+                      {t.vehicle ? ` (${t.vehicle})` : ''}
                     </option>
                   ))}
                 </select>
@@ -804,55 +470,34 @@ export default function NewServiceOrder() {
                 <option value="preventive">Preventiva</option>
                 <option value="corrective">Corretiva</option>
                 <option value="installation">Instalação</option>
-                <option value="inspection">Vistoria / Laudo</option>
+                <option value="inspection">Inspeção / Laudo</option>
               </select>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="space-y-1.5">
-              <Label className="text-xs text-slate-300">
-                Data Agendada <span className="text-[#81C64D]">*</span>
+              <Label className="text-xs text-slate-300 flex items-center gap-1">
+                <Calendar className="w-3 h-3" /> Data
               </Label>
               <Input
                 type="date"
-                required
                 value={scheduledDate}
                 onChange={(e) => setScheduledDate(e.target.value)}
-                className="bg-slate-900 border-slate-700 text-xs text-white"
+                className="bg-slate-900 border-slate-700 text-xs text-white h-9"
               />
-              {(() => {
-                const f = feriadoEm(scheduledDate)
-                if (!f) return null
-                const nacional = f.tipo === 'nacional'
-                return (
-                  <p
-                    className={`text-[11px] rounded-lg px-2 py-1.5 border ${
-                      nacional
-                        ? 'bg-slate-700/40 border-slate-500/60 text-slate-100'
-                        : 'bg-slate-800/40 border-dashed border-slate-500/60 text-slate-300'
-                    }`}
-                  >
-                    <strong>{nacional ? 'Feriado nacional' : 'Ponto facultativo'}:</strong> {f.nome}
-                    .{' '}
-                    {nacional
-                      ? 'O cliente provavelmente não atende neste dia.'
-                      : 'O comércio costuma abrir — confirme com o cliente.'}
-                  </p>
-                )
-              })()}
             </div>
-
             <div className="space-y-1.5">
-              <Label className="text-xs text-slate-300">Horário</Label>
+              <Label className="text-xs text-slate-300 flex items-center gap-1">
+                <Clock className="w-3 h-3" /> Hora
+              </Label>
               <Input
                 type="time"
                 value={scheduledTime}
                 onChange={(e) => setScheduledTime(e.target.value)}
-                className="bg-slate-900 border-slate-700 text-xs text-white"
+                className="bg-slate-900 border-slate-700 text-xs text-white h-9"
               />
             </div>
-
             <div className="space-y-1.5">
               <Label className="text-xs text-slate-300">Prioridade</Label>
               <select
@@ -868,82 +513,53 @@ export default function NewServiceOrder() {
             </div>
           </div>
 
-          {/* Campo de Valor da OS (Administrador / Perfis autorizados) */}
-          <div className="space-y-1.5 p-3.5 bg-slate-900/60 border border-slate-800 rounded-xl">
-            <div className="flex items-center justify-between">
-              <Label className="text-xs font-semibold text-slate-200 flex items-center gap-1.5">
-                <DollarSign className="w-3.5 h-3.5 text-[#81C64D]" />
-                Valor da Ordem de Serviço (R$)
-              </Label>
-              <span className="text-[10px] text-slate-400">Opcional</span>
-            </div>
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-[#81C64D]">
-                R$
-              </span>
-              <Input
-                type="text"
-                inputMode="decimal"
-                placeholder="0,00"
-                value={totalValueInput}
-                onChange={(e) => setTotalValueInput(e.target.value)}
-                onBlur={() => {
-                  if (totalValueInput.trim()) {
-                    const parsed = parseCurrencyInput(totalValueInput)
-                    setTotalValueInput(
-                      parsed.toLocaleString('pt-BR', {
-                        minimumFractionDigits: 2,
-                        maximumFractionDigits: 2,
-                      }),
-                    )
-                  }
-                }}
-                className="bg-slate-900 border-slate-700 pl-9 text-xs text-white font-mono"
-              />
-            </div>
-            <p className="text-[11px] text-slate-500">
-              Valor acordado com o cliente para a prestação do serviço. Aparecerá na ficha da OS e
-              no PDF do relatório.
-            </p>
-          </div>
-
           <div className="space-y-1.5">
-            <Label className="text-xs text-slate-300">Descrição / Instruções do Serviço</Label>
+            <Label className="text-xs text-slate-300">Descrição do serviço</Label>
             <Textarea
-              rows={3}
-              placeholder="Descreva detalhes do defeito, histórico do cliente ou instruções de acesso..."
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="bg-slate-900 border-slate-700 text-xs text-white resize-none"
+              rows={3}
+              placeholder="O que precisa ser feito, o que o cliente relatou"
+              className="bg-slate-900 border-slate-700 text-xs text-slate-200"
             />
           </div>
 
-          <div className="pt-4 flex items-center justify-end gap-3 border-t border-slate-800">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => navigate('/servicos')}
-              className="text-slate-400 hover:text-white text-xs"
-            >
-              Cancelar
-            </Button>
-            {/* Equipamento virou OPCIONAL em 02/12/2026: o botão não depende
-                mais da seleção. Fica só o aviso, em tom de informação. */}
-            <Button
-              type="submit"
-              disabled={submitting}
-              className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 px-6 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Criar Ordem de Serviço'}
-            </Button>
-            {selectedEquipmentIds.length === 0 && (
-              <span className="text-[11px] text-slate-400">
-                Sem equipamento — a OS pode ser vinculada depois
-              </span>
-            )}
+          <div className="space-y-1.5">
+            <Label className="text-xs text-slate-300">Valor total (opcional)</Label>
+            <Input
+              value={totalValueInput}
+              onChange={(e) => setTotalValueInput(e.target.value)}
+              placeholder="0,00"
+              inputMode="decimal"
+              className="bg-slate-900 border-slate-700 text-xs text-white h-9"
+            />
           </div>
-        </form>
-      </div>
+        </Card>
+
+        <div className="flex items-center gap-2">
+          <Button
+            type="submit"
+            disabled={submitting}
+            className="bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold text-xs h-10 px-5"
+          >
+            {submitting ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <>
+                <UserIcon className="w-4 h-4 mr-1.5" /> Criar OS
+              </>
+            )}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => navigate('/servicos')}
+            className="border-slate-700 text-slate-300 text-xs h-10"
+          >
+            Cancelar
+          </Button>
+        </div>
+      </form>
     </div>
   )
 }

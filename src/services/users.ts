@@ -72,20 +72,24 @@ export const usersService = {
    * técnico provisório, que é pior que o erro: cria um cadastro fantasma para
    * uma pessoa que existe.
    *
-   * REGRA NOVA, e é a correta: quem recebe OS é quem está ATIVO e tem
-   * permissão de OS (`service_orders.view` ou `.edit` marcados). Isso cobre
-   * técnico, personalizado com OS (o caso do Adriano) e administrador que
-   * executa. Quem não tem nada de OS não aparece — como deve ser.
+   * REGRA: quem recebe OS é quem está ATIVO e executa — técnico, personalizado
+   * com permissão de OS (o caso do Adriano) e, quando pedido, administrador.
    *
-   * Como a leitura de `users` é restrita (cada um vê a si, admin vê todos),
-   * não dá para filtrar `permissions` no servidor por esse filtro: a rota
-   * `/equipe/usuarios` já resolve isso e é o que usamos quando disponível.
+   * ⚠ MUDANÇA DE 16/12/2026 — PEDIDO DIRETO DO DONO:
+   * "Para o vendedor, só aparece o técnico para colocar na OS, quero que
+   * apareça os admin também."
+   *
+   * O administrador entrou na lista, mas SÓ quando quem chama pede
+   * (`incluirAdmin`). O seletor de técnico da OS pede; a tela Equipe não — lá
+   * cada cartão diz "Técnico de Campo Ativo", e um administrador ali seria
+   * informação falsa.
    */
-  async getTechnicians(): Promise<User[]> {
-    // 1) tenta a rota de equipe (devolve todos os papéis, ativos).
+  async getTechnicians(incluirAdmin = false): Promise<User[]> {
+    // 1) a rota de equipe resolve no servidor (o vendedor não lê `users`).
     const baseUrl = import.meta.env.VITE_POCKETBASE_URL || ''
     try {
-      const res = await fetch(`${baseUrl}/backend/v1/equipe/tecnicos`, {
+      const url = `${baseUrl}/backend/v1/equipe/tecnicos${incluirAdmin ? '?incluir_admin=1' : ''}`
+      const res = await fetch(url, {
         headers: { Authorization: pb.authStore.token },
       })
       if (res.ok) {
@@ -97,20 +101,21 @@ export const usersService = {
       /* sem rede ou rota indisponível: cai no filtro abaixo */
     }
 
-    // 2) plano B: coleção direta, aceitando técnico E personalizado.
-    // O filtro por perfil de permissão fica no cliente, porque o PocketBase não
-    // consulta dentro do JSON `permissions` com segurança.
-    const todos = await pb.collection('users').getFullList<User>({
-      filter: 'active = true && (role = "technician" || role = "custom" || role = "admin")',
-      sort: 'name',
-    })
+    // 2) plano B: coleção direta. Só funciona para admin (regra de `users`),
+    // mas é o que sobra se a rota não responder.
+    const filtro = incluirAdmin
+      ? 'active = true && (role = "technician" || role = "custom" || role = "admin")'
+      : 'active = true && (role = "technician" || role = "custom")'
+    const todos = await pb.collection('users').getFullList<User>({ filter: filtro, sort: 'name' })
+
     /**
      * Mesma regra da rota: técnico entra sempre; personalizado entra com
-     * permissão de OS; admin (escritório) e vendedor NÃO entram.
+     * permissão de OS; administrador entra se pedido; vendedor nunca.
      * Ver a explicação completa em `hooks/equipe.js`.
      */
     return todos.filter((u) => {
       if (u.role === 'technician') return true
+      if (u.role === 'admin') return incluirAdmin
       if (u.role !== 'custom') return false
       const p = u.permissions?.service_orders
       return Boolean(p?.view || p?.edit || p?.create)
