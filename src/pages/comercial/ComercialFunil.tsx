@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import { crmService, type EtapaFunil, type Negociacao } from '@/services/crm'
 import ConsertosFunil from './ConsertosFunil'
@@ -40,13 +41,9 @@ import { toast } from 'sonner'
  * e ele mesmo corrigiu o desenho: "deixe essa visualização do card no funil
  * comercial mesmo, mas para vendedores e administradores e não técnicos".
  *
- * Duas abas porque são duas coisas diferentes:
- *  - `vendas`    → o funil de sempre (`crm_negociacoes`);
- *  - `consertos` → a bancada de eletrônica (coleção `consertos`).
- *
- * Por que não uma etapa dentro do funil de vendas: negociação comercial é
- * venda; conserto é aparelho parado na bancada esperando peça. Juntar faria o
- * funil contar conserto como venda e a previsão de faturamento mentir.
+ * Depois (16/12/2026): "A OS de concerto também precisa ficar disponível os
+ * técnicos e admin." — o técnico passou a entrar aqui para trabalhar o
+ * conserto, e a aba Vendas deixa de existir para ele (não tem a área `crm`).
  */
 function cor(nome: string): { dot: string; barra: string; texto: string } {
   const mapa: Record<string, { dot: string; barra: string; texto: string }> = {
@@ -91,30 +88,38 @@ export default function ComercialFunil() {
   const [busca, setBusca] = useState('')
   const [mostrarFinalizadas, setMostrarFinalizadas] = useState(false)
 
-  const [aba, setAba] = useState<'vendas' | 'consertos'>('vendas')
+  /**
+   * QUEM VÊ A ABA DE VENDAS (16/12/2026).
+   *
+   * O técnico passou a entrar nesta tela para trabalhar o conserto. Ele não tem
+   * a área comercial (`crm`), então a aba Vendas não faz sentido para ele — e a
+   * tela abriria vazia, pior que não existir.
+   *
+   * `canView`, e não `role === 'sales'`: um papel personalizado com `crm` também
+   * deve ver vendas. A regra é a permissão, não o nome do papel.
+   */
+  const { canView } = useAuth()
+  const podeVendas = canView('crm')
+
+  const [aba, setAba] = useState<'vendas' | 'consertos'>(podeVendas ? 'vendas' : 'consertos')
 
   /**
-   * CONTADOR DE CONSERTOS NOVOS (15/12/2026).
+   * CONTADOR DE CONSERTOS NOVOS.
    *
    * PEDIDO DO DONO: "um contador ou alguma coisa mostrando no botão que troca a
    * tela para o funil de concertos".
    *
    * O QUE O NÚMERO É: quantos consertos estão esperando ESTA pessoa e ela ainda
-   * não abriu — para o admin, os que chegaram para avaliação; para o vendedor,
-   * os orçamentos prontos. A conta é do servidor (`/consertos/avisos`), porque
-   * depende de quem já viu o quê.
+   * não abriu. A conta é do servidor (`/consertos/avisos`), porque depende de
+   * quem já viu o quê.
    *
    * POR QUE NÃO APARECE "0": um zero permanente vira paisagem e em uma semana
-   * ninguém mais olha. O selo só existe quando há algo.
-   *
-   * POR QUE BUSCAR JÁ NA ABA DE VENDAS: é aí que a pessoa está distraída. O
-   * aviso só serve se chegar antes de ela pensar em conserto.
+   * ninguém mais olha.
    */
   const [avisosConserto, setAvisosConserto] = useState(0)
   /**
    * A LISTA, não só o número. O contador do botão usa o total; o aviso de
-   * entrada usa os itens, para dizer QUAIS estão esperando. Duas chamadas para
-   * a mesma rota não fariam sentido.
+   * entrada usa os itens, para dizer QUAIS estão esperando.
    */
   const [listaAvisos, setListaAvisos] = useState<AvisoConserto[]>([])
   const [papelAviso, setPapelAviso] = useState('')
@@ -133,8 +138,7 @@ export default function ComercialFunil() {
         .catch(() => {})
     }
     buscar()
-    // 2 minutos: aviso de bancada não é tempo real. Abrir a aba Consertos
-    // também atualiza (a lista recarrega ao montar).
+    // 2 minutos: aviso de bancada não é tempo real.
     const t = setInterval(buscar, 120000)
     return () => {
       ativo = false
@@ -168,6 +172,12 @@ export default function ComercialFunil() {
   const [movendo, setMovendo] = useState(false)
 
   const carregar = () => {
+    // Quem não vê vendas não precisa carregar o funil comercial: seria uma
+    // chamada por carga para mostrar nada.
+    if (!podeVendas) {
+      setCarregando(false)
+      return
+    }
     setCarregando(true)
     setErro('')
     Promise.all([
@@ -192,7 +202,8 @@ export default function ComercialFunil() {
 
   useEffect(() => {
     carregar()
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [podeVendas])
 
   useEffect(() => {
     if (!novaAberta) return
@@ -329,15 +340,14 @@ export default function ComercialFunil() {
   const etapaDestino = etapas.find((e) => e.id === moverEtapa)
 
   /**
-   * AVISO DE ENTRADA (15/12/2026) — pedido do dono: "ao entrar um aviso de que
-   * existe avaliações para fazer no admin e orçamentos criados no vendedor".
+   * AVISO DE ENTRADA — "ao entrar um aviso de que existe avaliações para fazer
+   * no admin e orçamentos criados no vendedor".
    *
    * POR QUE NÃO É UM TOAST: o toast some em 4 segundos e a pessoa pode entrar
    * olhando para outro canto. Aqui ele fica até ser dispensado ou resolvido.
    *
    * POR QUE NÃO ABRE A ABA SOZINHO: quem entra no funil pode estar no meio de
-   * uma venda. Trocar de tela sem pedir é o tipo de ajuda que atrapalha. O
-   * aviso informa e oferece o caminho — o clique é de quem lê.
+   * uma venda. Trocar de tela sem pedir é o tipo de ajuda que atrapalha.
    *
    * DISPENSAR NÃO É RESOLVER: fechar o bloco esconde o recado desta sessão; o
    * selo do botão continua contando, porque o trabalho ainda está lá.
@@ -348,8 +358,10 @@ export default function ComercialFunil() {
     <div className="space-y-4">
       {/*
         AVISO DE ENTRADA — aparece assim que a tela abre, já na aba Vendas.
+        Para o técnico não existe aba Vendas: o recado aparece acima dos
+        consertos, que é a tela dele.
       */}
-      {!avisoDispensado && listaAvisos.length > 0 && aba === 'vendas' && (
+      {!avisoDispensado && listaAvisos.length > 0 && (aba === 'vendas' || !podeVendas) && (
         <Card className="bg-amber-950/25 border-amber-700/50 p-2.5">
           <div className="flex items-start gap-2">
             <span className="relative shrink-0 mt-0.5">
@@ -358,14 +370,16 @@ export default function ComercialFunil() {
             </span>
             <div className="min-w-0 flex-1">
               <p className="text-xs font-bold text-amber-100">
-                {papelAviso === 'admin'
-                  ? `${listaAvisos.length} avaliação(ões) de conserto esperando você`
-                  : `${listaAvisos.length} orçamento(s) de conserto criado(s)`}
+                {papelAviso === 'sales'
+                  ? `${listaAvisos.length} orçamento(s) de conserto criado(s)`
+                  : `${listaAvisos.length} avaliação(ões) de conserto esperando você`}
               </p>
               <p className="text-[10px] text-amber-200/80 mt-0.5">
-                {papelAviso === 'admin'
-                  ? 'Aparelhos que chegaram na bancada e ainda não foram abertos por você.'
-                  : 'O técnico terminou a avaliação. É você quem envia o valor ao cliente.'}
+                {papelAviso === 'sales'
+                  ? 'O técnico terminou a avaliação. É você quem envia o valor ao cliente.'
+                  : papelAviso === 'technician'
+                    ? 'Estão na sua bancada esperando a avaliação.'
+                    : 'Aparelhos que chegaram na bancada e ainda não foram abertos por você.'}
               </p>
 
               {/* até 3, com o número e o aparelho: dá para reconhecer sem abrir */}
@@ -392,7 +406,7 @@ export default function ComercialFunil() {
                 onClick={() => setAba('consertos')}
                 className="mt-2 text-[11px] font-bold text-[#121926] bg-amber-400 hover:bg-amber-300 rounded-lg px-3 min-h-[34px] inline-flex items-center gap-1"
               >
-                {papelAviso === 'admin' ? 'Ver avaliações' : 'Ver orçamentos'}
+                {papelAviso === 'sales' ? 'Ver orçamentos' : 'Ver avaliações'}
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -408,45 +422,52 @@ export default function ComercialFunil() {
         </Card>
       )}
 
-      {/* SELETOR DE ABA — com o contador de consertos novos */}
-      <div className="flex gap-1.5 p-1 rounded-xl bg-slate-900/80 border border-slate-800 w-fit">
-        <button
-          type="button"
-          onClick={() => setAba('vendas')}
-          className={`px-3 min-h-[34px] rounded-lg text-[11px] font-semibold transition-colors ${
-            aba === 'vendas' ? 'bg-[#81C64D] text-[#121926]' : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Vendas
-        </button>
-        <button
-          type="button"
-          onClick={() => setAba('consertos')}
-          className={`relative px-3 min-h-[34px] rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center gap-1.5 ${
-            aba === 'consertos'
-              ? 'bg-[#81C64D] text-[#121926]'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          Consertos
-          {/*
-            O SELO. Fundo âmbar para não competir com o verde da aba ativa, e
-            `aria-label` porque o número sozinho não diz nada a um leitor de tela.
-          */}
-          {avisosConserto > 0 && (
-            <span
-              aria-label={`${avisosConserto} conserto(s) novo(s)`}
-              className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ${
-                aba === 'consertos' ? 'bg-[#121926] text-amber-300' : 'bg-amber-400 text-[#121926]'
-              }`}
-            >
-              {avisosConserto > 9 ? '9+' : avisosConserto}
-            </span>
-          )}
-        </button>
-      </div>
+      {/* SELETOR DE ABA — só para quem vê vendas. O técnico entra direto nos
+          consertos, sem botão de aba para uma tela que ele não tem. */}
+      {podeVendas && (
+        <div className="flex gap-1.5 p-1 rounded-xl bg-slate-900/80 border border-slate-800 w-fit">
+          <button
+            type="button"
+            onClick={() => setAba('vendas')}
+            className={`px-3 min-h-[34px] rounded-lg text-[11px] font-semibold transition-colors ${
+              aba === 'vendas'
+                ? 'bg-[#81C64D] text-[#121926]'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Vendas
+          </button>
+          <button
+            type="button"
+            onClick={() => setAba('consertos')}
+            className={`relative px-3 min-h-[34px] rounded-lg text-[11px] font-semibold transition-colors inline-flex items-center gap-1.5 ${
+              aba === 'consertos'
+                ? 'bg-[#81C64D] text-[#121926]'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Consertos
+            {/*
+              O SELO. Fundo âmbar para não competir com o verde da aba ativa, e
+              `aria-label` porque o número sozinho não diz nada a um leitor de tela.
+            */}
+            {avisosConserto > 0 && (
+              <span
+                aria-label={`${avisosConserto} conserto(s) novo(s)`}
+                className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center ${
+                  aba === 'consertos'
+                    ? 'bg-[#121926] text-amber-300'
+                    : 'bg-amber-400 text-[#121926]'
+                }`}
+              >
+                {avisosConserto > 9 ? '9+' : avisosConserto}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
 
-      {aba === 'consertos' ? (
+      {aba === 'consertos' || !podeVendas ? (
         <ConsertosFunil />
       ) : (
         <>

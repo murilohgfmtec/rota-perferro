@@ -131,21 +131,13 @@ const App = () => (
               </ProtectedRoute>
             }
           >
-            {/* A RAIZ NÃO É PARA O VENDEDOR.
-                Ele não tem o item "Painel & Calendário" no menu (a Agenda
-                Comercial cobre). Se ele abrir "/" direto — pelo endereço, por
-                um atalho salvo ou porque o login o mandou para cá — cai numa
-                tela sem menu de volta. O redirecionamento resolve os três
-                casos de uma vez. */}
+            {/* A RAIZ NÃO É PARA O VENDEDOR. */}
             <Route path="/" element={<InicioPorPerfil />} />
-            {/* Chat com o Assistente Rota: qualquer usuário logado. O agente age
-                com o próprio acesso dele, então não precisa de área específica. */}
             <Route path="/assistente" element={<Assistente />} />
 
             {/* Módulo comercial (CRM). A agenda é a porta de entrada do
                 vendedor: ele se organiza pelo calendário antes de tocar a
-                negociação. A rota exige a área `crm`, que o papel `sales`
-                tem e o técnico não. */}
+                negociação. */}
             <Route
               path="/comercial"
               element={
@@ -170,10 +162,26 @@ const App = () => (
                 </ProtectedRoute>
               }
             />
+            {/*
+              FUNIL — aceita `crm` OU `service_orders` (16/12/2026).
+
+              PEDIDO DO DONO: "A OS de concerto também precisa ficar disponível
+              os técnicos e admin."
+
+              Exigir só `crm` fechava a porta na cara do técnico: ele não tem a
+              área comercial, então era redirecionado para o painel e o trabalho
+              de bancada ficava só com o vendedor. A área `service_orders` é a
+              que o técnico já tem — e o funil de conserto É ordem de serviço de
+              bancada.
+
+              A TELA separa o que cada um vê: quem não tem `crm` não vê a aba
+              Vendas (é negócio do vendedor), só Consertos. E as etapas de
+              encerramento continuam restritas ao admin pela regra da coleção.
+            */}
             <Route
               path="/comercial/funil"
               element={
-                <ProtectedRoute requiredArea="crm">
+                <ProtectedRoute requiredAny={['crm', 'service_orders']}>
                   <ComercialFunil />
                 </ProtectedRoute>
               }
@@ -210,32 +218,13 @@ const App = () => (
                 </ProtectedRoute>
               }
             />
-            {/* Relatório comercial em PDF. O Assistente Comercial entrega o
-                link para cá: agente calcula os números, o sistema monta o
-                documento com a identidade da empresa. Agente não escreve PDF. */}
-            {/* Relatório em PDF — COMERCIAL e DE OS usam a mesma tela.
-                O agente calcula os números, o sistema monta o documento com a
-                identidade da empresa (agente não escreve PDF).
-
-                A rota NÃO exige a área `crm`: o técnico também gera relatório
-                de OS, e ele não tem acesso ao comercial. Quem protege o dado é
-                a REGRA DA COLEÇÃO (`crm_relatorios`): cada usuário lê só os
-                relatórios que criou, e o admin lê todos. Com exigência de
-                `crm`, o técnico cairia no painel sem entender por quê. */}
+            {/* Relatório em PDF — COMERCIAL e DE OS usam a mesma tela. */}
             <Route path="/comercial/relatorio" element={<RelatorioComercial />} />
-            {/* Endereço curto e neutro para o MESMO documento. É este que o
-                assistente de Serviços entrega: "/comercial/..." soa errado para
-                quem é de campo. */}
             <Route path="/relatorio" element={<RelatorioComercial />} />
 
-            {/* PAINEL DE ORDENS DE PRODUÇÃO (07/12/2026).
-                Pedido do dono: painel simples de OP do Bling, só para
-                administrador. A área de permissão é `settings` porque é o que
-                separa administrador de técnico/vendedor no Rota — e porque
-                criar uma área nova só para isto obrigaria a mexer em todos os
-                papéis existentes, sem ganho. A trava FINAL é da rota e da
-                coleção, que checam `role = 'admin'`.
-                A tela também esconde o menu de quem não é admin. */}
+            {/* PAINEL DE ORDENS DE PRODUÇÃO: a área `settings` separa
+                administrador de técnico/vendedor no Rota. A trava final é da
+                rota e da coleção, que checam `role = 'admin'`. */}
             <Route
               path="/producao"
               element={
@@ -269,8 +258,7 @@ const App = () => (
               }
             />
             {/* TELA DE EXECUÇÃO: só quem executa.
-                Esconder o botão não basta se a rota continua aberta — o vendedor
-                poderia chegar por link ou pelo histórico do navegador. `canEdit`
+                Esconder o botão não basta se a rota continua aberta. `canEdit`
                 em OS é o que separa quem executa (técnico/admin) de quem só
                 acompanha (vendedor). */}
             <Route
@@ -323,9 +311,9 @@ const App = () => (
               }
             />
             {/* Configurações serve duas coisas: questionário e controle de
-                acesso. O vendedor tem só questionário (pedido de 26/11/2026),
-                então a rota aceita qualquer uma das duas áreas — e a tela
-                esconde a aba que a pessoa não pode ver. */}
+                acesso. O vendedor tem só questionário, então a rota aceita
+                qualquer uma das duas áreas — e a tela esconde a aba que a
+                pessoa não pode ver. */}
             <Route
               path="/configuracoes"
               element={
