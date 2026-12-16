@@ -8,47 +8,32 @@
  * de pagamento conforme o orçamento."
  *
  * ---------------------------------------------------------------------------
- * O QUE FALHOU (16/12/2026) — relato do dono: "o vendedor Régis colocou duas
- * negociações em Venda realizada ... mas não criou o pedido de venda em aberto
- * no bling."
- *
- * MEDIDO: as duas ficaram com
- *   pedido_bling_erro = "Nenhum item do orçamento tem produto vinculado no Bling."
+ * O QUE FALHOU (16/12/2026) — dono: "o vendedor Régis colocou duas negociações
+ * em Venda realizada ... mas não criou o pedido de venda em aberto no bling."
  *
  * CAUSA RAIZ, em cadeia:
- *
- *  1) O item do orçamento não tinha `catalog_item_id`. Quando o vendedor digita
+ *  1) O item do orçamento não tinha `catalog_item_id`: quando o vendedor digita
  *     a descrição à mão ("Visita técnica (inspeção/laudo)"), o item nasce SEM
  *     vínculo com o catálogo — e o Bling exige o id do PRODUTO, não texto.
- *
  *  2) O catálogo não tem `bling_produto_id` nos serviços: dos 132 itens, 45
  *     estavam sem vínculo e 29 deles são SERVIÇO. No Bling esses produtos
  *     EXISTEM ("VISITA TÉCNICA" 16107903891, "MÃO DE OBRA" 15994159073).
  *
- * CORREÇÕES:
- *  A) VÍNCULO AUTOMÁTICO em três degraus, do mais seguro ao menos:
- *     1. nome exato do catálogo (sem acento/caixa/pontuação);
- *     2. nome do catálogo contido na descrição do item — vale o MAIS LONGO que
- *        couber, senão "MÃO DE OBRA DA TROCA DE BOMBA" casaria com "MÃO DE OBRA";
- *     3. código de modelo em comum (SB2700, CP1500) — só quando aparece em UM
- *        ÚNICO item do catálogo. Código repetido não identifica nada.
- *     Nunca por semelhança de texto solta: produto errado fatura errado.
+ * CORREÇÕES: vínculo automático em três degraus (nome exato → nome do catálogo
+ * contido na descrição, o mais longo → código de modelo único); NUNCA pedido
+ * parcial; e mensagem que diz o que fazer.
  *
- *  B) NUNCA PEDIDO PARCIAL. Antes mandava os itens que tinham produto e deixava
- *     o resto fora, anotando. O pedido do Bling é a fonte da verdade do
- *     faturamento: sair com menos itens que a venda é pior que não sair. Agora,
- *     se UM item ficar sem produto, o pedido NÃO é criado.
- *
- *  C) MENSAGEM QUE DIZ O QUE FAZER. O vendedor lia "Nenhum item tem produto
- *     vinculado no Bling" e não sabia o que fazer. Agora a mensagem nomeia o
- *     item, diz se ele existe no catálogo e instrui o que vincular.
+ * ⚠ FILTRO DO CATÁLOGO: uso 'id != ""' e não 'active = true'.
+ * Aprendi medindo: `active = true` devolvia lista VAZIA dentro do hook e a
+ * conciliação não acontecia, embora a mesma consulta pela API respondesse 131
+ * registros. É a armadilha do filtro no JSVM — o padrão comprovado no projeto
+ * (usado em `bling_produtos.js`) é 'id != ""'.
  *
  * POR QUE NÃO CRIO PRODUTO NO BLING SOZINHO: é escrita no cadastro fiscal do
- * cliente. "VISITA TÉCNICA" duplicado aparece na nota e no estoque. Quem decide
- * o que é produto é o dono; o hook avisa e espera.
+ * cliente. "VISITA TÉCNICA" duplicado aparece na nota e no estoque.
  *
- * TRAVAS QUE SE MANTÊM: cria uma vez só (`pedido_bling`); falha não derruba a
- * venda; não cria contato (procura pelo CNPJ/CPF e para se não achar).
+ * TRAVAS: cria uma vez só (`pedido_bling`); falha não derruba a venda; não cria
+ * contato (procura pelo CNPJ/CPF e para se não achar).
  *
  * ARMADILHAS DO JSVM: tudo inline (sem função de topo); `e.next()` sempre;
  * campo `json` se lê com getString + JSON.parse.
@@ -58,8 +43,6 @@ onRecordAfterUpdateSuccess((e) => {
     const neg = e.record
 
     // ---------- 1) É venda ganha? ----------
-    // A etapa manda: "Venda Realizada" tem `eh_ganho`. Uso o CAMPO da etapa e
-    // não o nome, porque nome de etapa muda e o id do ganho não.
     let ehGanho = false
     const etapaId = neg.getString('etapa_id')
     if (etapaId) {
@@ -143,7 +126,8 @@ onRecordAfterUpdateSuccess((e) => {
     const porCodigoModelo = {}
     const nomesCatalogo = []
     try {
-      const catalogo = $app.findRecordsByFilter('catalog_items', 'active = true', '', 1000, 0)
+      // ATENÇÃO: 'id != ""' e não 'active = true' — ver nota do topo.
+      const catalogo = $app.findRecordsByFilter('catalog_items', 'id != ""', '', 1000, 0)
       for (let i = 0; i < catalogo.length; i++) {
         const brutoNome = catalogo[i].getString('name')
         const nomeN = normalizar(brutoNome)
@@ -159,7 +143,9 @@ onRecordAfterUpdateSuccess((e) => {
           porCodigoModelo[cods[c2]].push(catalogo[i])
         }
       }
-    } catch (_) {}
+    } catch (err) {
+      $app.logger().warn('pedido Bling: falha ao indexar catalogo', 'erro', String(err))
+    }
 
     let bruto = []
     try {
@@ -197,6 +183,8 @@ onRecordAfterUpdateSuccess((e) => {
       if (!cat) cat = porNome[nomeIt] || porCompacto[compactar(it.descricao)] || null
 
       // Degrau 2: nome do catálogo contido na descrição — o MAIS LONGO.
+      // "MÃO DE OBRA DA TROCA DE BOMBA" contém "MÃO DE OBRA"; escolher o mais
+      // longo evita casar com o genérico.
       if (!cat) {
         let melhor = null
         let melhorLen = 0
@@ -241,12 +229,12 @@ onRecordAfterUpdateSuccess((e) => {
     }
 
     /**
-     * NUNCA PEDIDO PARCIAL (correção B).
+     * NUNCA PEDIDO PARCIAL.
      *
-     * Antes: mandava só os itens com produto e deixava o resto fora, anotando.
-     * Isso fazia o pedido do Bling sair com valor MENOR que a venda — e o Bling é
-     * a fonte da verdade do faturamento. Melhor não criar nada e avisar do que
-     * criar um pedido incompleto que alguém vai faturar sem perceber.
+     * Antes mandava só os itens com produto e deixava o resto fora, anotando.
+     * O pedido do Bling é a fonte da verdade do faturamento: sair com menos
+     * itens que a venda é pior que não sair. Se um item ficar sem produto, o
+     * pedido NÃO é criado.
      */
     if (!itensBling.length || semProduto.length > 0) {
       let motivo =
@@ -269,7 +257,7 @@ onRecordAfterUpdateSuccess((e) => {
         motivo += partes.join('; ')
         motivo +=
           '. Para destravar: cadastre ou vincule esse item no Catálogo com o produto do Bling ' +
-          'correspondente. Depois é só abrir e salvar a negociação novamente.'
+          'correspondente; depois abra a negociação, confira o orçamento e salve de novo.'
       }
       neg.set('pedido_bling_erro', motivo.slice(0, 1000))
       try {
