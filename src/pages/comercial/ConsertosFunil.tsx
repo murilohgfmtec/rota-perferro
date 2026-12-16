@@ -40,31 +40,35 @@ import {
   Trash2,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { mensagemErro } from '@/lib/pocketbase/errors'
 
 /**
  * FUNIL DE CONSERTO — bancada de eletrônica (15/12/2026).
  *
- * PEDIDO DO DONO, que desenhou o fluxo:
- * "Quando um equipamento como inversores, motores, bombas está com defeito, é
- * aberta uma OS onde o técnico recebe o equipamento, faz a avaliação do que
- * precisa ser consertado — ou se não tem conserto — e passa o valor. O vendedor
- * pega o orçamento, encaminha ao cliente e sinaliza se foi aprovado, para o
- * técnico devolver o equipamento."
+ * Desenho do dono, que definiu o fluxo: o técnico recebe o aparelho, avalia e
+ * passa o valor; o vendedor envia ao cliente e marca aprovado ou recusado; o
+ * técnico conserta ou descarta; o aparelho é entregue.
  *
- * MUDANÇA DE 16/12/2026 — O TÉCNICO PASSOU A TRABALHAR AQUI.
- * "A OS de concerto também precisa ficar disponível os técnicos e admin."
- * Antes o técnico não via o funil: recebia a ordem por outro caminho e não
- * conseguia preencher a própria avaliação pela tela. Agora ele entra, vê as
- * ordens em que é o responsável e trabalha nelas. O que ele NÃO vê continua
- * sendo as etapas de encerramento (decisão administrativa), e isso está na
- * regra do servidor, não só na tela.
+ * MUDANÇAS DE 16/12/2026:
+ *  - "A OS de concerto também precisa ficar disponível os técnicos e admin" —
+ *    o técnico passou a entrar aqui e trabalha as ordens dele.
+ *  - "Não tem como apagar também a OS de concerto criada" — botão de excluir,
+ *    em dois toques, só para admin.
+ *  - "todos os erros precisam estar em português" — nada de mensagem crua do
+ *    servidor indo para a tela; tudo passa por `mensagemErro`.
  *
- * E: "Não tem como apagar também a OS de concerto criada." A regra do servidor
- * já permitia ao admin; nenhuma tela chamava. Agora tem botão, em dois toques.
+ * "NOVO" É POR PESSOA: abrir o cartão marca como visto só para quem abriu. É
+ * por isso que a ciência vive numa tabela (`conserto_ciencia`) e não num campo
+ * do conserto — senão o primeiro vendedor a olhar apagaria o aviso do outro.
  */
 export default function ConsertosFunil() {
   const { user } = useAuth()
   const ehAdmin = user?.role === 'admin'
+  /**
+   * O TÉCNICO PASSOU A TRABALHAR AQUI (16/12/2026).
+   * Ele vê só as ordens em que é o responsável (filtro no servidor) e continua
+   * sem as etapas de encerramento, que são decisão administrativa.
+   */
   const ehTecnico = user?.role === 'technician'
   /** Só o admin decide o encerramento (concerto_finalizado / sem_concerto). */
   const podeVerEtapasFinais = ehAdmin
@@ -86,7 +90,7 @@ export default function ConsertosFunil() {
       setItens(r.itens || [])
       setAvisos(a.itens || [])
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Não foi possível carregar os consertos.')
+      setErro(mensagemErro(e, 'Não foi possível carregar os consertos.'))
     } finally {
       setCarregando(false)
     }
@@ -159,11 +163,6 @@ export default function ConsertosFunil() {
               className="bg-slate-900 border-slate-700 text-xs text-white h-8 pl-8 w-40 sm:w-56"
             />
           </div>
-          {/*
-            O TÉCNICO TAMBÉM ABRE ORDEM: ele recebe aparelho na mão e, sem isso,
-            precisava pedir para o vendedor cadastrar. Quem abre fica como
-            responsável por padrão (o hook preenche `tecnico_id`).
-          */}
           <Button
             size="sm"
             onClick={() => setNovaAberta(true)}
@@ -296,9 +295,9 @@ export default function ConsertosFunil() {
  * O contador do botão diz "tem 2". Este painel diz QUAIS e O QUE FAZER — porque
  * um número sozinho obriga a procurar o cartão no meio de dez colunas.
  *
- * TEXTOS POR PAPEL (16/12/2026): antes era um boolean `ehAdmin`, que deixou de
- * servir quando o técnico entrou no funil. Ele veria "orçamentos prontos para
- * enviar", que é a tarefa do vendedor. O técnico tem peça para AVALIAR.
+ * TEXTO POR PAPEL (16/12/2026): antes era um boolean `ehAdmin`, que deixou de
+ * servir quando o técnico entrou no funil — ele veria "orçamentos prontos para
+ * enviar", que é a tarefa do vendedor.
  */
 function PainelAvisos({
   avisos,
@@ -312,18 +311,6 @@ function PainelAvisos({
   const [expandido, setExpandido] = useState(true)
   const n = avisos.length
 
-  const titulo =
-    papel === 'sales'
-      ? `${n} orçamento${n > 1 ? 's' : ''} pronto${n > 1 ? 's' : ''} para enviar`
-      : `${n} aparelho${n > 1 ? 's' : ''} para avaliar`
-
-  const subtitulo =
-    papel === 'sales'
-      ? 'O técnico terminou a avaliação e espera você'
-      : papel === 'technician'
-        ? 'Estão na sua bancada esperando a avaliação'
-        : 'Chegaram na bancada e você ainda não abriu'
-
   return (
     <Card className="bg-amber-950/25 border-amber-700/50 p-2.5">
       <button
@@ -336,8 +323,18 @@ function PainelAvisos({
           <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-[#121926]" />
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-xs font-bold text-amber-100">{titulo}</span>
-          <span className="block text-[10px] text-amber-200/80">{subtitulo}</span>
+          <span className="block text-xs font-bold text-amber-100">
+            {papel === 'sales'
+              ? `${n} orçamento${n > 1 ? 's' : ''} pronto${n > 1 ? 's' : ''} para enviar`
+              : `${n} aparelho${n > 1 ? 's' : ''} para avaliar`}
+          </span>
+          <span className="block text-[10px] text-amber-200/80">
+            {papel === 'sales'
+              ? 'O técnico terminou a avaliação e espera você'
+              : papel === 'technician'
+                ? 'Estão na sua bancada esperando a avaliação'
+                : 'Chegaram na bancada e você ainda não abriu'}
+          </span>
         </span>
         <ChevronRight
           className={`w-4 h-4 text-amber-300 transition-transform shrink-0 ${expandido ? 'rotate-90' : ''}`}
@@ -384,6 +381,9 @@ function PainelAvisos({
 
 /**
  * CARTÃO — quatro informações e a marca de "novo".
+ *
+ * O que se pergunta ao olhar para a bancada: qual aparelho é, de quem, com quem
+ * está e há quanto tempo. "NOVO" é um ponto âmbar no canto e borda âmbar.
  */
 function CartaoConserto({
   conserto: c,
@@ -477,7 +477,7 @@ function CartaoConserto({
   )
 }
 
-/** Abertura da ordem — o vendedor escolhe o cliente; o técnico já vem nele. */
+/** Abertura da ordem — o que o vendedor preenche, conforme o pedido do dono. */
 function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: () => void }) {
   const { user } = useAuth()
   const [clientes, setClientes] = useState<Array<{ id: string; name: string }>>([])
@@ -522,7 +522,7 @@ function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: 
    *
    * Faltava o `?incluir_admin=1`: sem ele a rota devolve só técnico de campo e
    * o administrador — que na Perferro também abre ordem de bancada — não podia
-   * ser escolhido. Mesmo parâmetro que o seletor da OS de campo usa desde a
+   * ser escolhido. É o mesmo parâmetro que o seletor da OS de campo usa desde a
    * 0.0.521.
    */
   useEffect(() => {
@@ -567,7 +567,7 @@ function ModalNovaOrdem({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: 
       toast.success('Ordem de conserto aberta. Já está na avaliação do técnico.')
       onSalvo()
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Não foi possível abrir a ordem.')
+      toast.error(mensagemErro(e, 'Não foi possível abrir a ordem.'))
     } finally {
       setSalvando(false)
     }
@@ -742,14 +742,14 @@ function ModalConserto({
    * EXCLUSÃO EM DOIS TOQUES (16/12/2026).
    *
    * RELATO DO DONO: "Não tem como apagar também a OS de concerto criada."
-   * A regra do servidor já permitia (`deleteRule` admin), mas nenhuma tela
-   * chamava: ordem aberta por engano ficava para sempre no funil, contando nos
-   * avisos e atrapalhando a leitura da bancada.
    *
-   * POR QUE DOIS PASSOS e não `confirm()` do navegador: o `confirm` nativo trava
-   * a página e, no celular, é fácil tocar em "OK" sem ler. Aqui o primeiro toque
-   * abre um bloco com o número da ordem e a consequência escrita; o segundo
-   * executa.
+   * NÃO EXISTIA botão — a regra do servidor já permitia (`deleteRule` admin),
+   * mas nenhuma tela chamava.
+   *
+   * POR QUE CONFIRMAR EM DOIS PASSOS e não um `confirm()` do navegador: o
+   * `confirm` nativo trava a página e, no celular, é fácil tocar em "OK" sem
+   * ler. Aqui o primeiro toque troca o botão por um bloco com o número da ordem
+   * e a consequência escrita; o segundo executa.
    *
    * ⚠ APAGAR É PERMANENTE — não há lixeira.
    */
@@ -763,7 +763,17 @@ function ModalConserto({
       toast.success(`${c.numero} apagada.`)
       onSalvo()
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Não foi possível apagar.')
+      /**
+       * AO FALHAR, MOSTRA O MOTIVO EM PORTUGUÊS.
+       *
+       * Antes o erro subia cru do servidor ("Failed to delete record. Make sure
+       * that the record is not part of a required relation reference.") e a
+       * pessoa não sabia o que fazer. Agora `mensagemErro` traduz, e a lista é
+       * recarregada para a tela refletir o estado real — não adianta fingir que
+       * sumiu.
+       */
+      toast.error(mensagemErro(e, 'Não foi possível apagar esta ordem.'), { duration: 7000 })
+      onSalvo()
     } finally {
       setApagando(false)
     }
@@ -795,7 +805,7 @@ function ModalConserto({
       if (!silencioso) toast.success('Conserto salvo.')
       return true
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Não foi possível salvar.')
+      toast.error(mensagemErro(e, 'Não foi possível salvar.'))
       return false
     } finally {
       setSalvando(false)
@@ -811,7 +821,7 @@ function ModalConserto({
       toast.success(`Etapa: ${ETAPAS_CONSERTO.find((e) => e.chave === status)?.nome}`)
       onSalvo()
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Não foi possível mudar a etapa.')
+      toast.error(mensagemErro(e, 'Não foi possível mudar a etapa.'))
     } finally {
       setSalvando(false)
     }
