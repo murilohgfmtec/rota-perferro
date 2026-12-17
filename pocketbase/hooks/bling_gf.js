@@ -343,7 +343,63 @@ routerAdd(
 )
 
 /* ===========================================================================
- * 4) TESTE VIVO DO TOKEN DA GF — prova que o token FUNCIONA, não só existe
+ * 4) EMPRESA DONA DO TOKEN DA GF — criada em 17/12/2026
+ * ===========================================================================
+ *
+ * O dono perguntou se o Bling conectado e o da GF ou o da Perferro. O
+ * `/bling/gf/status` so diz que ha token; nao diz de quem. GET
+ * /empresas/me/dados-basicos responde nome, CNPJ e e-mail da empresa dona do
+ * token. Serve tambem de prova de que os DOIS tokens sao de contas diferentes.
+ * =========================================================================== */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/gf/empresa',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+
+    const clientSecret = $secrets.get('BLING_GF_CLIENT_SECRET') || ''
+    if (!clientSecret) return e.json(500, { error: 'Falta o secret BLING_GF_CLIENT_SECRET.' })
+
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling_gf' })
+    } catch (_) {
+      cfg = null
+    }
+    if (!cfg)
+      return e.json(409, { conectado: false, erro: 'A conta da GF ainda nao foi autorizada.' })
+
+    const chaveCifra = $security.sha256(clientSecret).slice(0, 32)
+    let token = ''
+    try {
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) token = $security.decrypt(bruto, chaveCifra)
+    } catch (_) {}
+    if (!token) return e.json(409, { conectado: false, erro: 'O token da GF nao pode ser lido.' })
+
+    const r = $http.send({
+      url: 'https://api.bling.com.br/Api/v3/empresas/me/dados-basicos',
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+      timeout: 30,
+    })
+
+    let corpo = null
+    try {
+      corpo = r.json || null
+    } catch (_) {}
+
+    return e.json(200, {
+      status_bling: r.statusCode,
+      empresa: (corpo && corpo.data) || null,
+      erro: r.statusCode >= 200 && r.statusCode < 300 ? '' : String(r.body || '').slice(0, 300),
+    })
+  },
+  $apis.requireAuth(),
+)
+
+/* ===========================================================================
+ * 5) TESTE VIVO DO TOKEN DA GF — prova que o token FUNCIONA, não só existe
  * ===========================================================================
  *
  * POR QUE ESTA ROTA EXISTE (17/12/2026):
