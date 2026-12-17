@@ -343,7 +343,107 @@ routerAdd(
 )
 
 /* ===========================================================================
- * 4) CRON — renovação automática do token da GF
+ * 4) TESTE VIVO DO TOKEN DA GF — prova que o token FUNCIONA, não só existe
+ * ===========================================================================
+ *
+ * POR QUE ESTA ROTA EXISTE (17/12/2026):
+ *
+ * O dono autorizou a conta da GF e o `/bling/gf/status` respondeu
+ * `conectado: true`. Isso prova que os tokens foram GRAVADOS — não prova que
+ * o Bling os ACEITA. A Perferro já passou por exatamente esse engodo em
+ * 26/11/2026: token gravado, data de expiração no futuro, e toda chamada
+ * voltando 401 porque os ESCOPOS do aplicativo não incluíam o recurso.
+ *
+ * Uma conta "conectada" que não lê nada é pior que uma conta desconectada,
+ * porque ninguém mais olha para ela.
+ *
+ * Esta rota faz UMA chamada barata de verdade (`GET /contatos?limite=1`) com o
+ * token da GF e devolve o que o Bling respondeu. Nunca devolve o token.
+ * =========================================================================== */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/gf/teste',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador testa o Bling da GF.')
+    }
+
+    const clientSecret = $secrets.get('BLING_GF_CLIENT_SECRET') || ''
+    if (!clientSecret) {
+      return e.json(500, { error: 'Falta o secret BLING_GF_CLIENT_SECRET.' })
+    }
+
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling_gf' })
+    } catch (_) {
+      cfg = null
+    }
+    if (!cfg) {
+      return e.json(409, { conectado: false, erro: 'A conta da GF ainda nao foi autorizada.' })
+    }
+
+    const chaveCifra = $security.sha256(clientSecret).slice(0, 32)
+    let token = ''
+    try {
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) token = $security.decrypt(bruto, chaveCifra)
+    } catch (_) {}
+    if (!token) {
+      return e.json(409, {
+        conectado: false,
+        erro: 'O token da GF nao pode ser lido. Reautorize a conta.',
+      })
+    }
+
+    // Chamada real e barata: nao mexe em nada, so prova a credencial.
+    const r = $http.send({
+      url: 'https://api.bling.com.br/Api/v3/contatos?limite=1',
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+      timeout: 30,
+    })
+
+    let corpo = ''
+    try {
+      corpo = typeof r.body === 'string' ? r.body : JSON.stringify(r.body || {})
+    } catch (_) {}
+    corpo = String(corpo).slice(0, 600)
+
+    const ok = r.statusCode >= 200 && r.statusCode < 300
+
+    // Deixa o motivo legivel: escopo, validade ou conta travada sao problemas
+    // diferentes e pedem acoes diferentes do dono.
+    let motivo = ''
+    if (!ok) {
+      const baixo = corpo.toLowerCase()
+      if (r.statusCode === 401 && (baixo.indexOf('scope') >= 0 || baixo.indexOf('escopo') >= 0)) {
+        motivo = 'O Bling recusou por ESCOPO: o token nao tem permissao de contatos.'
+      } else if (r.statusCode === 401) {
+        motivo = 'O Bling recusou o token (401): vencido ou revogado. Reautorize a conta.'
+      } else {
+        motivo = 'O Bling respondeu ' + r.statusCode + '.'
+      }
+    }
+
+    return e.json(ok ? 200 : 502, {
+      conectado: true,
+      token_aceito: ok,
+      status_bling: r.statusCode,
+      tempo_resposta_ms: r.timeout || '',
+      motivo: motivo,
+      resposta_do_bling: ok ? '' : corpo,
+      expira_em: cfg.getString('expira_em') || '',
+      renovado_em: cfg.getString('renovado_em') || '',
+      ultimo_erro: cfg.getString('ultimo_erro') || '',
+    })
+  },
+  $apis.requireAuth(),
+)
+
+/* ===========================================================================
+ * 5) CRON — renovação automática do token da GF
  * ===========================================================================
  *
  * MESMA ENGENHARIA DA PERFERRO (que hoje funciona), com uma diferença que
