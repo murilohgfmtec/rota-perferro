@@ -350,9 +350,51 @@ routerAdd(
      */
     let emitente = null
     try {
-      const listaEmp = $app.findRecordsByFilter('empresa', 'id != ""', 'id', 1, 0)
-      if (listaEmp && listaEmp.length) {
-        const emp = listaEmp[0]
+      /**
+       * EMPRESA DA NEGOCIAÇÃO, NÃO “A PRIMEIRA DA LISTA” (dono, 17/12/2026).
+       *
+       * DEFEITO RELATADO: “todo orçamento está saindo com as informações da GF
+       * ao invés da perferro mesmo selecionando a perferro”.
+       *
+       * CAUSA MEDIDA: esta linha buscava `Sort: 'id'` e usava `listaEmp[0]`.
+       * Os ids do PocketBase são gerados aleatoriamente, então “o primeiro por
+       * id” não é a Perferro nem a GF — é o que o sorteio puser na frente. Na
+       * prática o orçamento saía com o cabeçalho da GF Matriz
+       * (48.059.076/0001-19), como o dono viu no PDF.
+       *
+       * A REGRA CERTA: o documento sai pelo CNPJ de quem VENDEU. A negociação
+       * tem `empresa_id` (migration 0121), e é ele que manda. Só quando a
+       * negociação antiga não tem empresa é que cai na Perferro, que é a
+       * operação principal e o padrão de backfill definido pelo dono.
+       */
+      let emp = null
+      const empresaNeg = neg.getString('empresa_id')
+      if (empresaNeg) {
+        try {
+          emp = $app.findRecordById('empresa', empresaNeg)
+        } catch (_) {
+          emp = null
+        }
+      }
+      if (!emp) {
+        // Negociação sem empresa (anteriores à 0121): a Perferro é a dona da
+        // operação. Busco por CNPJ, e não por id, porque id aleatório não
+        // garante ordem nenhuma.
+        try {
+          emp = $app.findFirstRecordByFilter('empresa', 'cnpj = {:c}', { c: '22.159.872/0001-30' })
+        } catch (_) {
+          emp = null
+        }
+      }
+      if (!emp) {
+        // Último recurso: a de menor `ordem` (Perferro é ordem 1). Ordenar por
+        // `ordem` é determinístico; por `id` não era.
+        try {
+          const porOrdem = $app.findRecordsByFilter('empresa', 'id != ""', 'ordem', 1, 0)
+          if (porOrdem && porOrdem.length) emp = porOrdem[0]
+        } catch (_) {}
+      }
+      if (emp) {
         emitente = {
           razao_social: emp.getString('razao_social'),
           nome_fantasia: emp.getString('nome_fantasia'),

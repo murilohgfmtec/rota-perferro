@@ -238,7 +238,7 @@ export default function ComercialFunil() {
       if (!termo) return true
       return (
         (n.titulo || '').toLowerCase().includes(termo) ||
-        (n.cliente_nome || '').toLowerCase().includes(termo) ||
+        (n.cliente || '').toLowerCase().includes(termo) ||
         (n.contato_nome || '').toLowerCase().includes(termo)
       )
     })
@@ -851,11 +851,27 @@ function CartaoNegociacao({
     >
       <div className="flex items-start justify-between gap-1.5">
         <button type="button" onClick={onAbrir} className="text-left min-w-0 flex-1">
+          {/*
+            CLIENTE EM CIMA, TÍTULO EMBAIXO (dono, 17/12/2026).
+
+            RECLAMAÇÃO: "Nas negociações, ao invés de mostrar no card o nome do
+            cliente como estava fazendo antes, agora mostra o título e o contato".
+
+            O card invertido obriga o vendedor a ler duas linhas para saber com
+            quem ele está falando. No funil, o que identifica o negócio é o
+            CLIENTE — o título pode ser "Visita técnica" em dez cards
+            diferentes.
+
+            O `contato_nome` fica na segunda linha só quando existe, porque é a
+            pessoa com quem o vendedor fala; sem contato, ele não aparece.
+            Nunca escrevo "sem cliente": se o nome faltar, cai no título, que é
+            informação melhor que um aviso de ausência.
+          */}
           <span className="block text-xs font-semibold text-white line-clamp-2 leading-snug">
-            {neg.titulo}
+            {neg.cliente || neg.titulo || 'sem cliente'}
           </span>
           <span className="block text-[11px] text-slate-300 truncate mt-0.5">
-            {neg.cliente_nome || neg.contato_nome || 'sem cliente'}
+            {neg.contato_nome || neg.titulo}
           </span>
         </button>
         <button
