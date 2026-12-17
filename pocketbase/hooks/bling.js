@@ -3080,6 +3080,48 @@ routerAdd('GET', '/backend/v1/bling/contagem', (e) => {
 })
 
 /**
+ * IDENTIFICAÇÃO DA EMPRESA DO BLING — criada em 17/12/2026.
+ *
+ * O dono perguntou se o Bling conectado é o da GF CLIMATIZAÇÃO ou o da
+ * PERFERRO. O token não diz: é preciso perguntar ao Bling. GET
+ * /empresas/me/dados-basicos devolve nome, CNPJ e e-mail da empresa dona do
+ * token. Só leitura.
+ */
+routerAdd('GET', '/backend/v1/bling/empresa', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+
+  const BASE = 'https://api.bling.com.br/Api/v3'
+  const chave = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+
+  let tok = ''
+  try {
+    const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    const bruto = cfg.getString('access_token_cifrado') || ''
+    if (bruto) tok = $security.decrypt(bruto, chave)
+  } catch (_) {}
+  if (!tok) return e.json(400, { error: 'Bling não autorizado.' })
+
+  const r = $http.send({
+    url: BASE + '/empresas/me/dados-basicos',
+    method: 'GET',
+    headers: { Authorization: 'Bearer ' + tok, Accept: 'application/json' },
+    timeout: 20,
+  })
+
+  let corpo = null
+  try {
+    corpo = r.json || null
+  } catch (_) {}
+
+  return e.json(200, {
+    status_bling: r.statusCode,
+    empresa: (corpo && corpo.data) || null,
+    erro: r.statusCode >= 200 && r.statusCode < 300 ? '' : String(r.body || '').slice(0, 300),
+  })
+})
+
+/**
  * LEITURA DE PEDIDOS POR SITUAÇÃO — criada em 17/12/2026.
  *
  * POR QUE EXISTE: o cache `bling_pedidos` só guarda os 60 pedidos mais

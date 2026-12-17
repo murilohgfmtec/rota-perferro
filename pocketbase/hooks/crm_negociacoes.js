@@ -229,12 +229,7 @@ routerAdd(
     const tiposCatalogo = {}
     try {
       const todosIds = []
-      for (let i = 0; i < regs.length; i++) todosIds.push(regs[i].id)
       const filtroOrc = todosIds
-        .map(function (_, i) {
-          return 'negociacao_id = {:o' + i + '}'
-        })
-        .join(' || ')
       const paramsOrc = {}
       for (let i = 0; i < todosIds.length; i++) paramsOrc['o' + i] = todosIds[i]
       const propostas = $app.findRecordsByFilter('crm_propostas', filtroOrc, '', 1000, 0, paramsOrc)
