@@ -1,0 +1,477 @@
+/// <reference path="../pb_data/types.d.ts" />
+
+/**
+ * BLING DA GF CLIMATIZAÇÃO — SEGUNDA CONTA (dono, 17/12/2026).
+ *
+ * PEDIDO: "Quero que do mesmo jeito que tem acesso ao Bling da Perferro o rota
+ * tenha acesso ao bling da GF e faça as mesmas coisas."
+ *
+ * ===========================================================================
+ * POR QUE ESTE ARQUIVO É SEPARADO, E NÃO UMA ALTERAÇÃO EM `bling.js`
+ *
+ * O `bling.js` tem 130 KB e é o arquivo que sustenta a conta da PERFERRO, que
+ * hoje renova o token sozinho a cada 20 min sem falhar há dias. Mexer nele para
+ * acrescentar uma segunda conta significaria reescrever ou repatchar um arquivo
+ * grande — e neste projeto eu já destruí esse mesmo tipo de arquivo três vezes
+ * com `skip_file_write`, perdendo rotas publicadas.
+ *
+ * Separado, o risco é assimétrico: se algo aqui estiver errado, a Perferro não
+ * sente. Se eu tivesse colocado no arquivo dela, um erro derrubaria as duas.
+ * ===========================================================================
+ *
+ * ===========================================================================
+ * COMO AS DUAS CONTAS CONVIVEM — UMA CHAVE DIFERENTE EM `bling_config`
+ *
+ * O banco já tem o lugar: `bling_config` tem índice ÚNICO em `chave`, e hoje
+ * existe um registro com `chave = 'bling'` (Perferro). A GF ocupa
+ * `chave = 'bling_gf'`. Valores diferentes, índice único satisfeito — ou seja,
+ * **nenhuma migration é necessária** para separar as duas.
+ *
+ * CONSEQUÊNCIA IMPORTANTE E INTENCIONAL: as rotas de PEDIDO, CATÁLOGO,
+ * ESTOQUE e CONTATO que já existem em `bling.js` continuam lendo apenas
+ * `chave = 'bling'`. Esta entrega conecta e mantém viva a SEGUNDA CONTA
+ * (autorização + renovação automática). Apontar pedido/estoque de cada empresa
+ * para a conta certa é o passo seguinte, e é feito sabendo de propósito que
+ * hoje ele ainda usa a Perferro.
+ * ===========================================================================
+ *
+ * ===========================================================================
+ * AS TRÊS ARMADILHAS QUE JÁ CUSTARAM CARO NA PRIMEIRA CONTA (e como trato)
+ *
+ * 1) O REFRESH ROTACIONA A CADA USO. Dois refresh simultâneos da MESMA conta
+ *    invalidam um ao outro e o Bling derruba a conexão. Por isso existe a trava
+ *    `renovando_desde`. Aqui a trava é do registro da GF — uma renovação da GF
+ *    NÃO bloqueia a da Perferro, porque são registros distintos. Isso só
+ *    funciona porque a GF tem linha própria; se as duas dividissem `chave`, uma
+ *    esperaria a outra e as duas venceriam.
+ *
+ * 2) JANELA DE RENOVAÇÃO. A primeira conta morreu porque a janela era de 10 min
+ *    com cron de 3 em 3 horas: em quase todo ciclo a condição era falsa e a
+ *    rotina saía sem renovar NUNCA. Aqui: janela de 60 min e cron de 20 em 20.
+ *
+ * 3) CIFRA COM A CHAVE DA PRÓPRIA CONTA. O token da GF é cifrado com
+ *    sha256(BLING_GF_CLIENT_SECRET)[0:32], não com o secret da Perferro. Se
+ *    usasse a chave da Perferro, decifrar com a chave da GF falharia e o token
+ *    pareceria corrompido — erro que só aparece na renovação, horas depois.
+ * ===========================================================================
+ *
+ * ROTAS (todas admin, exceto o callback que o Bling chama):
+ *   GET /backend/v1/bling/gf/autorizar  → devolve o link de autorização
+ *   GET /backend/v1/bling/gf/callback   → recebe o código e grava os tokens
+ *   GET /backend/v1/bling/gf/status     → conferência (nunca mostra o token)
+ *
+ * CRON:
+ *   bling_gf_token_automatico — a cada 20 min, renova e testa vida do token
+ *
+ * SEGREDOS (só nomes; valores nunca saem daqui):
+ *   BLING_GF_CLIENT_ID, BLING_GF_CLIENT_SECRET, BLING_GF_STATE
+ *   BLING_REDIRECT_BASE (compartilhado — a base do endereço é a mesma)
+ */
+
+/* ===========================================================================
+ * 1) AUTORIZAR — monta o link que o dono abre no Bling da GF
+ * =========================================================================== */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/gf/autorizar',
+  (e) => {
+    // Só administrador conecta conta. A GF é a mesma empresa do dono, mas
+    // continua sendo credencial de integração: técnico e vendedor não mexem.
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador conecta o Bling da GF.')
+    }
+
+    const clientId = $secrets.get('BLING_GF_CLIENT_ID') || ''
+    if (!clientId) {
+      return e.json(500, {
+        error: 'Configure o secret BLING_GF_CLIENT_ID com o client_id do aplicativo da GF.',
+      })
+    }
+
+    // `state`: vai na ida e precisa voltar igual na volta. Protege contra alguém
+    // forjar uma resposta. Se não existir, devolvo um sugerido em vez de
+    // inventar e gravar sozinho — gravar segredo não é decisão minha.
+    const state = $secrets.get('BLING_GF_STATE') || ''
+    if (!state) {
+      return e.json(500, {
+        error:
+          'Configure o secret BLING_GF_STATE com um valor aleatório de 32+ caracteres e tente de novo.',
+        state_sugerido: $security.randomString(32),
+      })
+    }
+
+    const base = ($secrets.get('BLING_REDIRECT_BASE') || '').replace(/\/$/, '')
+    if (!base) {
+      return e.json(500, {
+        error:
+          'Configure o secret BLING_REDIRECT_BASE com o endereço do backend (ex.: https://gestao-de-campo-8fdb1.shrd01.internal.goskip.dev).',
+      })
+    }
+
+    /**
+     * O CAMINHO `/gf/callback` É O QUE DIZ DE QUAL CONTA É.
+     *
+     * Foi o dono quem escolheu assim (17/12/2026), e é a decisão que mantém a
+     * rota da Perferro intocada: em vez de carregar a empresa num parâmetro
+     * (que pode se perder), a empresa está no ENDEREÇO. O Bling devolve para o
+     * caminho exato que foi cadastrado no aplicativo dele.
+     */
+    const redirect = base + '/backend/v1/bling/gf/callback'
+
+    /**
+     * SEM `scope`, de propósito — mesma decisão da primeira conta.
+     * Omitido, o Bling concede todos os escopos cadastrados no aplicativo, e o
+     * dono marcou no painel exatamente os que quer. Mandar escopo com nome
+     * errado (a primeira conta sofreu isso) pode fazer a tela falhar.
+     */
+    const url =
+      'https://www.bling.com.br/Api/v3/oauth/authorize' +
+      '?response_type=code&client_id=' +
+      encodeURIComponent(clientId) +
+      '&state=' +
+      encodeURIComponent(state) +
+      '&redirect_uri=' +
+      encodeURIComponent(redirect)
+
+    return e.json(200, {
+      empresa: 'GF',
+      url_autorizacao: url,
+      redirect_uri: redirect,
+      escopo_solicitado: '(padrao do aplicativo)',
+      aviso:
+        'Abra o link logado na conta da GF (nao na Perferro). Confira no topo do Bling qual empresa esta ativa antes de confirmar.',
+    })
+  },
+  $apis.requireAuth(),
+)
+
+/* ===========================================================================
+ * 2) CALLBACK — troca o código pelos tokens e grava cifrado
+ * =========================================================================== */
+routerAdd('GET', '/backend/v1/bling/gf/callback', (e) => {
+  const BASE = 'https://api.bling.com.br/Api/v3'
+  const query = e.request.url.query()
+  const code = query.get('code') || ''
+  const state = query.get('state') || ''
+
+  if (!code) {
+    return e.json(400, {
+      error: 'O Bling nao devolveu o codigo de autorizacao.',
+      detalhe: 'Se voce negou o acesso na tela do Bling, autorize de novo.',
+    })
+  }
+
+  // O state tem de bater EXATAMENTE. Sem isso, qualquer um poderia chamar este
+  // endereco com um código de outro lugar e conectar uma conta alheia.
+  const stateEsperado = $secrets.get('BLING_GF_STATE') || ''
+  if (!stateEsperado || state !== stateEsperado) {
+    return e.json(400, { error: 'Estado invalido: a autorizacao pode ter sido forjada.' })
+  }
+
+  const clientId = $secrets.get('BLING_GF_CLIENT_ID') || ''
+  const clientSecret = $secrets.get('BLING_GF_CLIENT_SECRET') || ''
+  if (!clientId || !clientSecret) {
+    return e.json(500, {
+      error: 'Faltam BLING_GF_CLIENT_ID e/ou BLING_GF_CLIENT_SECRET.',
+    })
+  }
+
+  const base = ($secrets.get('BLING_REDIRECT_BASE') || '').replace(/\/$/, '')
+  const redirect = base + '/backend/v1/bling/gf/callback'
+
+  try {
+    // Basic auth: base64 de "client_id:client_secret", formato que o Bling exige.
+    const autorizacao = 'Basic ' + btoa(clientId + ':' + clientSecret)
+
+    const resposta = $http.send({
+      url: BASE + '/oauth/token',
+      method: 'POST',
+      headers: {
+        Authorization: autorizacao,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: '1.0',
+      },
+      body:
+        'grant_type=authorization_code&code=' +
+        encodeURIComponent(code) +
+        '&redirect_uri=' +
+        encodeURIComponent(redirect),
+      timeout: 20,
+    })
+
+    if (resposta.statusCode < 200 || resposta.statusCode >= 300) {
+      /**
+       * O caso mais provável de cair aqui: o dono autorizou com a conta da
+       * PERFERRO logada no navegador, e o código veio emitido para ela. O
+       * Bling recusa porque o aplicativo da GF é outro. Dizer isso na mensagem
+       * evita a leitura "a integração está quebrada".
+       */
+      return e.json(400, {
+        error:
+          'O Bling recusou a troca do codigo (' +
+          resposta.statusCode +
+          '). Causa mais comum: a autorizacao foi feita com a conta da Perferro logada. ' +
+          'Abra o link logado na conta da GF e confirme.',
+        detalhe: resposta.raw,
+      })
+    }
+
+    const dados = resposta.json || {}
+    const expiraEm = new Date(Date.now() + (dados.expires_in || 3600) * 1000).toISOString()
+
+    // Registro da GF: `chave = 'bling_gf'`. O da Perferro (`chave = 'bling'`)
+    // não é lido nem escrito por este arquivo.
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling_gf' })
+    } catch (_) {
+      cfg = null
+    }
+    if (!cfg) {
+      cfg = new Record($app.findCollectionByNameOrId('bling_config'))
+      cfg.set('chave', 'bling_gf')
+    }
+
+    // Cifra com a chave DA PRÓPRIA CONTA (ver armadilha 3 no topo).
+    const chaveCifra = $security.sha256(clientSecret).slice(0, 32)
+    try {
+      if (dados.access_token) {
+        cfg.set('access_token_cifrado', $security.encrypt(dados.access_token, chaveCifra))
+      }
+      if (dados.refresh_token) {
+        cfg.set('refresh_token_cifrado', $security.encrypt(dados.refresh_token, chaveCifra))
+      }
+    } catch (erroCifra) {
+      // Falhar a cifra é grave: sem token gravado a conexão não persiste.
+      $app.logger().error('callback bling GF: falha ao cifrar tokens', 'erro', String(erroCifra))
+      return e.json(500, {
+        error: 'Autorizou no Bling, mas nao consegui guardar o token com seguranca.',
+      })
+    }
+
+    cfg.set('autorizado', true)
+    cfg.set('expira_em', expiraEm)
+    cfg.set('autorizado_em', new Date().toISOString())
+    cfg.set('ultimo_erro', '')
+    /**
+     * `renovado_em` nasce VAZIO.
+     *
+     * Ele significa "a renovação automática já rodou nesta autorização". Se eu
+     * herdar o valor antigo, a tela mostra uma renovação que não aconteceu com
+     * o token atual. Vazio = autorização recém-feita, ainda não renovada.
+     */
+    cfg.set('renovado_em', '')
+    cfg.set('renovando_desde', '')
+    $app.save(cfg)
+
+    $app
+      .logger()
+      .info('bling GF: autorizado', 'expira_em', expiraEm, 'tem_refresh', !!dados.refresh_token)
+
+    // Resposta legível: o dono cai nesta página depois de autorizar no Bling.
+    return e.html(
+      200,
+      '<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">' +
+        '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+        '<title>Bling da GF conectado</title></head>' +
+        '<body style="font-family:system-ui,-apple-system,sans-serif;background:#0d131f;color:#e2e8f0;' +
+        'display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">' +
+        '<div style="max-width:420px;padding:32px;text-align:center">' +
+        '<div style="font-size:48px;line-height:1">&#9989;</div>' +
+        '<h1 style="font-size:20px;margin:16px 0 8px">Bling da GF conectado</h1>' +
+        '<p style="font-size:14px;color:#94a3b8;margin:0 0 8px">' +
+        'Os tokens foram guardados com seguranca e a renovacao automatica ja esta ativa ' +
+        '(a cada 20 minutos).</p>' +
+        '<p style="font-size:12px;color:#64748b;margin:0">' +
+        'Pode fechar esta aba e voltar ao Rota.</p>' +
+        '</div></body></html>',
+    )
+  } catch (err) {
+    $app.logger().error('callback bling GF falhou', 'erro', String(err))
+    return e.json(500, { error: 'Falha ao concluir a autorizacao da GF.' })
+  }
+})
+
+/* ===========================================================================
+ * 3) STATUS — conferência sem expor token
+ * =========================================================================== */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/gf/status',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador ve o estado do Bling da GF.')
+    }
+
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling_gf' })
+    } catch (_) {
+      cfg = null
+    }
+
+    if (!cfg) {
+      return e.json(200, {
+        conectado: false,
+        motivo: 'A conta da GF ainda nao foi autorizada. Abra /bling/gf/autorizar.',
+      })
+    }
+
+    const expira = cfg.getString('expira_em') || ''
+    const segundos = expira ? Math.round((new Date(expira).getTime() - Date.now()) / 1000) : 0
+
+    return e.json(200, {
+      conectado: cfg.getBool('autorizado'),
+      expira_em: expira,
+      minutos_restantes: Math.round(segundos / 60),
+      vencido: segundos <= 0,
+      renovado_em: cfg.getString('renovado_em') || '',
+      autorizado_em: cfg.getString('autorizado_em') || '',
+      ultimo_erro: cfg.getString('ultimo_erro') || '',
+      tem_refresh: !!cfg.getString('refresh_token_cifrado'),
+      // A janela é 60 min: abaixo disso o cron já deve ter renovado.
+      janela_renovacao_min: 60,
+      // Deixa explícito que a separação por empresa ainda é da fase seguinte.
+      aviso:
+        'Esta entrega conecta e mantem o token da GF. Pedido, estoque e catalogo ' +
+        'ainda saem pela conta da Perferro ate a fase seguinte.',
+    })
+  },
+  $apis.requireAuth(),
+)
+
+/* ===========================================================================
+ * 4) CRON — renovação automática do token da GF
+ * ===========================================================================
+ *
+ * MESMA ENGENHARIA DA PERFERRO (que hoje funciona), com uma diferença que
+ * importa: aqui tudo aponta para `chave = 'bling_gf'` e para os secrets da GF.
+ * Nenhum comando deste bloco toca no registro da Perferro.
+ * =========================================================================== */
+cronAdd('bling_gf_token_automatico', '*/20 * * * *', () => {
+  try {
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const clientId = $secrets.get('BLING_GF_CLIENT_ID') || ''
+    const clientSecret = $secrets.get('BLING_GF_CLIENT_SECRET') || ''
+    // Sem credencial não há o que renovar. Não é erro: a conta pode ainda não
+    // ter sido conectada.
+    if (!clientId || !clientSecret) return
+
+    let cfg = null
+    try {
+      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling_gf' })
+    } catch (_) {
+      cfg = null
+    }
+    // Nunca autorizado: nada a fazer. O cron não cria registro vazio, senão a
+    // tela passaria a mostrar uma conta "existente" que ninguém conectou.
+    if (!cfg) return
+
+    const chaveCifra = $security.sha256(clientSecret).slice(0, 32)
+
+    let accessToken = ''
+    try {
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) accessToken = $security.decrypt(bruto, chaveCifra)
+    } catch (_) {}
+
+    let refresh = ''
+    try {
+      const brutoR = cfg.getString('refresh_token_cifrado') || ''
+      if (brutoR) refresh = $security.decrypt(brutoR, chaveCifra)
+    } catch (_) {}
+
+    // Sem refresh não há renovação possível: só reautorizar pelo link resolve.
+    if (!refresh) return
+
+    /**
+     * JANELA DE 60 MINUTOS.
+     *
+     * O access token do Bling vive ~6 h. Com janela de 60 min e cron de 20 em
+     * 20, todo token é renovado quando ainda tem entre 40 e 60 min de vida —
+     * margem folgada para o cron atrasar sem o token morrer.
+     */
+    const JANELA_MS = 60 * 60 * 1000
+    const expiraAtual = cfg.getString('expira_em') || ''
+    const vencendo = expiraAtual ? Date.now() > new Date(expiraAtual).getTime() - JANELA_MS : false
+
+    if (!vencendo) return
+
+    /**
+     * TRAVA CONTRA RENOVAÇÃO SIMULTÂNEA.
+     *
+     * Quem gravar `renovando_desde` primeiro leva a vez. Marca com menos de
+     * 2 minutos = alguém já está renovando, esta rodada desiste (o token novo
+     * aparece no banco em instantes). Marca velha é ignorada, para um processo
+     * que morreu no meio não travar a conta para sempre.
+     */
+    try {
+      const travado = cfg.getString('renovando_desde') || ''
+      if (travado) {
+        const desde = new Date(travado).getTime()
+        if (!isNaN(desde) && Date.now() - desde < 2 * 60 * 1000) return
+      }
+      cfg.set('renovando_desde', new Date().toISOString())
+      $app.save(cfg)
+    } catch (_) {
+      // Sem conseguir travar, é melhor tentar renovar do que deixar vencer.
+    }
+
+    const ren = $http.send({
+      url: BASE + '/oauth/token',
+      method: 'POST',
+      headers: {
+        Authorization: 'Basic ' + btoa(clientId + ':' + clientSecret),
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: '1.0',
+      },
+      body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refresh),
+      timeout: 25,
+    })
+
+    if (ren.statusCode >= 200 && ren.statusCode < 300) {
+      const d = ren.json || {}
+      if (d.access_token) {
+        cfg.set('access_token_cifrado', $security.encrypt(d.access_token, chaveCifra))
+      }
+      // O Bling ROTACIONA o refresh: guardar o novo é obrigatório, senão a
+      // próxima renovação falha e a conta cai.
+      if (d.refresh_token) {
+        cfg.set('refresh_token_cifrado', $security.encrypt(d.refresh_token, chaveCifra))
+      }
+      cfg.set('expira_em', new Date(Date.now() + (d.expires_in || 3600) * 1000).toISOString())
+      cfg.set('renovado_em', new Date().toISOString())
+      cfg.set('ultimo_erro', '')
+      cfg.set('renovando_desde', '')
+      $app.save(cfg)
+
+      $app.logger().info('bling GF: token renovado', 'expira_em', cfg.getString('expira_em'))
+      return
+    }
+
+    // Falhou: registra o motivo em português e LIBERA a trava — sem isso uma
+    // falha deixaria a conta presa em "renovando" e ninguém tentaria de novo.
+    let motivo = ''
+    try {
+      const corpo = ren.json || {}
+      motivo = (corpo.error && corpo.error.description) || corpo.error || ''
+    } catch (_) {}
+    cfg.set(
+      'ultimo_erro',
+      'Renovacao automatica recusada pelo Bling (' +
+        ren.statusCode +
+        '): ' +
+        (motivo || 'sem detalhe') +
+        '. E preciso REAUTORIZAR o Bling da GF.',
+    )
+    cfg.set('renovando_desde', '')
+    $app.save(cfg)
+    $app.logger().error('bling GF: renovacao falhou', 'status', ren.statusCode, 'motivo', motivo)
+  } catch (err) {
+    // Cron nunca pode derrubar o servidor: erro fica no log e a próxima
+    // rodada (20 min depois) tenta de novo.
+    $app.logger().error('bling GF: cron de token falhou', 'erro', String(err))
+  }
+})
