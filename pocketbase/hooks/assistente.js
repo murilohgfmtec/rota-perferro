@@ -707,14 +707,75 @@ routerAdd(
       const conv = agent.getOrCreateConversation(pedidoConversa)
 
       /**
-       * O bloco de CNPJ vai JUNTO da mensagem, não como mensagem separada.
+       * EMPRESAS DO GRUPO (dono, 17/12/2026).
        *
+       * "Alem da perferro, existe a GF CLIMATIZACAO matriz no Parana e filial
+       * em Mato Grosso. Alguns pedidos de servicos e de produtos sao feitos no
+       * CNPJ da GF e nao da perferro... Os assistentes e bots tambem precisam
+       * saber da existencia das empresas e fazer corretamente quando o usuario
+       * pedir indicando qual empresa sera o pedido, ou perguntar caso o usuario
+       * nao fale."
+       *
+       * POR QUE VAI NO TEXTO DA MENSAGEM, e nao no prompt do agente: o prompt
+       * dos dois agentes tem 60+ KB e reescrever esse arquivo inteiro ja me
+       * custou uma rodada de reparo. Aqui o dado entra a cada mensagem, sempre
+       * atualizado, e vale para os DOIS assistentes de uma vez.
+       *
+       * REGRA CENTRAL: a escolha muda documento fiscal. Por isso o agente
+       * PERGUNTA quando nao estiver dito — e nao escolhe no chute.
+       */
+      let blocoEmpresas = ''
+      try {
+        const listaEmp = $app.findRecordsByFilter('empresa', 'ativa = true', 'ordem', 20, 0)
+        if (listaEmp.length > 1) {
+          const l = []
+          l.push('EMPRESAS DO GRUPO (escolha sempre uma; nunca invente):')
+          for (let i = 0; i < listaEmp.length; i++) {
+            const emp = listaEmp[i]
+            l.push(
+              '  - ' +
+                (emp.getString('apelido') || emp.getString('nome_fantasia')) +
+                ' | CNPJ ' +
+                emp.getString('cnpj') +
+                (emp.getString('uf') ? ' | ' + emp.getString('uf') : ''),
+            )
+          }
+          l.push('')
+          l.push('REGRA DE EMPRESA (obrigatoria):')
+          l.push(
+            '  1) Se o usuario indicar a empresa, use a indicada. "Perferro" = a primeira; ' +
+              '"GF" ou "matriz" = GF Matriz; "Mato Grosso", "MT" ou "filial" = GF MT.',
+          )
+          l.push(
+            '  2) Se NAO indicar e a escolha mudar o resultado (OS, orcamento, pedido, ' +
+              'cadastro, relatorio), PERGUNTE antes de agir: "E pela Perferro, pela GF Matriz (PR) ' +
+              'ou pela GF de Mato Grosso?". Nunca escolha por conta propria.',
+          )
+          l.push(
+            '  3) Se a conversa ja definiu a empresa, mantenha ate que o usuario mude explicitamente.',
+          )
+          l.push(
+            '  4) Os NOMES FANTASIA das duas GF sao iguais ("CLIMATIZADORES PERFERRO"): ao confirmar, ' +
+              'cite o CNPJ, nao so o nome — e o CNPJ que distingue.',
+          )
+          blocoEmpresas = l.join('\n')
+        }
+      } catch (errEmp) {
+        $app.logger().warn('bloco de empresas falhou', 'erro', String(errEmp))
+      }
+
+      /**
+       * O bloco de CNPJ vai JUNTO da mensagem, não como mensagem separada.
        * Motivo: mensagem separada faria o agente responder a ela como se fosse
        * o usuário falando, e o título da conversa (que sai da 1ª mensagem)
        * viraria "CONSULTA DE CNPJ FEITA PELO SISTEMA". Junto, o modelo lê como
        * dado de apoio e a pergunta do usuário continua sendo a pergunta.
        */
-      const mensagemFinal = blocoCnpj ? mensagem + '\n\n' + blocoCnpj : mensagem
+      const partes = []
+      if (mensagem) partes.push(mensagem)
+      if (blocoEmpresas) partes.push(blocoEmpresas)
+      if (blocoCnpj) partes.push(blocoCnpj)
+      const mensagemFinal = partes.join('\n\n')
 
       const iter = agent.chat({
         user_id: userId,
