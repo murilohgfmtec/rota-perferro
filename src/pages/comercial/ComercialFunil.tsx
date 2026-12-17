@@ -31,6 +31,13 @@ import {
   MoreVertical,
   Bell,
   X,
+  ChevronDown,
+  Wrench,
+  Package,
+  Cog,
+  Handshake,
+  FileText,
+  HelpCircle,
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -63,6 +70,88 @@ function cor(nome: string): { dot: string; barra: string; texto: string } {
   return mapa[nome] || mapa.slate
 }
 
+/**
+ * ROTULO DO TIPO DE NEGOCIO (dono, 17/12/2026).
+ *
+ * "Mostrar no card qual tipo de negociação que é: só serviços, revendas ou
+ * vendas de equipamentos (instalações)". O servidor calcula a partir dos ITENS
+ * do orçamento; aqui só traduzo para etiqueta curta e cor.
+ *
+ * Todo selo tem cor E texto: cor sozinha falha no daltonismo e no sol.
+ */
+function rotuloTipo(t?: string): {
+  texto: string
+  cls: string
+  dica: string
+  Icone: typeof Wrench
+} {
+  switch (t) {
+    case 'servico':
+      return {
+        texto: 'Serviços',
+        cls: 'bg-sky-500/15 border-sky-500/40 text-sky-200',
+        dica: 'O orçamento tem só serviços.',
+        Icone: Wrench,
+      }
+    case 'equipamento':
+      return {
+        texto: 'Venda de equipamento',
+        cls: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200',
+        dica: 'Só equipamentos — venda ou instalação.',
+        Icone: Package,
+      }
+    case 'revenda':
+      return {
+        texto: 'Revenda',
+        cls: 'bg-violet-500/15 border-violet-500/40 text-violet-200',
+        dica: 'Negócio com parceiro/revendedor.',
+        Icone: Handshake,
+      }
+    case 'peca':
+      return {
+        texto: 'Peças',
+        cls: 'bg-amber-500/15 border-amber-500/40 text-amber-200',
+        dica: 'O orçamento tem só peças.',
+        Icone: Cog,
+      }
+    case 'servico_peca':
+      return {
+        texto: 'Serviço + peça',
+        cls: 'bg-cyan-500/15 border-cyan-500/40 text-cyan-200',
+        dica: 'Serviço com peça aplicada.',
+        Icone: Wrench,
+      }
+    case 'servico_equipamento':
+      return {
+        texto: 'Serviço + equipamento',
+        cls: 'bg-teal-500/15 border-teal-500/40 text-teal-200',
+        dica: 'Serviço com venda ou instalação.',
+        Icone: Package,
+      }
+    case 'equipamento_peca':
+      return {
+        texto: 'Equipamento + peça',
+        cls: 'bg-lime-500/15 border-lime-500/40 text-lime-200',
+        dica: 'Equipamento com peças.',
+        Icone: Package,
+      }
+    case 'sem_orcamento':
+      return {
+        texto: 'Sem orçamento',
+        cls: 'bg-slate-600/20 border-slate-600/50 text-slate-300',
+        dica: 'Ainda não há orçamento — o valor aparece depois que houver.',
+        Icone: FileText,
+      }
+    default:
+      return {
+        texto: 'Tipo não identificado',
+        cls: 'bg-slate-600/20 border-slate-600/50 text-slate-400',
+        dica: 'Itens sem cadastro no catálogo: não dá para saber se é serviço, equipamento ou peça.',
+        Icone: HelpCircle,
+      }
+  }
+}
+
 function diasDesde(iso: string): number {
   if (!iso) return 0
   const d = new Date(iso.replace(' ', 'T'))
@@ -86,6 +175,32 @@ export default function ComercialFunil() {
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
   const [busca, setBusca] = useState('')
+  /**
+   * QUAIS ETAPAS ESTAO RECOLHIDAS (dono, 17/12/2026).
+   *
+   * "Quero que apenas o card Orçamento enviado fique aberto, os demais cards
+   * como Venda realizada fique escondido da mesma forma como ficou o seletor
+   * de empresa, mostrando o total e uma seta para baixo."
+   *
+   * A etapa de orcamento comeca aberta; as outras, recolhidas. Mas e so o
+   * estado INICIAL: clicar no cabecalho abre e fecha qualquer uma. Amarrar a
+   * regra a cada renderizacao impediria abrir "Venda Realizada" para conferir.
+   *
+   * Reconhecida pelo NOME (com ou sem acento): o id muda se a etapa for
+   * recriada, e o nome e o que o dono enxerga.
+   */
+  const [etapasFechadas, setEtapasFechadas] = useState<Record<string, boolean> | null>(null)
+
+  /** Abre/fecha uma coluna preservando as demais. */
+  const toggleEtapa = (id: string) =>
+    setEtapasFechadas((atual) => ({ ...(atual || {}), [id]: !(atual || {})[id] }))
+
+  const ehEtapaOrcamento = (nome: string) =>
+    String(nome || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .indexOf('orcamento') >= 0
 
   /**
    * QUEM VÊ A ABA DE VENDAS (16/12/2026).
@@ -151,7 +266,6 @@ export default function ComercialFunil() {
   const [buscaCliente, setBuscaCliente] = useState('')
   const [fTitulo, setFTitulo] = useState('')
   const [fCliente, setFCliente] = useState('')
-  const [fValor, setFValor] = useState('')
   const [fTipo, setFTipo] = useState('preventiva')
   const [fContato, setFContato] = useState('')
   const [fTelefone, setFTelefone] = useState('')
@@ -230,6 +344,15 @@ export default function ComercialFunil() {
     }
   }, [buscaCliente, novaAberta])
 
+  /** Estado INICIAL: orcamento aberto, o resto recolhido. Uma vez so. */
+  useEffect(() => {
+    if (etapasFechadas !== null || etapas.length === 0) return
+    const inicial: Record<string, boolean> = {}
+    for (const et of etapas) inicial[et.id] = !ehEtapaOrcamento(et.nome)
+    setEtapasFechadas(inicial)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [etapas])
+
   const filtradas = useMemo(() => {
     const termo = busca.trim().toLowerCase()
     return negociacoes.filter((n) => {
@@ -254,7 +377,6 @@ export default function ComercialFunil() {
       const r = await crmService.criarNegociacao({
         titulo: fTitulo.trim(),
         client_id: fCliente,
-        valor: fValor ? Number(fValor.replace(',', '.')) : 0,
         tipo_servico: fTipo,
         contato_nome: fContato || undefined,
         contato_telefone: fTelefone || undefined,
@@ -266,7 +388,6 @@ export default function ComercialFunil() {
       setNovaAberta(false)
       setFTitulo('')
       setFCliente('')
-      setFValor('')
       setFContato('')
       setFTelefone('')
       setFDesc('')
@@ -354,7 +475,7 @@ export default function ComercialFunil() {
 
   return (
     <div className="space-y-4">
-      {/*
+      {/**
         AVISO DE ENTRADA — aparece assim que a tela abre, já na aba Vendas.
         Para o técnico não existe aba Vendas: o recado aparece acima dos
         consertos, que é a tela dele.
@@ -519,6 +640,7 @@ export default function ComercialFunil() {
                   const lista = porEtapa(etapa.id)
                   const c = cor(etapa.cor)
                   const soma = lista.reduce((s, n) => s + (n.valor || 0), 0)
+                  const fechada = etapasFechadas ? etapasFechadas[etapa.id] === true : false
                   return (
                     <div
                       key={etapa.id}
@@ -544,41 +666,58 @@ export default function ComercialFunil() {
                           : 'border-slate-800 bg-[#0f1624]'
                       }`}
                     >
-                      <div className="flex items-center gap-1.5 mb-1.5 px-0.5">
-                        <span className={`w-2 h-2 rounded-full ${c.dot}`} />
+                      {/* CABECALHO RECOLHIVEL: nome, contagem, total e a seta. */}
+                      <button
+                        type="button"
+                        onClick={() => toggleEtapa(etapa.id)}
+                        aria-expanded={!fechada}
+                        className="w-full flex items-center gap-1.5 px-0.5 min-h-[32px] rounded hover:bg-slate-800/40 text-left"
+                        title={fechada ? 'Abrir esta etapa' : 'Recolher esta etapa'}
+                      >
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${c.dot}`} />
                         <span className="text-[11px] font-bold text-white truncate">
                           {etapa.nome}
                         </span>
                         <span className="text-[10px] text-slate-500 ml-auto shrink-0">
                           {lista.length}
                         </span>
-                      </div>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 shrink-0 text-slate-400 transition-transform ${
+                            fechada ? '-rotate-90' : ''
+                          }`}
+                        />
+                      </button>
+                      {/* O TOTAL fica visivel aberto ou recolhido. */}
                       {soma > 0 && (
-                        <p className="text-[10px] text-slate-500 px-0.5 mb-1.5">{moeda(soma)}</p>
+                        <p className="text-[10px] text-slate-500 px-0.5 pb-1.5">{moeda(soma)}</p>
                       )}
-                      <div className="space-y-1.5 max-h-[calc(100vh-330px)] overflow-y-auto pr-0.5">
-                        {lista.map((n) => (
-                          <CartaoNegociacao
-                            key={n.id}
-                            neg={n}
-                            etapa={etapa}
-                            onAbrir={() => navigate(`/comercial/negociacao/${n.id}`)}
-                            onMover={() => abrirMover(n)}
-                            onOrcamento={() => navigate(`/comercial/negociacao/${n.id}/orcamento`)}
-                            arrastavel
-                            onDragStart={(ev) => {
-                              setArrastandoId(n.id)
-                              ev.dataTransfer.setData('text/plain', n.id)
-                              ev.dataTransfer.effectAllowed = 'move'
-                            }}
-                          />
-                        ))}
-                        {lista.length === 0 && (
-                          <p className="text-[10px] text-slate-600 px-2 py-3 border border-dashed border-slate-800 rounded-lg text-center">
-                            vazio
-                          </p>
-                        )}
-                      </div>
+                      {fechada ? null : (
+                        <div className="space-y-1.5 max-h-[calc(100vh-330px)] overflow-y-auto pr-0.5">
+                          {lista.map((n) => (
+                            <CartaoNegociacao
+                              key={n.id}
+                              neg={n}
+                              etapa={etapa}
+                              onAbrir={() => navigate(`/comercial/negociacao/${n.id}`)}
+                              onMover={() => abrirMover(n)}
+                              onOrcamento={() =>
+                                navigate(`/comercial/negociacao/${n.id}/orcamento`)
+                              }
+                              arrastavel
+                              onDragStart={(ev) => {
+                                setArrastandoId(n.id)
+                                ev.dataTransfer.setData('text/plain', n.id)
+                                ev.dataTransfer.effectAllowed = 'move'
+                              }}
+                            />
+                          ))}
+                          {lista.length === 0 && (
+                            <p className="text-[10px] text-slate-600 px-2 py-3 border border-dashed border-slate-800 rounded-lg text-center">
+                              vazio
+                            </p>
+                          )}
+                        </div>
+                      )}
                     </div>
                   )
                 })}
@@ -589,25 +728,44 @@ export default function ComercialFunil() {
                   const lista = porEtapa(etapa.id)
                   if (lista.length === 0) return null
                   const c = cor(etapa.cor)
+                  const somaM = lista.reduce((s, n) => s + (n.valor || 0), 0)
+                  const fechadaM = etapasFechadas ? etapasFechadas[etapa.id] === true : false
                   return (
                     <Card key={etapa.id} className="bg-[#121926] border-slate-800 p-2.5">
-                      <div className="flex items-center gap-1.5 mb-2">
-                        <span className={`w-2 h-2 rounded-full ${c.dot}`} />
+                      <button
+                        type="button"
+                        onClick={() => toggleEtapa(etapa.id)}
+                        aria-expanded={!fechadaM}
+                        className="w-full flex items-center gap-1.5 min-h-[44px] text-left"
+                      >
+                        <span className={`w-2 h-2 rounded-full shrink-0 ${c.dot}`} />
                         <span className="text-[11px] font-bold text-white">{etapa.nome}</span>
                         <span className="text-[10px] text-slate-500 ml-auto">{lista.length}</span>
-                      </div>
-                      <div className="space-y-1.5">
-                        {lista.map((n) => (
-                          <CartaoNegociacao
-                            key={n.id}
-                            neg={n}
-                            etapa={etapa}
-                            onAbrir={() => navigate(`/comercial/negociacao/${n.id}`)}
-                            onMover={() => abrirMover(n)}
-                            onOrcamento={() => navigate(`/comercial/negociacao/${n.id}/orcamento`)}
-                          />
-                        ))}
-                      </div>
+                        <ChevronDown
+                          className={`w-4 h-4 shrink-0 text-slate-400 transition-transform ${
+                            fechadaM ? '-rotate-90' : ''
+                          }`}
+                        />
+                      </button>
+                      {somaM > 0 && (
+                        <p className="text-[10px] text-slate-500 -mt-1 mb-1.5">{moeda(somaM)}</p>
+                      )}
+                      {fechadaM ? null : (
+                        <div className="space-y-1.5">
+                          {lista.map((n) => (
+                            <CartaoNegociacao
+                              key={n.id}
+                              neg={n}
+                              etapa={etapa}
+                              onAbrir={() => navigate(`/comercial/negociacao/${n.id}`)}
+                              onMover={() => abrirMover(n)}
+                              onOrcamento={() =>
+                                navigate(`/comercial/negociacao/${n.id}/orcamento`)
+                              }
+                            />
+                          ))}
+                        </div>
+                      )}
                     </Card>
                   )
                 })}
@@ -656,32 +814,21 @@ export default function ComercialFunil() {
                     className="bg-slate-900 border-slate-700 text-xs text-slate-200 h-9"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs text-slate-300">Tipo</Label>
-                    <Select value={fTipo} onValueChange={setFTipo}>
-                      <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-slate-200 h-9">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="preventiva">Preventiva</SelectItem>
-                        <SelectItem value="corretiva">Corretiva</SelectItem>
-                        <SelectItem value="instalacao">Instalação</SelectItem>
-                        <SelectItem value="laudo">Laudo</SelectItem>
-                        <SelectItem value="peca">Peça</SelectItem>
-                        <SelectItem value="contrato">Contrato</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs text-slate-300">Valor estimado</Label>
-                    <Input
-                      value={fValor}
-                      onChange={(e) => setFValor(e.target.value)}
-                      placeholder="0,00"
-                      className="bg-slate-900 border-slate-700 text-xs text-slate-200 h-9"
-                    />
-                  </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-slate-300">Tipo</Label>
+                  <Select value={fTipo} onValueChange={setFTipo}>
+                    <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-slate-200 h-9">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="preventiva">Preventiva</SelectItem>
+                      <SelectItem value="corretiva">Corretiva</SelectItem>
+                      <SelectItem value="instalacao">Instalação</SelectItem>
+                      <SelectItem value="laudo">Laudo</SelectItem>
+                      <SelectItem value="peca">Peça</SelectItem>
+                      <SelectItem value="contrato">Contrato</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <div className="space-y-1.5">
@@ -830,6 +977,7 @@ function CartaoNegociacao({
   const c = cor(etapa.cor)
   const diasSemContato = neg.ultima_interacao ? diasDesde(neg.ultima_interacao) : 0
   const alertaContato = diasSemContato >= (etapa.dias_alerta || 3) && neg.status === 'aberta'
+  const tipo = rotuloTipo(neg.tipo_negocio)
 
   return (
     <div
@@ -851,11 +999,6 @@ function CartaoNegociacao({
             quem ele está falando. No funil, o que identifica o negócio é o
             CLIENTE — o título pode ser "Visita técnica" em dez cards
             diferentes.
-
-            O `contato_nome` fica na segunda linha só quando existe, porque é a
-            pessoa com quem o vendedor fala; sem contato, ele não aparece.
-            Nunca escrevo "sem cliente": se o nome faltar, cai no título, que é
-            informação melhor que um aviso de ausência.
           */}
           <span className="block text-xs font-semibold text-white line-clamp-2 leading-snug">
             {neg.cliente || neg.titulo || 'sem cliente'}
@@ -872,6 +1015,17 @@ function CartaoNegociacao({
         >
           <MoreVertical className="w-3.5 h-3.5" />
         </button>
+      </div>
+
+      {/* SELO DO TIPO — calculado dos itens do orçamento, no servidor. */}
+      <div className="mt-1.5">
+        <span
+          className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] font-semibold ${tipo.cls}`}
+          title={tipo.dica}
+        >
+          <tipo.Icone className="w-2.5 h-2.5" />
+          {tipo.texto}
+        </span>
       </div>
 
       <div className="flex items-center gap-2 mt-1.5 text-[10px]">

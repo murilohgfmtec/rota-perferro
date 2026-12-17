@@ -133,11 +133,34 @@ export interface Negociacao {
   revendedor: string
   /**
    * Data em que o ORÇAMENTO foi gerado (15/12/2026).
-   *
    * Vem do orçamento da negociação, não dela própria: o cartão do funil conta
    * os dias a partir daqui. Vazio quando a negociação ainda não tem orçamento.
    */
   proposta_criada_em?: string
+  /**
+   * Tipo do negócio, calculado dos itens do orçamento (17/12/2026).
+   *
+   * O dono pediu "mostrar no card qual tipo de negociação é: só serviços,
+   * revendas ou vendas de equipamentos". Não sai de `tipo_servico` (aquele é
+   * preventiva/corretiva/laudo) e sim do que foi orçado: o `type` de cada item
+   * no catálogo. Verbo no servidor, em crm_negociacoes.js.
+   */
+  tipo_negocio?:
+    | 'servico'
+    | 'equipamento'
+    | 'revenda'
+    | 'peca'
+    | 'servico_peca'
+    | 'servico_equipamento'
+    | 'equipamento_peca'
+    | 'nao_identificado'
+    | 'sem_orcamento'
+  /** Quantos itens de cada natureza o orçamento tem. */
+  itens_servico?: number
+  itens_produto?: number
+  itens_peca?: number
+  /** Número do orçamento mais novo, para o card citar. */
+  proposta_numero?: string
   criado_por_nome: string
   created: string
   updated: string

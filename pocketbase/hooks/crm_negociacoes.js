@@ -219,6 +219,14 @@ routerAdd(
      * funil é a tela mais aberta do dia e não pode ficar lenta.
      */
     const orcamentoDaNeg = {}
+    /**
+     * Tipo de cada item de catálogo, buscado em LOTE.
+     *
+     * O `type` mora em `catalog_items` (product/part/service) e é ele que diz
+     * se o orçamento é venda de equipamento, serviço ou peça. Buscar por cartão
+     * seria uma consulta por item; aqui é uma só para o quadro inteiro.
+     */
+    const tiposCatalogo = {}
     try {
       const todosIds = []
       for (let i = 0; i < regs.length; i++) todosIds.push(regs[i].id)
@@ -238,11 +246,100 @@ routerAdd(
         const versao = Number(pr.get('versao')) || 0
         const atual = orcamentoDaNeg[negId]
         if (!atual || versao >= atual.versao) {
+          /**
+           * VALOR DO CARD = TOTAL DO ORÇAMENTO, E TIPO VEM DOS ITENS
+           * (dono, 17/12/2026).
+           *
+           * PEDIDO: "tire o campo de valor estimado, deixe os valores apenas no
+           * orçamento e o valor mostrado no card deve ser o valor total do
+           * orçamento junto com serviços, produtos e peças que foram adicionados.
+           * Também mostrar no card qual tipo de negociação que é: só serviços,
+           * revendas ou vendas de equipamentos (instalações)".
+           *
+           * O `valor` da negociação deixa de ser fonte de dinheiro — quem manda
+           * agora é o total do ORÇAMENTO MAIS NOVO (`valor_total`, que já soma
+           * todos os itens: produtos, serviços e peças). Negociação sem
+           * orçamento fica com valor zero, porque ainda não há preço em lugar
+           * nenhum. É exatamente o que o dono pediu: "valores apenas no
+           * orçamento".
+           *
+           * O TIPO também sai dos ITENS, não de `tipo_servico`: aquele campo é
+           * "preventiva/corretiva/laudo/peca", que é serviço de campo e não
+           * distingue venda de equipamento nem revenda. O que descreve o negócio
+           * é a mistura do que foi orçado:
+           *   - só `service`            -> Serviços
+           *   - só `product`            -> Venda de equipamentos
+           *   - tem parceiro/revendedor -> Revenda (é o que o dono chama de
+           *                                revenda: negócio que passa por parceiro)
+           *   - tem `part` junto        -> Serviços + peças
+           *   - mistura de serviço e produto -> Serviços + equipamentos
+           * Os itens antigos não têm `catalog_item_id`, então o tipo do catálogo
+           * não existe para eles: cai em "Não identificado", e não invento.
+           */
+          let totalOrc = Number(pr.get('valor_total')) || 0
+          let contaServ = 0
+          let contaProd = 0
+          let contaPeca = 0
+          let contaSemTipo = 0
+          const itensCrus = pr.getString('itens')
+          if (itensCrus) {
+            try {
+              const arr = JSON.parse(itensCrus)
+              if (Array.isArray(arr)) {
+                for (let k = 0; k < arr.length; k++) {
+                  const it = arr[k] || {}
+                  const catId = it.catalog_item_id || ''
+                  let tp = ''
+                  if (catId) {
+                    const achou = tiposCatalogo[catId]
+                    if (achou !== undefined) tp = achou
+                    else {
+                      // Não estava no lote: busca só este e guarda para os
+                      // próximos cartões não repetirem a consulta.
+                      try {
+                        const ci = $app.findRecordById('catalog_items', catId)
+                        tp = ci.getString('type') || ''
+                      } catch (_) {
+                        tp = ''
+                      }
+                      tiposCatalogo[catId] = tp
+                    }
+                  }
+                  if (tp === 'service') contaServ++
+                  else if (tp === 'product') contaProd++
+                  else if (tp === 'part') contaPeca++
+                  else contaSemTipo++
+                }
+              }
+            } catch (_) {}
+          }
+          // O total pode vir zerado em orçamento antigo: recalcula dos itens
+          // para o card não mostrar R$ 0,00 num negócio de R$ 26.000.
+          if (!totalOrc && itensCrus) {
+            try {
+              const arr = JSON.parse(itensCrus)
+              if (Array.isArray(arr)) {
+                for (let k = 0; k < arr.length; k++) {
+                  const it = arr[k] || {}
+                  const q = Number(it.quantidade || 1)
+                  const vu = Number(it.valor_unitario || it.valor || 0)
+                  totalOrc += q * vu
+                }
+              }
+            } catch (_) {}
+          }
+
           orcamentoDaNeg[negId] = {
             versao: versao,
             criado_em: pr.getString('criado_em'),
             contato_nome: pr.getString('contato_nome'),
             contato_telefone: pr.getString('contato_telefone'),
+            numero: pr.getString('numero'),
+            valor_total: totalOrc,
+            conta_serv: contaServ,
+            conta_prod: contaProd,
+            conta_peca: contaPeca,
+            conta_sem_tipo: contaSemTipo,
           }
         }
       }
@@ -264,7 +361,44 @@ routerAdd(
         etapa: etapas[etd] || '',
         responsavel_id: rid,
         responsavel: usuarios[rid] || '',
-        valor: r.get('valor') || 0,
+        /**
+         * VALOR DO CARD = TOTAL DO ORÇAMENTO (dono, 17/12/2026).
+         *
+         * Antes era `valor` da negociação, que agora nem existe mais no
+         * formulário. Quem manda é o total do orçamento mais novo, que já soma
+         * produtos, serviços e peças. Sem orçamento não há preço: zero.
+         */
+        valor: orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].valor_total : 0,
+        /** Qual negócio é este: serviços, venda de equipamentos ou revenda. */
+        tipo_negocio: (function () {
+          const o = orcamentoDaNeg[r.id]
+          const temParceiro = !!(
+            r.getString('revendedor_id') ||
+            (revDoOrcamento[r.id] && revDoOrcamento[r.id].id)
+          )
+          if (!o) return temParceiro ? 'revenda' : 'sem_orcamento'
+          const s = o.conta_serv
+          const p = o.conta_prod
+          const pc = o.conta_peca
+          /**
+           * REVENDA MANDA: se há parceiro no negócio, ele é revenda mesmo que
+           * o item seja serviço — é assim que o dono fala ("revendas").
+           */
+          if (temParceiro) return 'revenda'
+          if (s && p) return 'servico_equipamento'
+          if (s && pc) return 'servico_peca'
+          if (p && pc) return 'equipamento_peca'
+          if (p) return 'equipamento'
+          if (pc) return 'peca'
+          if (s) return 'servico'
+          // Itens sem catálogo (orçamento antigo): não invento o tipo.
+          return 'nao_identificado'
+        })(),
+        /** Quantos itens de cada natureza, para o card detalhar se quiser. */
+        itens_servico: orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].conta_serv : 0,
+        itens_produto: orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].conta_prod : 0,
+        itens_peca: orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].conta_peca : 0,
+        proposta_numero: orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].numero : '',
         status: r.getString('status') || 'aberta',
         tipo_servico: r.getString('tipo_servico'),
         contato_nome: r.getString('contato_nome'),
