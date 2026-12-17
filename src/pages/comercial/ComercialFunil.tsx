@@ -86,7 +86,6 @@ export default function ComercialFunil() {
   const [carregando, setCarregando] = useState(true)
   const [erro, setErro] = useState('')
   const [busca, setBusca] = useState('')
-  const [mostrarFinalizadas, setMostrarFinalizadas] = useState(false)
 
   /**
    * QUEM VÊ A ABA DE VENDAS (16/12/2026).
@@ -234,7 +233,6 @@ export default function ComercialFunil() {
   const filtradas = useMemo(() => {
     const termo = busca.trim().toLowerCase()
     return negociacoes.filter((n) => {
-      if (!mostrarFinalizadas && (n.status === 'ganha' || n.status === 'perdida')) return false
       if (!termo) return true
       return (
         (n.titulo || '').toLowerCase().includes(termo) ||
@@ -242,7 +240,7 @@ export default function ComercialFunil() {
         (n.contato_nome || '').toLowerCase().includes(termo)
       )
     })
-  }, [negociacoes, busca, mostrarFinalizadas])
+  }, [negociacoes, busca])
 
   const totalEmJogo = filtradas
     .filter((n) => n.status === 'aberta')
@@ -492,14 +490,6 @@ export default function ComercialFunil() {
                   className="bg-slate-900 border-slate-700 text-xs text-white h-8 pl-8 w-56"
                 />
               </div>
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setMostrarFinalizadas((v) => !v)}
-                className="border-slate-700 bg-slate-900 text-slate-300 text-[10px] h-8"
-              >
-                {mostrarFinalizadas ? 'Só abertas' : 'Mostrar ganhas/perdidas'}
-              </Button>
               <Button
                 size="sm"
                 onClick={() => setNovaAberta(true)}
