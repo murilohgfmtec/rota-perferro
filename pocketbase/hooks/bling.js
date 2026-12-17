@@ -2312,6 +2312,35 @@ cronAdd('bling_token_automatico', '*/20 * * * *', () => {
       }
     }
   } catch (err) {
+    /**
+     * LIBERAR A TRAVA TAMBÉM NO ERRO INESPERADO (17/12/2026).
+     *
+     * DEFEITO REAL, MEDIDO EM PRODUÇÃO: às 18:00:00.761 o cron gravou
+     * `renovando_desde` e nunca mais o liberou. Às 18:12 o registro ainda
+     * estava com a marca de 18:00 e o token com validade até 18:40 — ou seja,
+     * a renovação morreu entre pegar a trava e gravar o resultado, e o `catch`
+     * só registrava o erro no log.
+     *
+     * Consequência: com a marca presa, a próxima rodada a considera “fresca”
+     * por 2 minutos e desiste; depois passa a considerá-la velha e tenta de
+     * novo. O problema não é a marca em si (ela expira sozinha), é o que
+     * acontece enquanto ela está lá: `possoRenovarCron = false` e NADA tenta
+     * renovar. Se o erro for determinístico — e foi, porque o mesmo texto
+     * falhava — o token vence e a conta cai pedindo reautorização.
+     *
+     * Aqui a trava é liberada em QUALQUER saída de erro, e o motivo fica
+     * gravado em `ultimo_erro` em português. Sem isto, um erro de código vira
+     * uma conta desconectada em até 6 horas.
+     */
+    try {
+      const cfgLimpa = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', {
+        c: 'bling',
+      })
+      if (cfgLimpa && cfgLimpa.getString('renovando_desde')) {
+        cfgLimpa.set('renovando_desde', '')
+        $app.save(cfgLimpa)
+      }
+    } catch (_) {}
     $app.logger().error('bling: falha no job de renovação', 'erro', String(err))
   }
 })
@@ -3526,3 +3555,141 @@ routerAdd('GET', '/backend/v1/bling/pedido/{numero}', (e) => {
     detalhe_carregado: reg.getBool('detalhe_carregado'),
   })
 })
+
+/* ===========================================================================
+ * DIAGNOSTICO E FORCA DE RENOVACAO — 17/12/2026
+ * ===========================================================================
+ *
+ * POR QUE EXISTE: em 17/12/2026 o token da Perferro travou em producao. O
+ * registro ficou com `renovando_desde` de 18:00 e o token vencia 18:40, e
+ * nenhuma rotina renovava. Diagnosticar isso exigia abrir o banco e ler
+ * campos que o dono nao tem como ler.
+ *
+ * Esta rota faz duas coisas e nunca devolve token:
+ *   1) sem parametro: mostra o estado da renovacao em linguagem clara;
+ *   2) `?forcar=1`: LIMPA A TRAVA e renova agora, sem esperar o cron.
+ * =========================================================================== */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/diagnostico-token',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador ve o diagnostico do token.')
+    }
+
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
+    const clientId = $secrets.get('BLING_CLIENT_ID') || ''
+    if (!segredo || !clientId) {
+      return e.json(500, { error: 'Faltam BLING_CLIENT_SECRET ou BLING_CLIENT_ID.' })
+    }
+
+    const chaveCripto = $security.sha256(segredo).slice(0, 32)
+    const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+
+    const expira = cfg.getString('expira_em') || ''
+    const segundos = expira ? Math.round((new Date(expira).getTime() - Date.now()) / 1000) : 0
+
+    let refresh = ''
+    try {
+      const brutoR = cfg.getString('refresh_token_cifrado') || ''
+      if (brutoR) refresh = $security.decrypt(brutoR, chaveCripto)
+    } catch (_) {}
+
+    let accessToken = ''
+    try {
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) accessToken = $security.decrypt(bruto, chaveCripto)
+    } catch (_) {}
+
+    const query = e.request.url.query()
+    const forcar = query.get('forcar') === '1'
+
+    const estado = {
+      expira_em: expira,
+      minutos_restantes: Math.round(segundos / 60),
+      renovado_em: cfg.getString('renovado_em') || '',
+      renovando_desde: cfg.getString('renovando_desde') || '',
+      ultimo_erro: cfg.getString('ultimo_erro') || '',
+      tem_refresh: !!refresh,
+      tem_access: !!accessToken,
+      forcar: forcar,
+    }
+
+    if (!forcar) {
+      let veredito = 'ok'
+      if (!refresh) veredito = 'sem_refresh: reautorize pelo link /bling/autorizar'
+      else if (segundos <= 0) veredito = 'VENCIDO: o token ja morreu, renove com ?forcar=1'
+      else if (segundos < 3600 && estado.renovando_desde) {
+        veredito = 'TRAVADO: a trava esta presa e o token vence em breve'
+      } else if (segundos < 3600) veredito = 'perto_de_vencer: o cron deve renovar em breve'
+      return e.json(200, { ...estado, veredito: veredito })
+    }
+
+    // ── forcar: limpa a trava e renova agora ──
+    cfg.set('renovando_desde', '')
+    $app.save(cfg)
+
+    if (!refresh) {
+      return e.json(409, { ...estado, erro: 'Sem refresh token: e preciso REAUTORIZAR.' })
+    }
+
+    const ren = $http.send({
+      url: BASE + '/oauth/token',
+      method: 'POST',
+      headers: {
+        Authorization: 'Basic ' + btoa(clientId + ':' + segredo),
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: '1.0',
+      },
+      body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refresh),
+      timeout: 25,
+    })
+
+    if (ren.statusCode >= 200 && ren.statusCode < 300) {
+      const d = ren.json || {}
+      if (d.access_token) {
+        cfg.set('access_token_cifrado', $security.encrypt(d.access_token, chaveCripto))
+      }
+      if (d.refresh_token) {
+        cfg.set('refresh_token_cifrado', $security.encrypt(d.refresh_token, chaveCripto))
+      }
+      cfg.set('expira_em', new Date(Date.now() + (d.expires_in || 3600) * 1000).toISOString())
+      cfg.set('renovado_em', new Date().toISOString())
+      cfg.set('ultimo_erro', '')
+      cfg.set('renovando_desde', '')
+      $app.save(cfg)
+      return e.json(200, {
+        renovado: true,
+        expira_em: cfg.getString('expira_em'),
+        renovado_em: cfg.getString('renovado_em'),
+      })
+    }
+
+    let motivo = ''
+    try {
+      const corpo = ren.json || {}
+      motivo = (corpo.error && corpo.error.description) || corpo.error || ''
+    } catch (_) {}
+    cfg.set(
+      'ultimo_erro',
+      'Renovacao forcada recusada pelo Bling (' +
+        ren.statusCode +
+        '): ' +
+        (motivo || 'sem detalhe'),
+    )
+    cfg.set('renovando_desde', '')
+    $app.save(cfg)
+    return e.json(502, {
+      renovado: false,
+      status_bling: ren.statusCode,
+      motivo: String(motivo).slice(0, 300),
+      dica:
+        ren.statusCode === 400 || ren.statusCode === 401
+          ? 'O refresh token foi recusado. E preciso REAUTORIZAR o Bling.'
+          : '',
+    })
+  },
+  $apis.requireAuth(),
+)
