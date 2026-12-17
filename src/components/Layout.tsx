@@ -28,6 +28,8 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import InstallAppButton from '@/components/InstallAppButton'
 import { toast } from 'sonner'
+import SeletorEmpresa from '@/components/SeletorEmpresa'
+import { useEmpresa } from '@/contexts/EmpresaContext'
 
 export default function Layout() {
   const { user, isAdmin, isTechnician, canView, logout, modoOffline, diasOffline } = useAuth()
@@ -41,6 +43,15 @@ export default function Layout() {
   // componentes diferentes, cada um com o seu recolhimento. Compartilhar o
   // mesmo estado faria abrir num e fechar no outro sem o usuário entender.
   const [abrirComercialMobile, setAbrirComercialMobile] = useState(false)
+
+  /**
+   * EMPRESA ATIVA (dono, 17/12/2026): "escolher de quem será esse pedido ou OS".
+   *
+   * O seletor fica no cabeçalho e vale para a sessão inteira — não existe um
+   * campo de empresa em cada formulário. É isso que evita o usuário gerar um
+   * pedido no CNPJ errado por ter esquecido de trocar em alguma tela.
+   */
+  const { descricao: empresaAtiva } = useEmpresa()
 
   // If we are on public QR code page or login page, do not render layout chrome
   if (location.pathname.startsWith('/public/') || location.pathname === '/login') {
@@ -149,6 +160,23 @@ export default function Layout() {
               className="h-10 w-auto max-w-[80%] object-contain"
             />
           </div>
+
+          {/* ============================================================
+              SELETOR DE EMPRESA
+              Pedido do dono (17/12/2026): escolher de forma fácil de qual
+              CNPJ será o pedido ou a OS.
+
+              POR QUE AQUI, ACIMA DO PERFIL: é a decisão que vale para TUDO
+              que o usuário fizer na sequência. Escondido no rodapé ou dentro
+              de uma tela de configuração, ele usaria a empresa que ficou de
+              ontem sem perceber.
+
+              As duas GF têm o mesmo nome fantasia no cartão CNPJ
+              ("CLIMATIZADORES PERFERRO"), então o seletor mostra o CNPJ e a
+              UF junto do apelido — sem isso, "Perferro" na tela não informa
+              se é a matriz do Paraná ou a filial de Mato Grosso.
+              ============================================================ */}
+          <SeletorEmpresa variante="escuro" />
 
           {/* Current profile indicator */}
           <div className="bg-slate-900/80 border border-slate-800 rounded-xl p-2.5">
@@ -289,12 +317,21 @@ export default function Layout() {
           className="md:hidden flex items-center justify-between gap-3 px-4 pb-3 bg-[#121926] border-b border-slate-800 z-20 shrink-0"
           style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 0.75rem)' }}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <img
               src={logoPerferro}
               alt="Perferro Climatizadores"
-              className="h-8 w-auto max-w-[150px] object-contain"
+              className="h-8 w-auto max-w-[110px] object-contain shrink-0"
             />
+          </div>
+
+          {/* No celular o seletor fica no topo, entre a logo e o menu: é
+              exatamente onde o vendedor olha antes de abrir qualquer OS. Sem
+              ele aqui, quem trabalha só no telefone nunca trocaria de empresa.
+              `compacto` esconde o CNPJ porque em 390 px não cabe — o apelido
+              já carrega a UF ("GF MT (Guaranta do Norte)"). */}
+          <div className="flex-1 min-w-0 max-w-[190px]">
+            <SeletorEmpresa variante="escuro" compacto />
           </div>
 
           <Button
@@ -400,7 +437,9 @@ export default function Layout() {
 
             <InstallAppButton compact />
             <div className="pt-2 border-t border-slate-800 flex justify-between items-center">
-              <span className="text-xs text-slate-400">{user?.name}</span>
+              <span className="text-xs text-slate-400 truncate" title={empresaAtiva}>
+                {user?.name} · {empresaAtiva}
+              </span>
               <Button
                 variant="ghost"
                 size="sm"
