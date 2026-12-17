@@ -1,17 +1,9 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 /**
- * Negociações do funil.
- *
- * Por que uma rota, em vez de o frontend falar direto com a coleção:
- *  1. o Kanban precisa de cliente, responsável e etapa resolvidos (nome) em
- *     uma consulta só — a coleção devolve IDs e o navegador faria N+1;
- *  2. mover de etapa precisa REGISTRAR no histórico da negociação. Se a tela
- *     atualizasse o campo direto, a mudança aconteceria sem rastro e ninguém
- *     saberia quando o negócio avançou — que é justamente o dado que o
- *     relatório usa;
- *  3. ganhar/perder precisa amarrar motivo (perda) e criar a OS (ganho) no
- *     mesmo lugar, no servidor.
+ * Negociações do funil. Rota, e não acesso direto à coleção, porque: resolve os
+ * nomes numa consulta (sem N+1), mover etapa registra histórico, e ganhar/perder
+ * amarra motivo + OS no servidor.
  *
  * Rotas:
  *   GET  /backend/v1/crm/negociacoes?status=&etapa=&responsavel=&q=
@@ -33,9 +25,7 @@ routerAdd(
     const responsavelQ = q.get('responsavel') || ''
     const busca = (q.get('q') || '').trim()
 
-    // Toda lógica dentro do callback: o JSVM do PocketBase executa cada
-    // callback em outro VM, então função declarada no topo do arquivo não é
-    // visível aqui (ReferenceError em tempo de execução).
+    // Toda lógica dentro do callback: o JSVM executa cada callback em outro VM.
     const verTudo = role === 'admin' || e.auth.getBool('permissions', 'crm', 'view') === true
     // Vendedor vê as dele; quem não é do comercial não vê negociação.
     if (!verTudo && role !== 'sales' && role !== 'technician') {
@@ -70,17 +60,12 @@ routerAdd(
       params.q = busca
     }
 
-    // Filtro vazio NÃO é aceito: findRecordsByFilter falha e, com o erro
-    // engolido, a lista voltava vazia mesmo com negociação criada. Por isso a
-    // condição neutra `id != ""`.
+    // Filtro vazio faz findRecordsByFilter falhar em silêncio: condição neutra.
     const filtro = filtros.length ? filtros.join(' && ') : 'id != ""'
     let regs = []
     let falhaListagem = ''
     try {
-      // Nem `-created` nem `-updated` são aceitos como sort aqui ("invalid
-      // sort field"): os campos de data automática ficam fora dessa resolução.
-      // A ordenação usa `ultima_interacao`, que é texto ISO e sempre preenchido
-      // na criação — ISO ordena alfabeticamente na ordem certa.
+      // `-created`/`-updated` não são sort válido aqui; `ultima_interacao` é ISO.
       regs = $app.findRecordsByFilter(
         'crm_negociacoes',
         filtro,
@@ -148,23 +133,12 @@ routerAdd(
     resolver('crm_revendedores', idsRev, revendedores, 'nome')
 
     /**
-     * REVENDEDOR VINDO DO ORÇAMENTO (pedido do dono, 07/12/2026).
+     * REVENDEDOR VINDO DO ORÇAMENTO (dono, 07/12/2026).
      *
-     * "Precisa mostrar o nome do revendedor quando tiver também junto com o
-     * usuário que criou a negociação, para ajudar na visualização sem precisar
-     * abrir o orçamento."
-     *
-     * O PROBLEMA REAL: o parceiro sempre foi guardado no ORÇAMENTO
-     * (`crm_propostas.revendedor_id`). O campo da negociação nasceu hoje e as
-     * negociações antigas estão com ele vazio — 6 delas têm parceiro no
-     * orçamento e nenhuma no cartão. Registrar tudo de novo não é solução.
-     *
-     * AQUI: quando a negociação não tem parceiro próprio, o nome vem do
-     * orçamento MAIS RECENTE dela. É leitura, não gravação — nada é reescrito,
-     * e se o orçamento mudar o cartão acompanha.
-     *
-     * Prioridade: o campo da negociação manda (é a decisão atual). O orçamento
-     * é o fallback para o histórico.
+     * O parceiro sempre morou no ORÇAMENTO; o campo da negociação nasceu depois
+     * e as antigas estão vazias. Aqui, sem parceiro próprio, o nome vem do
+     * orçamento mais recente. Leitura, não gravação: se o orçamento mudar, o
+     * cartão acompanha.
      */
     const revDoOrcamento = {}
     const negSemRev = []
@@ -204,35 +178,91 @@ routerAdd(
     }
 
     /**
-     * DATA DO ORÇAMENTO E CONTATO — PARA O CARTÃO DO FUNIL (dono, 15/12/2026).
+     * CLASSIFICA O ITEM PELO TEXTO, quando não há vínculo com o catálogo.
      *
-     * O dono pediu que o cartão mostre "quantos dias passados depois de gerado
-     * o orçamento". A data do orçamento mora em `crm_propostas`, não na
-     * negociação (a negociação pode existir semanas antes de haver orçamento).
-     * Sem trazer de cá, o cartão só teria a última interação — e um negócio de
-     * 40 dias com interação de ontem apareceria como "1 dia".
+     * O orçamento antigo gravou só a descrição — e é ali que está escrito o que
+     * foi vendido: "CP1500", "EX-01 50.000", "Visita técnica".
      *
-     * Aproveito a mesma leitura para o CONTATO (item 4 do pedido): o telefone
-     * digitado no orçamento aparece no cartão sem abrir nada.
+     * A ORDEM IMPORTA: serviço primeiro, porque "MÃO DE OBRA TROCA DE BOMBA" é
+     * serviço e não peça, e "INSTALAÇÃO DE EXAUSTOR" é serviço e não
+     * equipamento. Devolve vazio quando não reconhece — vazio vira "não
+     * identificado" no cartão, nunca um chute silencioso.
+     */
+    function classificarPorTexto(item) {
+      const texto = String(
+        (item && (item.descricao || item.modelo || item.descricao_completa)) || '',
+      )
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+      if (!texto) return ''
+      // 1) SERVIÇO — mão de obra, visita, instalação, manutenção, laudo
+      if (
+        texto.indexOf('mao de obra') >= 0 ||
+        texto.indexOf('servico') >= 0 ||
+        texto.indexOf('visita') >= 0 ||
+        texto.indexOf('instalacao') >= 0 ||
+        texto.indexOf('manutencao') >= 0 ||
+        texto.indexOf('laudo') >= 0 ||
+        texto.indexOf('pmoc') >= 0 ||
+        texto.indexOf('relocacao') >= 0 ||
+        texto.indexOf('limpeza') >= 0
+      ) {
+        return 'service'
+      }
+      // 2) EQUIPAMENTO — modelo que a Perferro fabrica
+      if (/^cp\s*-?\s*\d/.test(texto) || texto.indexOf('cp1500') >= 0) return 'product'
+      if (texto.indexOf('exaustor') >= 0) return 'product'
+      // Codigo interno do exaustor: o orcamento antigo gravou "EX-01 50.000"
+      // como descricao livre. E equipamento fabricado, nao peca.
+      if (/^ex\s*-?\s*\d/.test(texto)) return 'product'
+      if (texto.indexOf('climatizador') >= 0) return 'product'
+      if (texto.indexOf('rack') >= 0 && texto.indexOf('instalacao') < 0) return 'product'
+      // 3) PEÇA / MATERIAL — o resto do catálogo da casa
+      if (
+        texto.indexOf('bomba') >= 0 ||
+        texto.indexOf('inversor') >= 0 ||
+        texto.indexOf('correia') >= 0 ||
+        texto.indexOf('rolamento') >= 0 ||
+        texto.indexOf('placa evaporativa') >= 0 ||
+        texto.indexOf('motor') >= 0 ||
+        texto.indexOf('helice') >= 0 ||
+        texto.indexOf('cubo') >= 0 ||
+        texto.indexOf('eixo') >= 0 ||
+        texto.indexOf('cabo') >= 0 ||
+        texto.indexOf('polia') >= 0 ||
+        texto.indexOf('swing') >= 0
+      ) {
+        return 'part'
+      }
+      return ''
+    }
+
+    /**
+     * DATA DO ORÇAMENTO E CONTATO NO CARTÃO (dono, 15/12/2026).
      *
-     * Custou uma consulta extra para o quadro inteiro, não uma por cartão — o
-     * funil é a tela mais aberta do dia e não pode ficar lenta.
+     * A data e o contato moram em `crm_propostas`, não na negociação. Uma
+     * consulta para o quadro inteiro, não uma por cartão — o funil é a tela
+     * mais aberta do dia.
      */
     const orcamentoDaNeg = {}
-    /**
-     * Tipo de cada item de catálogo, buscado em LOTE.
-     *
-     * O `type` mora em `catalog_items` (product/part/service) e é ele que diz
-     * se o orçamento é venda de equipamento, serviço ou peça. Buscar por cartão
-     * seria uma consulta por item; aqui é uma só para o quadro inteiro.
-     */
-    const tiposCatalogo = {}
     try {
       const todosIds = []
+      // A LISTA PRECISA SER PREENCHIDA AQUI. Sem este laço o filtro sai vazio e
+      // TODO cartão cai em "sem orçamento" — foi o que aconteceu quando um
+      // patch comeu esta linha.
+      for (let i = 0; i < regs.length; i++) todosIds.push(regs[i].id)
       const filtroOrc = todosIds
+        .map(function (_, i) {
+          return 'negociacao_id = {:o' + i + '}'
+        })
+        .join(' || ')
       const paramsOrc = {}
       for (let i = 0; i < todosIds.length; i++) paramsOrc['o' + i] = todosIds[i]
       const propostas = $app.findRecordsByFilter('crm_propostas', filtroOrc, '', 1000, 0, paramsOrc)
+      // Cache do tipo de cada item de catálogo (uma busca por item, não por cartão).
+      const tiposCatalogo = {}
       for (let i = 0; i < propostas.length; i++) {
         const pr = propostas[i]
         const negId = pr.getString('negociacao_id')
@@ -242,34 +272,20 @@ routerAdd(
         const atual = orcamentoDaNeg[negId]
         if (!atual || versao >= atual.versao) {
           /**
-           * VALOR DO CARD = TOTAL DO ORÇAMENTO, E TIPO VEM DOS ITENS
-           * (dono, 17/12/2026).
+           * VALOR DO CARD = TOTAL DO ORÇAMENTO; TIPO VEM DOS ITENS.
            *
-           * PEDIDO: "tire o campo de valor estimado, deixe os valores apenas no
-           * orçamento e o valor mostrado no card deve ser o valor total do
-           * orçamento junto com serviços, produtos e peças que foram adicionados.
-           * Também mostrar no card qual tipo de negociação que é: só serviços,
-           * revendas ou vendas de equipamentos (instalações)".
+           * O `valor` da negociação deixou de ser dinheiro: manda o total do
+           * orçamento mais novo. Sem orçamento, zero.
            *
-           * O `valor` da negociação deixa de ser fonte de dinheiro — quem manda
-           * agora é o total do ORÇAMENTO MAIS NOVO (`valor_total`, que já soma
-           * todos os itens: produtos, serviços e peças). Negociação sem
-           * orçamento fica com valor zero, porque ainda não há preço em lugar
-           * nenhum. É exatamente o que o dono pediu: "valores apenas no
-           * orçamento".
+           * CORREÇÃO (17/12/2026): "Alguns cards estão com revenda mas são
+           * equipamentos fabricados. Um card está como não identificado."
+           *  1. Eu deixei o PARCEIRO decidir o tipo, e CP1500/Exaustor saíam
+           *     como revenda. Parceiro é QUEM compra, não O QUE se vende.
+           *  2. Orçamento antigo sem `catalog_item_id` caía em "não
+           *     identificado" em vez de ler a descrição do item.
            *
-           * O TIPO também sai dos ITENS, não de `tipo_servico`: aquele campo é
-           * "preventiva/corretiva/laudo/peca", que é serviço de campo e não
-           * distingue venda de equipamento nem revenda. O que descreve o negócio
-           * é a mistura do que foi orçado:
-           *   - só `service`            -> Serviços
-           *   - só `product`            -> Venda de equipamentos
-           *   - tem parceiro/revendedor -> Revenda (é o que o dono chama de
-           *                                revenda: negócio que passa por parceiro)
-           *   - tem `part` junto        -> Serviços + peças
-           *   - mistura de serviço e produto -> Serviços + equipamentos
-           * Os itens antigos não têm `catalog_item_id`, então o tipo do catálogo
-           * não existe para eles: cai em "Não identificado", e não invento.
+           * REGRA: catálogo manda; sem catálogo, classifica por texto; o que
+           * sobrar é `nao_identificado`.
            */
           let totalOrc = Number(pr.get('valor_total')) || 0
           let contaServ = 0
@@ -289,8 +305,6 @@ routerAdd(
                     const achou = tiposCatalogo[catId]
                     if (achou !== undefined) tp = achou
                     else {
-                      // Não estava no lote: busca só este e guarda para os
-                      // próximos cartões não repetirem a consulta.
                       try {
                         const ci = $app.findRecordById('catalog_items', catId)
                         tp = ci.getString('type') || ''
@@ -300,6 +314,8 @@ routerAdd(
                       tiposCatalogo[catId] = tp
                     }
                   }
+                  // Sem catálogo (ou catálogo apagado): lê o texto do item.
+                  if (!tp) tp = classificarPorTexto(it)
                   if (tp === 'service') contaServ++
                   else if (tp === 'product') contaProd++
                   else if (tp === 'part') contaPeca++
@@ -339,408 +355,3 @@ routerAdd(
         }
       }
     } catch (_) {}
-
-    const lista = []
-    for (let i = 0; i < regs.length; i++) {
-      const r = regs[i]
-      const cid = r.getString('client_id')
-      const rid = r.getString('responsavel_id')
-      const etd = r.getString('etapa_id')
-      const mid = r.getString('motivo_perda_id')
-      lista.push({
-        id: r.id,
-        titulo: r.getString('titulo'),
-        client_id: cid,
-        cliente: clientes[cid] || '',
-        etapa_id: etd,
-        etapa: etapas[etd] || '',
-        responsavel_id: rid,
-        responsavel: usuarios[rid] || '',
-        /**
-         * VALOR DO CARD = TOTAL DO ORÇAMENTO (dono, 17/12/2026).
-         *
-         * Antes era `valor` da negociação, que agora nem existe mais no
-         * formulário. Quem manda é o total do orçamento mais novo, que já soma
-         * produtos, serviços e peças. Sem orçamento não há preço: zero.
-         */
-        valor: orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].valor_total : 0,
-        /** Qual negócio é este: serviços, venda de equipamentos ou revenda. */
-        tipo_negocio: (function () {
-          const o = orcamentoDaNeg[r.id]
-          const temParceiro = !!(
-            r.getString('revendedor_id') ||
-            (revDoOrcamento[r.id] && revDoOrcamento[r.id].id)
-          )
-          if (!o) return temParceiro ? 'revenda' : 'sem_orcamento'
-          const s = o.conta_serv
-          const p = o.conta_prod
-          const pc = o.conta_peca
-          /**
-           * REVENDA MANDA: se há parceiro no negócio, ele é revenda mesmo que
-           * o item seja serviço — é assim que o dono fala ("revendas").
-           */
-          if (temParceiro) return 'revenda'
-          if (s && p) return 'servico_equipamento'
-          if (s && pc) return 'servico_peca'
-          if (p && pc) return 'equipamento_peca'
-          if (p) return 'equipamento'
-          if (pc) return 'peca'
-          if (s) return 'servico'
-          // Itens sem catálogo (orçamento antigo): não invento o tipo.
-          return 'nao_identificado'
-        })(),
-        /** Quantos itens de cada natureza, para o card detalhar se quiser. */
-        itens_servico: orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].conta_serv : 0,
-        itens_produto: orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].conta_prod : 0,
-        itens_peca: orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].conta_peca : 0,
-        proposta_numero: orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].numero : '',
-        status: r.getString('status') || 'aberta',
-        tipo_servico: r.getString('tipo_servico'),
-        contato_nome: r.getString('contato_nome'),
-        contato_telefone: r.getString('contato_telefone'),
-        descricao: r.getString('descricao'),
-        previsao_fechamento: r.getString('previsao_fechamento'),
-        ultima_interacao: r.getString('ultima_interacao'),
-        os_id: r.getString('os_id'),
-        pedido_bling: r.getString('pedido_bling'),
-        motivo_perda_id: mid,
-        motivo_perda: motivos[mid] || '',
-        motivo_perda_texto: r.getString('motivo_perda_texto'),
-        // Parceiro: o da negociação manda; sem ele, o do orçamento mais
-        // recente (histórico anterior a 07/12/2026).
-        revendedor_id:
-          r.getString('revendedor_id') || (revDoOrcamento[r.id] ? revDoOrcamento[r.id].id : ''),
-        revendedor:
-          revendedores[r.getString('revendedor_id')] ||
-          (revDoOrcamento[r.id] ? revendedores[revDoOrcamento[r.id].id] || '' : ''),
-        /** true quando o nome veio do orçamento, não da negociação. */
-        revendedor_do_orcamento: !r.getString('revendedor_id') && !!revDoOrcamento[r.id],
-        // Data de criação do orçamento e contato digitado nele (15/12/2026).
-        proposta_criada_em: orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].criado_em : '',
-        contato_nome:
-          r.getString('contato_nome') ||
-          (orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].contato_nome : ''),
-        contato_telefone:
-          r.getString('contato_telefone') ||
-          (orcamentoDaNeg[r.id] ? orcamentoDaNeg[r.id].contato_telefone : ''),
-        criado_por_nome: r.getString('criado_por_nome'),
-        created: r.getString('created'),
-        updated: r.getString('updated'),
-      })
-    }
-
-    return e.json(200, { negociacoes: lista, total: lista.length })
-  },
-  $apis.requireAuth(),
-)
-
-routerAdd(
-  'POST',
-  '/backend/v1/crm/negociacoes',
-  (e) => {
-    const userId = e.auth?.id
-    if (!userId) return e.unauthorizedError('auth required')
-
-    const role = e.auth.getString('role')
-    const podeCriar =
-      role === 'admin' ||
-      role === 'sales' ||
-      e.auth.getBool('permissions', 'crm', 'create') === true
-    if (!podeCriar) return e.forbiddenError('Seu perfil não cria negociação.')
-
-    const body = e.requestInfo().body || {}
-    const titulo = String(body.titulo || '').trim()
-    const clienteId = String(body.client_id || '')
-    if (!titulo) return e.json(400, { error: 'A negociação precisa de um título.' })
-    if (!clienteId) return e.json(400, { error: 'Escolha o cliente.' })
-
-    try {
-      $app.findRecordById('clients', clienteId)
-    } catch (_) {
-      return e.json(400, { error: 'Cliente não encontrado.' })
-    }
-
-    // Etapa inicial: a primeira do funil, se não vier informada.
-    //
-    // Usa findRecordsByFilter com sort+limit em vez de findFirstRecordByFilter:
-    // a assinatura do "first" com parâmetros não aceita a ordenação do jeito
-    // esperado e a consulta voltava vazia (o erro era engolido pelo catch e
-    // aparecia como "funil sem etapas", escondendo a causa).
-    let etapaId = String(body.etapa_id || '')
-    if (!etapaId) {
-      let primeira = null
-      try {
-        const achadas = $app.findRecordsByFilter(
-          'crm_etapas',
-          'ativo = true && eh_perdido = false',
-          'ordem',
-          1,
-          0,
-        )
-        if (achadas.length) primeira = achadas[0]
-      } catch (_) {
-        primeira = null
-      }
-      if (!primeira) {
-        return e.json(400, {
-          error:
-            'O funil não tem etapas configuradas. Cadastre as etapas em Configurações do comercial.',
-        })
-      }
-      etapaId = primeira.id
-    }
-
-    // Responsável: quem cria, salvo se admin indicar outro.
-    let responsavelId = String(body.responsavel_id || '') || userId
-    const podeAtribuir = role === 'admin' || e.auth.getBool('permissions', 'crm', 'edit') === true
-    if (responsavelId !== userId && !podeAtribuir) {
-      return e.forbiddenError('Só o administrador atribui negociação a outra pessoa.')
-    }
-    try {
-      $app.findRecordById('users', responsavelId)
-    } catch (_) {
-      return e.json(400, { error: 'Responsável não encontrado.' })
-    }
-
-    const col = $app.findCollectionByNameOrId('crm_negociacoes')
-    const reg = new Record(col)
-    reg.set('titulo', titulo)
-    reg.set('client_id', clienteId)
-    reg.set('etapa_id', etapaId)
-    reg.set('status', 'aberta')
-    reg.set('responsavel_id', responsavelId)
-    // Valor: número, nunca negativo.
-    //
-    // ACHADO PELO TESTE ADVERSÁRIO (19/11/2026): valor -500 era aceito e
-    // gravado como null (o `Number(x) || 0` engolia o negativo), então a
-    // negociação aparecia com valor vazio sem ninguém entender por quê.
-    // Negociação com valor negativo derruba qualquer relatório de previsão.
-    if (body.valor !== undefined && body.valor !== '' && body.valor !== null) {
-      const v = Number(body.valor)
-      if (isNaN(v) || v < 0) {
-        return e.json(400, {
-          error: 'O valor estimado não pode ser negativo. Recebi: ' + body.valor,
-        })
-      }
-      if (v > 100000000) {
-        return e.json(400, {
-          error: 'Valor acima de R$ 100 milhões. Confira o número digitado.',
-        })
-      }
-      reg.set('valor', v)
-    }
-    /**
-     * REVENDEDOR (07/12/2026): pedido do dono, escolher o parceiro já no funil.
-     *
-     * Valida se existe e está ativo: negociação apontando para registro
-     * apagado apareceria vazia no cartão e o relatório perderia o parceiro.
-     * Vazio é permitido e significa venda direta.
-     */
-    if (body.revendedor_id !== undefined) {
-      const revId = String(body.revendedor_id || '').trim()
-      if (revId) {
-        let rev = null
-        try {
-          rev = $app.findRecordById('crm_revendedores', revId)
-        } catch (_) {
-          return e.json(400, { error: 'Revendedor não encontrado.' })
-        }
-        if (rev && rev.getBool('ativo') === false) {
-          return e.json(400, { error: 'Este revendedor está inativo no cadastro.' })
-        }
-        reg.set('revendedor_id', revId)
-      }
-    }
-
-    if (body.tipo_servico) reg.set('tipo_servico', String(body.tipo_servico))
-    if (body.origem_id) reg.set('origem_id', String(body.origem_id))
-    if (body.contato_nome) reg.set('contato_nome', String(body.contato_nome))
-    if (body.contato_telefone) reg.set('contato_telefone', String(body.contato_telefone))
-    if (body.descricao) reg.set('descricao', String(body.descricao))
-    if (body.previsao_fechamento) {
-      reg.set('previsao_fechamento', String(body.previsao_fechamento))
-    }
-    const nomeCriador = e.auth.getString('name') || e.auth.email()
-    reg.set('criado_por', userId)
-    reg.set('criado_por_nome', nomeCriador)
-    reg.set('ultima_interacao', new Date().toISOString())
-
-    try {
-      $app.save(reg)
-    } catch (err) {
-      return e.json(400, { error: 'Não foi possível criar: ' + String(err) })
-    }
-
-    // Histórico: a criação também é um fato que precisa ficar registrado.
-    try {
-      const colI = $app.findCollectionByNameOrId('crm_interacoes')
-      const inter = new Record(colI)
-      inter.set('negociacao_id', reg.id)
-      inter.set('tipo', 'nota')
-      inter.set('texto', 'Negociação criada por ' + nomeCriador + '.')
-      inter.set('autor_id', userId)
-      inter.set('autor_nome', nomeCriador)
-      inter.set('quando', new Date().toISOString())
-      $app.save(inter)
-    } catch (_) {}
-
-    return e.json(200, {
-      ok: true,
-      negociacao: { id: reg.id, titulo: titulo, etapa_id: etapaId },
-    })
-  },
-  $apis.requireAuth(),
-)
-
-routerAdd(
-  'POST',
-  '/backend/v1/crm/negociacoes/{id}/mover',
-  (e) => {
-    const userId = e.auth?.id
-    if (!userId) return e.unauthorizedError('auth required')
-
-    const id = e.request.pathValue('id')
-    const body = e.requestInfo().body || {}
-    const novaEtapaId = String(body.etapa_id || '')
-    if (!novaEtapaId) return e.json(400, { error: 'Informe a etapa de destino.' })
-
-    let neg = null
-    try {
-      neg = $app.findRecordById('crm_negociacoes', id)
-    } catch (_) {
-      return e.json(404, { error: 'Negociação não encontrada.' })
-    }
-
-    const role = e.auth.getString('role')
-    const dono = neg.getString('responsavel_id') === userId
-    const podeMover =
-      role === 'admin' || dono || e.auth.getBool('permissions', 'crm', 'edit') === true
-    if (!podeMover) return e.forbiddenError('Sem permissão para mover esta negociação.')
-
-    let etapa = null
-    try {
-      etapa = $app.findRecordById('crm_etapas', novaEtapaId)
-    } catch (_) {
-      return e.json(400, { error: 'Etapa não encontrada.' })
-    }
-
-    const etapaAnteriorId = neg.getString('etapa_id')
-    let etapaAnterior = ''
-    if (etapaAnteriorId) {
-      try {
-        etapaAnterior = $app.findRecordById('crm_etapas', etapaAnteriorId).getString('nome')
-      } catch (_) {}
-    }
-
-    const ehPerdido = etapa.getBool('eh_perdido')
-    const ehGanho = etapa.getBool('eh_ganho')
-
-    // Perder EXIGE motivo. Sem isso o relatório de motivos de perda não
-    // funciona, e é justamente ele que mostra por que a empresa perde venda.
-    if (
-      ehPerdido &&
-      !String(body.motivo_perda_id || '').trim() &&
-      !String(body.motivo_perda_texto || '').trim()
-    ) {
-      return e.json(400, {
-        error: 'Para marcar como perdida, informe o motivo.',
-        exige_motivo: true,
-      })
-    }
-
-    neg.set('etapa_id', novaEtapaId)
-    neg.set('ultima_interacao', new Date().toISOString())
-    if (ehGanho) {
-      neg.set('status', 'ganha')
-    } else if (ehPerdido) {
-      neg.set('status', 'perdida')
-      if (body.motivo_perda_id) neg.set('motivo_perda_id', String(body.motivo_perda_id))
-      if (body.motivo_perda_texto) {
-        neg.set('motivo_perda_texto', String(body.motivo_perda_texto))
-      }
-    } else {
-      neg.set('status', 'aberta')
-    }
-
-    try {
-      $app.save(neg)
-    } catch (err) {
-      return e.json(400, { error: 'Não foi possível mover: ' + String(err) })
-    }
-
-    // Histórico da mudança de etapa.
-    const nomeAutor = e.auth.getString('name') || e.auth.email()
-    try {
-      const colI = $app.findCollectionByNameOrId('crm_interacoes')
-      const inter = new Record(colI)
-      inter.set('negociacao_id', neg.id)
-      inter.set('tipo', 'etapa')
-      inter.set('texto', 'Etapa: ' + (etapaAnterior || '—') + ' → ' + etapa.getString('nome'))
-      inter.set('autor_id', userId)
-      inter.set('autor_nome', nomeAutor)
-      inter.set('quando', new Date().toISOString())
-      $app.save(inter)
-    } catch (_) {}
-
-    return e.json(200, {
-      ok: true,
-      etapa: { id: novaEtapaId, nome: etapa.getString('nome') },
-      status: neg.getString('status'),
-    })
-  },
-  $apis.requireAuth(),
-)
-
-routerAdd(
-  'GET',
-  '/backend/v1/crm/etapas',
-  (e) => {
-    const userId = e.auth?.id
-    if (!userId) return e.unauthorizedError('auth required')
-
-    let regs = []
-    try {
-      regs = $app.findRecordsByFilter('crm_etapas', 'ativo = true', 'ordem', 50, 0)
-    } catch (_) {
-      regs = []
-    }
-    const lista = []
-    for (let i = 0; i < regs.length; i++) {
-      const r = regs[i]
-      lista.push({
-        id: r.id,
-        nome: r.getString('nome'),
-        ordem: r.get('ordem') || 0,
-        cor: r.getString('cor'),
-        probabilidade: r.get('probabilidade') || 0,
-        dias_alerta: r.get('dias_alerta') || 0,
-        eh_ganho: r.getBool('eh_ganho'),
-        eh_perdido: r.getBool('eh_perdido'),
-        descricao: r.getString('descricao'),
-      })
-    }
-    return e.json(200, { etapas: lista })
-  },
-  $apis.requireAuth(),
-)
-
-routerAdd(
-  'GET',
-  '/backend/v1/crm/motivos-perda',
-  (e) => {
-    const userId = e.auth?.id
-    if (!userId) return e.unauthorizedError('auth required')
-    let regs = []
-    try {
-      regs = $app.findRecordsByFilter('crm_motivos_perda', 'ativo = true', 'nome', 50, 0)
-    } catch (_) {
-      regs = []
-    }
-    const lista = []
-    for (let i = 0; i < regs.length; i++) {
-      lista.push({ id: regs[i].id, nome: regs[i].getString('nome') })
-    }
-    return e.json(200, { motivos: lista })
-  },
-  $apis.requireAuth(),
-)

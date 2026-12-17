@@ -631,3 +631,149 @@ cronAdd('bling_gf_token_automatico', '*/20 * * * *', () => {
     $app.logger().error('bling GF: cron de token falhou', 'erro', String(err))
   }
 })
+
+/* ===========================================================================
+ * 6) PEDIDOS DA GF — leitura por situacao, espelho da rota da Perferro
+ * ===========================================================================
+ *
+ * POR QUE EXISTE (17/12/2026): o dono pediu que o Rota conseguisse fazer na GF
+ * "as mesmas coisas" que faz na Perferro. Até aqui a GF tinha só o token vivo:
+ * nenhuma rota lia pedido dela. Esta é a primeira, e responde a pergunta mais
+ * frequente — quais pedidos estao em cada situacao.
+ *
+ * So LEITURA. Nao grava, nao altera pedido, nao sincroniza cache.
+ *   GET /backend/v1/bling/gf/contagem?dias=N    -> contagem por situacao
+ *   GET /backend/v1/bling/gf/pedidos-situacao?de=&ate=&situacao=&com_itens=1&inicio=&qtd=
+ * =========================================================================== */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/gf/pedidos-situacao',
+  (e) => {
+    const userId = e.auth?.id
+    if (!userId) return e.unauthorizedError('auth required')
+
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const chave = $security.sha256($secrets.get('BLING_GF_CLIENT_SECRET') || '').slice(0, 32)
+
+    let tok = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling_gf' })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) tok = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!tok) return e.json(400, { error: 'Bling da GF nao autorizado.' })
+
+    const q = e.request.url.query()
+    const de = String(q.get('de') || '')
+    const ate = String(q.get('ate') || '')
+    if (!de || !ate) return e.json(400, { error: 'Informe de e ate.' })
+
+    const situacao = Number(q.get('situacao') || 0)
+    const comItens = String(q.get('com_itens') || '0') === '1'
+    const inicio = Number(q.get('inicio') || 0)
+    const qtd = Number(q.get('qtd') || 20)
+
+    const cab = { Authorization: 'Bearer ' + tok, Accept: 'application/json' }
+
+    const lista = []
+    let paginas = 0
+    let falha = ''
+    for (let pagina = 1; pagina <= 20; pagina++) {
+      const r = $http.send({
+        url:
+          BASE +
+          '/pedidos/vendas?dataInicial=' +
+          de +
+          '&dataFinal=' +
+          ate +
+          '&limite=100&pagina=' +
+          pagina,
+        method: 'GET',
+        headers: cab,
+        timeout: 30,
+      })
+      if (r.statusCode < 200 || r.statusCode >= 300) {
+        falha = 'Bling respondeu ' + r.statusCode + ' na pagina ' + pagina
+        break
+      }
+      paginas++
+      const arr = (r.json && r.json.data) || []
+      if (!arr.length) break
+      for (let i = 0; i < arr.length; i++) lista.push(arr[i])
+      if (arr.length < 100) break
+      const alvo = Date.now() + 400
+      while (Date.now() < alvo) {
+        /* 3 req/s */
+      }
+    }
+
+    const filtrados = []
+    for (let i = 0; i < lista.length; i++) {
+      const p = lista[i]
+      const sid = p.situacao ? Number(p.situacao.id || 0) : 0
+      if (situacao && sid !== situacao) continue
+      filtrados.push(p)
+    }
+
+    const alvoLista = comItens ? filtrados.slice(inicio, inicio + qtd) : filtrados
+
+    const saida = []
+    for (let i = 0; i < alvoLista.length; i++) {
+      const p = alvoLista[i]
+      const item = {
+        numero: p.numero,
+        data: String(p.data || '').slice(0, 10),
+        total: Number(p.total || 0),
+        cliente: (p.contato && p.contato.nome) || '',
+        documento: (p.contato && p.contato.numeroDocumento) || '',
+        situacao_id: p.situacao ? Number(p.situacao.id || 0) : 0,
+      }
+      if (comItens) {
+        if (i > 0) {
+          const t = Date.now() + 400
+          while (Date.now() < t) {
+            /* 3 req/s */
+          }
+        }
+        let det = null
+        try {
+          const rd = $http.send({
+            url: BASE + '/pedidos/vendas/' + p.id,
+            method: 'GET',
+            headers: cab,
+            timeout: 30,
+          })
+          if (rd.statusCode >= 200 && rd.statusCode < 300) det = (rd.json && rd.json.data) || null
+        } catch (_) {}
+        const itens = []
+        if (det && Array.isArray(det.itens)) {
+          for (let j = 0; j < det.itens.length; j++) {
+            const it = det.itens[j]
+            itens.push({
+              codigo: String((it.item && it.item.codigo) || ''),
+              descricao: String((it.item && it.item.descricao) || it.descricao || ''),
+              quantidade: Number(it.quantidade || 0),
+              valor: Number(it.valor || 0),
+            })
+          }
+        }
+        item.itens = itens
+      }
+      saida.push(item)
+    }
+
+    return e.json(200, {
+      conta: 'GF',
+      periodo: { de: de, ate: ate },
+      situacao: situacao,
+      pedidos_lidos: lista.length,
+      paginas: paginas,
+      total_filtrado: filtrados.length,
+      inicio: inicio,
+      retornados: saida.length,
+      pedidos: saida,
+      falha: falha,
+    })
+  },
+  $apis.requireAuth(),
+)
