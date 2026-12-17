@@ -2492,186 +2492,49 @@ routerAdd('POST', '/backend/v1/bling/sincronizar', (e) => {
     }
   }
 
-  // JANELA DE 60 MIN — corrigido em 09/12/2026 (mesmo motivo do cron).
-  // Com 10 minutos, a sincronização quase sempre encontrava o token "ainda
-  // válido" e saía sem renovar; o token morria e ninguém renovava.
-  const JANELA_SYNC_MS = 60 * 60 * 1000
-  const expiraAtual = cfgToken.getString('expira_em') || ''
-  const vencendo = expiraAtual
-    ? Date.now() > new Date(expiraAtual).getTime() - JANELA_SYNC_MS
-    : false
-
   /**
-   * TENTAR RENOVAR ANTES DE USAR — mesmo que a data diga que ainda vale.
+   * A SINCRONIZAÇÃO NÃO RENOVA MAIS — decisão do dono, 17/12/2026.
    *
-   * BUG (26/11/2026): a renovação só acontecia quando a DATA de expiração
-   * passava. Quando o Bling REVOGA os tokens — é o que ele faz quando os
-   * escopos do aplicativo mudam ("os escopos do aplicativo foram alterados...
-   * todos os tokens de acesso serão revogados") — a data continua no futuro e
-   * a renovação nunca era tentada. Resultado: toda chamada devolvia 401 e o
-   * sistema parecia configurado.
-   *
-   * Agora, se houver `refresh_token`, a renovação é tentada sempre: custa uma
-   * requisição por sincronização e evita o beco sem saída. Se o refresh também
-   * tiver sido revogado (caso do Bling), aí só reautorizando.
-   *
-   * `vencendo` continua existindo para o caso de NÃO haver refresh: usa o
-   * token atual até a hora do vencimento.
-   */
-  const temRefresh = (() => {
-    try {
-      return !!cfgToken.getString('refresh_token_cifrado')
-    } catch (_) {
-      return false
-    }
-  })()
-
-  /**
    * ════════════════════════════════════════════════════════════════════════
-   * TRAVA CONTRA RENOVAÇÃO SIMULTÂNEA — causa do "preciso reautorizar todo dia"
+   * PROBLEMA: TRÊS ROTINAS RENOVAVAM, E O REFRESH DO BLING É DE USO ÚNICO.
    * ════════════════════════════════════════════════════════════════════════
    *
-   * O QUE ACONTECIA (relato do dono, 02/12/2026: "não posso ficar entrando todo
-   * dia para atualizar o token"):
+   * O refresh token do Bling ROTACIONA: cada uso devolve um novo e mata o
+   * anterior. Quem renovar primeiro leva; quem tentar com o antigo recebe
+   * "Invalid refresh token" e a conta inteira cai, dependendo de autorização
+   * manual do dono.
    *
-   * O Bling usa refresh token que ROTACIONA — cada uso devolve um novo e o
-   * anterior morre na hora. E havia TRÊS rotinas que renovavam sem combinar
-   * entre si:
-   *   1) o cron `bling_pedidos_sync`, a cada 15 minutos;
-   *   2) o cron `bling_token_automatico`, 9h e 21h;
-   *   3) `POST /bing/sincronizar`, chamado pela tela e pelo assistente.
+   * Até hoje renovavam:
+   *   1) o cron `bling_token_automatico`, a cada 20 min (janela de 60 min);
+   *   2) este `/sincronizar`, chamado pela TELA e pelo assistente;
+   *   3) o resgate de 401 mais abaixo neste mesmo bloco.
    *
-   * Como cada uma lia o refresh do banco ANTES de renovar, duas delas podiam
-   * pegar o MESMO refresh token. A primeira girava e gravava o novo; a segunda
-   * usava o antigo — já morto — e o Bling respondia "Invalid refresh token".
-   * Pior: a resposta de erro NÃO devolve refresh novo, então o banco ficava
-   * com o token que já tinha sido consumido. O sistema só voltava com
-   * autorização manual. Todo dia. Isso é corrida, não expiração.
+   * A (2) é a pior: não tem hora marcada. Numa manhã de movimento o vendedor
+   * abre a tela dez vezes e cada abertura disputa o refresh com o cron. Em
+   * 17/12/2026 essa corrida venceu: a Perferro ficou das 18:00 até o dono
+   * reautorizar às 19:02.
    *
-   * SOLUÇÃO — REIVINDICAÇÃO ATÔMICA ANTES DE RENOVAR:
-   * grava `renovando_desde` com a hora. Quem escrever primeiro leva a vez.
-   * A segunda rotina vê a marca fresca (menos de 2 minutos) e NÃO renova:
-   * segue com o access token novo que a primeira acabou de gravar.
-   * Marca velha (processo caiu no meio) é ignorada, para não travar para sempre.
+   * ════════════════════════════════════════════════════════════════════════
+   * REGRA NOVA: UM ÚNICO ESCRITOR DE REFRESH POR CONTA.
+   * ════════════════════════════════════════════════════════════════════════
    *
-   * POR QUE 2 MINUTOS: o `$http.send` tem timeout de 25s. Dois minutos cobrem
-   * com folga uma renovação lenta sem bloquear a próxima tentativa real.
+   * Quem renova é o CRON, e só ele. Aqui a tela apenas USA o token que o cron
+   * mantém — e ele o mantém sempre com 40 a 60 minutos de vida, porque renova
+   * a cada 20 minutos dentro de uma janela de 60.
+   *
+   * POR QUE ISSO NÃO AUMENTA A FREQUÊNCIA: o cron ACORDA a cada 20 min mas só
+   * RENOVA quando faltam menos de 60 min. Com vida de 6 h, isso dá ~5
+   * renovações por dia (uma a cada ~5 h) — não 72. Os 20 minutos são a margem
+   * de segurança: dentro da última hora o cron passa 3 vezes, e se uma falhar
+   * as outras duas socorrem.
+   *
+   * O resgate de 401 logo abaixo CONTINUA: se o token for revogado no meio do
+   * caminho, ele tenta uma renovação única antes de pedir reautorização. Não
+   * é rotina, é exceção — e roda apenas quando o Bling já recusou.
+   *
+   * Se um dia o cron parar de renovar, a rota `/bling/diagnostico-token?forcar=1`
+   * existe para socorrer à mão, e o veredito dela denuncia o problema.
    */
-  let possoRenovar = true
-  try {
-    const travado = cfgToken.getString('renovando_desde') || ''
-    if (travado) {
-      const desde = new Date(travado).getTime()
-      if (!isNaN(desde) && Date.now() - desde < 2 * 60 * 1000) {
-        possoRenovar = false
-      }
-    }
-  } catch (_) {
-    // Sem a coleção, não trava: melhor tentar renovar do que parar de funcionar.
-    possoRenovar = true
-  }
-
-  /**
-   * RENOVAR A CADA CHAMADA ERA DESPERDÍCIO COM RISCO — corrigido em 08/12/2026.
-   *
-   * Antes: `vencendo || temRefresh`. Como sempre existe refresh, a condição era
-   * sempre verdadeira e TODA sincronização consumia um refresh token. O Bling
-   * ROTACIONA o refresh a cada uso: o antigo morre na hora e o novo só existe
-   * depois que a resposta é recebida E gravada. São 96 sincronizações por dia
-   * (cron de 15 min) — 96 oportunidades diárias de o processo cair entre o
-   * Bling consumir o refresh e o banco gravar o novo, e aí o sistema fica sem
-   * saída até alguém reautorizar à mão.
-   *
-   * Agora: renova quando está perto de vencer (10 min), e o 401 abaixo força
-   * uma nova tentativa quando o Bling recusar mesmo assim. Token válido não é
-   * mais queimado por rotina.
-   */
-  if (vencendo && temRefresh && possoRenovar) {
-    /**
-     * A TRAVA É ADQUIRIDA AQUI DENTRO — corrigido em 08/12/2026.
-     *
-     * DEFEITO QUE EU MESMO INTRODUZI HOJE: a trava era adquirida SEMPRE que a
-     * sincronização rodava, lá em cima, mesmo quando não havia nada a renovar.
-     * Enquanto a condição era `vencendo || temRefresh` isso não aparecia,
-     * porque com refresh a renovação sempre acontecia e a trava era liberada
-     * logo em seguida.
-     *
-     * Ao mudar para "só renova quando está vencendo", a sincronização passou a
-     * PEGAR a trava e sair sem renovar — e sem liberar. Resultado observado no
-     * preview: `renovando_desde` ficou gravado às 14:25 com nenhuma renovação
-     * em curso, e as outras rotinas passaram a ser bloqueadas por 2 minutos a
-     * cada sincronização, para sempre. Era a cura matando o paciente.
-     *
-     * Agora a trava só é adquirida no exato momento de renovar.
-     */
-    if (possoRenovar) {
-      try {
-        cfgToken.set('renovando_desde', new Date().toISOString())
-        $app.save(cfgToken)
-      } catch (_) {}
-    }
-    let refresh = ''
-    try {
-      const brutoR = cfgToken.getString('refresh_token_cifrado') || ''
-      if (brutoR && segredoToken) refresh = $security.decrypt(brutoR, chaveCripto)
-    } catch (_) {}
-    if (!refresh) refresh = $secrets.get('BLING_REFRESH_TOKEN') || ''
-
-    const clientIdR = $secrets.get('BLING_CLIENT_ID') || ''
-    if (refresh && clientIdR && segredoToken) {
-      const credencial = btoa(clientIdR + ':' + segredoToken)
-      const ren = $http.send({
-        url: `${BASE}/oauth/token`,
-        method: 'POST',
-        headers: {
-          Authorization: 'Basic ' + credencial,
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Accept: '1.0',
-        },
-        body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refresh),
-        timeout: 25,
-      })
-      if (ren.statusCode >= 200 && ren.statusCode < 300) {
-        const d = ren.json || {}
-        accessToken = d.access_token || accessToken
-        cfgToken.set('access_token_cifrado', $security.encrypt(accessToken, chaveCripto))
-        if (d.refresh_token) {
-          cfgToken.set('refresh_token_cifrado', $security.encrypt(d.refresh_token, chaveCripto))
-        }
-        cfgToken.set(
-          'expira_em',
-          new Date(Date.now() + (d.expires_in || 3600) * 1000).toISOString(),
-        )
-        cfgToken.set('renovado_em', new Date().toISOString())
-        // LIBERA A TRAVA: a renovação terminou com sucesso.
-        cfgToken.set('renovando_desde', '')
-        $app.save(cfgToken)
-      } else {
-        // Falha de renovação precisa ser VISÍVEL. Antes ela era silenciosa:
-        // a sincronização seguia com o token velho, funcionava por um tempo e
-        // parava depois sem deixar rastro. Guardamos o motivo no registro.
-        let motivo = ''
-        try {
-          const corpo = ren.json || {}
-          motivo = (corpo.error && corpo.error.description) || corpo.error || ''
-        } catch (_) {}
-        // LIBERA A TRAVA mesmo no erro: travar impediria a próxima rotina de
-        // tentar, e aí uma falha passageira viraria parada permanente.
-        try {
-          cfgToken.set('renovando_desde', '')
-        } catch (_) {}
-        cfgToken.set(
-          'ultimo_erro',
-          'Renovação do token recusada pelo Bling (' +
-            ren.statusCode +
-            ')' +
-            (motivo ? ': ' + motivo : '') +
-            '. Reautorize o Bling.',
-        )
-        $app.save(cfgToken)
-      }
-    }
-  }
 
   if (!accessToken) {
     return e.json(400, { error: 'Bling não autorizado: falta BLING_ACCESS_TOKEN.' })
