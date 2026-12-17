@@ -64,6 +64,37 @@ onRecordAfterUpdateSuccess((e) => {
       return
     }
 
+    /**
+     * A OS APAGADA NÃO PODE VOLTAR (dono, 17/12/2026).
+     *
+     * RELATO: "tentei apagar uma OS duplicada no Rota, aparece a mensagem OS
+     * apagada mas ela continua listando".
+     *
+     * CAUSA MEDIDA NOS LOGS do servidor (17/12, 13:05:03):
+     *   13:05:03.905  — o servidor CRIA a OS zyu52jw963v4w1g (a gêmea)
+     *   13:05:03.984  — 79 ms depois, o DELETE da OS que o dono apagou
+     *
+     * A sequência não é coincidência: quando a OS é apagada, o PocketBase ESVAZIA
+     * o campo `os_id` desta negociação (a relação perde o alvo). Esse UPDATE na
+     * negociação dispara `onRecordAfterUpdateSuccess`, que recomeça o fluxo —
+     * encontra `status = 'ganha'`, encontra `os_id` VAZIO (acabou de ser
+     * esvaziado) e cria uma OS NOVA. O resultado engana: a OS apagada some de
+     * verdade, mas nasce outra idêntica na hora, e a lista continua mostrando
+     * exatamente a mesma coisa.
+     *
+     * POR QUE `fluxo_em` RESOLVE: é o carimbo que o próprio fluxo grava
+     * (`neg.set('fluxo_em', ...)`) sempre que gera OS ou OP com sucesso. Se ele
+     * já tem valor, a automação JÁ RODOU para esta venda — e rodar de novo só
+     * pode fazer mal. Sem isso, qualquer UPDATE futuro na negociação (trocar uma
+     * observação, mover etapa) recriaria a OS outra vez.
+     *
+     * O QUE NÃO SE PERDE: esta trava é só para o fluxo de GERAÇÃO. O que o
+     * vendedor faz na negociação (etapa, orçamento, tarefas) continua normal.
+     */
+    if (neg.getString('fluxo_em')) {
+      return
+    }
+
     // ---------- datas ----------
     const isoDe = function (ms) {
       const d = new Date(ms)
