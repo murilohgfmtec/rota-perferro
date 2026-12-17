@@ -3187,6 +3187,145 @@ routerAdd('GET', '/backend/v1/bling/contagem', (e) => {
   })
 })
 
+/**
+ * LEITURA DE PEDIDOS POR SITUAÇÃO — criada em 17/12/2026.
+ *
+ * POR QUE EXISTE: o cache `bling_pedidos` só guarda os 60 pedidos mais
+ * recentes (a sincronização lê a página 1), e o Bling não devolve os itens na
+ * lista. Para responder "quantos pedidos de climatizador em Acerto no ano" é
+ * preciso varrer o período inteiro E buscar o detalhe de cada pedido.
+ *
+ * Esta rota só LÊ. Não grava nada, não altera situação nem pedido.
+ *   GET /backend/v1/bling/pedidos-situacao?de=2026-01-01&ate=2026-12-17&situacao=76706
+ *   ...&com_itens=1&inicio=0&qtd=20   → detalha em lotes (o detalhe custa 1 req/pedido)
+ */
+routerAdd('GET', '/backend/v1/bling/pedidos-situacao', (e) => {
+  const userId = e.auth?.id
+  if (!userId) return e.unauthorizedError('auth required')
+
+  const BASE = 'https://api.bling.com.br/Api/v3'
+  const chave = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
+
+  let tok = ''
+  try {
+    const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    const bruto = cfg.getString('access_token_cifrado') || ''
+    if (bruto) tok = $security.decrypt(bruto, chave)
+  } catch (_) {}
+  if (!tok) return e.json(400, { error: 'Bling não autorizado.' })
+
+  const q = e.request.url.query()
+  const de = String(q.get('de') || '')
+  const ate = String(q.get('ate') || '')
+  if (!de || !ate) return e.json(400, { error: 'Informe de e ate.' })
+
+  const situacao = Number(q.get('situacao') || 0)
+  const comItens = String(q.get('com_itens') || '0') === '1'
+  const inicio = Number(q.get('inicio') || 0)
+  const qtd = Number(q.get('qtd') || 20)
+
+  const cab = { Authorization: 'Bearer ' + tok, Accept: 'application/json' }
+
+  const lista = []
+  let paginas = 0
+  let falha = ''
+  for (let pagina = 1; pagina <= 20; pagina++) {
+    const r = $http.send({
+      url:
+        BASE +
+        '/pedidos/vendas?dataInicial=' +
+        de +
+        '&dataFinal=' +
+        ate +
+        '&limite=100&pagina=' +
+        pagina,
+      method: 'GET',
+      headers: cab,
+      timeout: 30,
+    })
+    if (r.statusCode < 200 || r.statusCode >= 300) {
+      falha = 'Bling respondeu ' + r.statusCode + ' na página ' + pagina
+      break
+    }
+    paginas++
+    const arr = (r.json && r.json.data) || []
+    if (!arr.length) break
+    for (let i = 0; i < arr.length; i++) lista.push(arr[i])
+    if (arr.length < 100) break
+    const alvo = Date.now() + 400
+    while (Date.now() < alvo) {
+      /* 3 req/s */
+    }
+  }
+
+  const filtrados = []
+  for (let i = 0; i < lista.length; i++) {
+    const p = lista[i]
+    const sid = p.situacao ? Number(p.situacao.id || 0) : 0
+    if (situacao && sid !== situacao) continue
+    filtrados.push(p)
+  }
+
+  const alvoLista = comItens ? filtrados.slice(inicio, inicio + qtd) : filtrados
+
+  const saida = []
+  for (let i = 0; i < alvoLista.length; i++) {
+    const p = alvoLista[i]
+    const item = {
+      numero: p.numero,
+      data: String(p.data || '').slice(0, 10),
+      total: Number(p.total || 0),
+      cliente: (p.contato && p.contato.nome) || '',
+      documento: (p.contato && p.contato.numeroDocumento) || '',
+    }
+    if (comItens) {
+      if (i > 0) {
+        const t = Date.now() + 400
+        while (Date.now() < t) {
+          /* 3 req/s */
+        }
+      }
+      let det = null
+      try {
+        const rd = $http.send({
+          url: BASE + '/pedidos/vendas/' + p.id,
+          method: 'GET',
+          headers: cab,
+          timeout: 30,
+        })
+        if (rd.statusCode >= 200 && rd.statusCode < 300) det = (rd.json && rd.json.data) || null
+      } catch (_) {}
+      const itens = []
+      if (det && Array.isArray(det.itens)) {
+        for (let j = 0; j < det.itens.length; j++) {
+          const it = det.itens[j]
+          itens.push({
+            codigo: String((it.item && it.item.codigo) || ''),
+            descricao: String((it.item && it.item.descricao) || it.descricao || ''),
+            quantidade: Number(it.quantidade || 0),
+            valor: Number(it.valor || 0),
+            id_produto: it.item ? Number(it.item.id || 0) : 0,
+          })
+        }
+      }
+      item.itens = itens
+    }
+    saida.push(item)
+  }
+
+  return e.json(200, {
+    periodo: { de: de, ate: ate },
+    situacao: situacao,
+    pedidos_lidos: lista.length,
+    paginas: paginas,
+    total_filtrado: filtrados.length,
+    inicio: inicio,
+    retornados: saida.length,
+    pedidos: saida,
+    falha: falha,
+  })
+})
+
 routerAdd('GET', '/backend/v1/bling/pedidos', (e) => {
   const userId = e.auth?.id
   if (!userId) return e.unauthorizedError('auth required')
