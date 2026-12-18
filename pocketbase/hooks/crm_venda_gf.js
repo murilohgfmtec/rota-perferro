@@ -409,16 +409,19 @@ onRecordAfterUpdateSuccess((e) => {
 
     if (!neg.getString('os_instalacao_id') && !neg.getString('os_id')) {
       try {
+        // NÚMERO DA OS: o sequencial vem depois do ÚLTIMO hífen.
+        // BUG MEDIDO: tirar TODOS os dígitos de 'OS-2026-1210' dá 20261210; +1
+        // e a OS saía como 'OS-2026-20261213'.
         let maior = 0
         try {
           const todas = $app.findRecordsByFilter('service_orders', 'id != ""', '-id', 1000, 0)
           for (let i = 0; i < todas.length; i++) {
-            const n = parseInt(String(todas[i].getString('order_number')).replace(/\D/g, ''), 10)
-            if (!isNaN(n) && n > maior) maior = n
+            const partes = String(todas[i].getString('order_number') || '').split('-')
+            const seq = parseInt(partes[partes.length - 1], 10)
+            if (!isNaN(seq) && seq > maior) maior = seq
           }
         } catch (_) {}
         const numeroOs = 'OS-' + new Date().getUTCFullYear() + '-' + (maior + 1)
-
         const colOs = $app.findCollectionByNameOrId('service_orders')
         const os = new Record(colOs)
         os.set('order_number', numeroOs)
@@ -477,7 +480,10 @@ onRecordAfterUpdateSuccess((e) => {
         ordem.set('cliente_id', clientId)
         ordem.set('negociacao_id', neg.id)
         ordem.set('empresa_id', empresaId)
-        ordem.set('status', 'pendente')
+        // "aberta" é o valor válido da coleção (aberta/em_producao/finalizada/cancelada).
+        // "pendente" não existe e a gravação falhava em silêncio: o pedido saía certo
+        // e a OP simplesmente não nascia.
+        ordem.set('status', 'aberta')
         ordem.set('prev_inicio', somarDias(hoje, 1))
         ordem.set('prev_fim', dataOs)
         ordem.set(
