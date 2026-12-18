@@ -208,9 +208,10 @@ export const consertosService = {
    * Falha de rede devolve zero em vez de estourar: o contador é um aviso, não
    * pode derrubar o funil de vendas que está aberto.
    */
-  async avisos(): Promise<RespostaAvisos> {
+  async avisos(empresa?: string): Promise<RespostaAvisos> {
     try {
-      const res = await fetch(`${baseUrl}/backend/v1/consertos/avisos`, {
+      const qs = empresa ? `?empresa=${encodeURIComponent(empresa)}` : ''
+      const res = await fetch(`${baseUrl}/backend/v1/consertos/avisos${qs}`, {
         headers: { Authorization: pb.authStore.token },
       })
       if (!res.ok) return { papel: '', etapa: '', total: 0, itens: [] }

@@ -273,6 +273,16 @@ routerAdd(
 
     const etapaDeInteresse = ehVendedor ? 'avaliacao_finalizada' : 'em_avaliacao'
 
+    /**
+     * FILTRO POR EMPRESA NOS AVISOS (dono, 18/12/2026).
+     *
+     * A lista do funil já filtrava, mas o painel "aparelhos para avaliar" não:
+     * trabalhando na GF MT, o aviso mostrava os consertos da Perferro e das duas
+     * GF juntos. Medido no preview em 18/12 com um conserto em cada empresa: a
+     * aba mostrava 1 e o aviso mostrava 3.
+     */
+    const empresaAviso = e.request.url.query().get('empresa') || ''
+
     const vistos = {}
     try {
       const ciencias = $app.findRecordsByFilter(
@@ -296,14 +306,15 @@ routerAdd(
     } catch (_) {
       naEtapa = []
     }
-
     const novos = []
     for (let i = 0; i < naEtapa.length; i++) {
       const r = naEtapa[i]
       if (vistos[r.id]) continue
-
       // O técnico só é avisado do que é dele.
       if (ehTecnico && !ehAdmin && r.getString('tecnico_id') !== e.auth.id) continue
+
+      // FILTRO POR EMPRESA (dono, 18/12/2026).
+      if (empresaAviso && r.getString('empresa_id') !== empresaAviso) continue
 
       // Ninguém é avisado da ordem que ele mesmo criou.
       if (r.getString('criado_por') === e.auth.id) continue

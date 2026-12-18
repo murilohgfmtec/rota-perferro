@@ -100,7 +100,7 @@ export default function ConsertosFunil() {
     try {
       const [r, a] = await Promise.all([
         consertosService.lista(empresaId),
-        consertosService.avisos(),
+        consertosService.avisos(empresaId),
       ])
       setItens(r.itens || [])
       setAvisos(a.itens || [])
