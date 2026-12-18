@@ -111,7 +111,7 @@ migrate(
       const candidatos = ['_ai_agents', '_agent_agents']
       for (let i = 0; i < candidatos.length && !agente; i++) {
         try {
-          agente = $app.findFirstRecordByFilter(candidatos[i], 'slug = {:s}', {
+          agente = app.findFirstRecordByFilter(candidatos[i], 'slug = {:s}', {
             s: 'assistente-comercial',
           })
         } catch (_) {}
@@ -124,17 +124,17 @@ migrate(
     if (promptAtual) {
       // Já tem a regra? Não duplica (protege contra reaplicação).
       if (promptAtual.indexOf('VENDA PERDIDA — REGRA DO DONO') >= 0) {
-        $app.logger().info('assistente comercial: regra de venda perdida já presente')
+        app.logger().info('assistente comercial: regra de venda perdida já presente')
       } else {
         $ai.agents.define(app, {
           slug: 'assistente-comercial',
           systemPrompt: promptAtual + REGRAS,
           // tools/memory omitidos: preservam o que já existe.
         })
-        $app.logger().info('assistente comercial: regra de venda perdida acrescentada')
+        app.logger().info('assistente comercial: regra de venda perdida acrescentada')
       }
     } else {
-      $app
+      app
         .logger()
         .warn('assistente comercial: nao consegui ler o prompt atual; prompt NAO alterado')
     }
