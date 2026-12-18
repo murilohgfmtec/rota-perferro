@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-18T14:49:33.774Z",
+  "generatedAt": "2026-12-18T14:51:02.360Z",
   "collections": [
     {
       "name": "users",
@@ -720,8 +720,8 @@
       "name": "service_reports",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || service_order_id.technician_id = @request.auth.id || @request.auth.permissions.service_orders.view = true)",
-        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || service_order_id.technician_id = @request.auth.id || @request.auth.permissions.service_orders.view = true)",
+        "list": "@request.auth.id != '' && (@request.auth.role = 'admin' || technician_id = @request.auth.id || @request.auth.permissions.service_orders.view = true)",
+        "view": "@request.auth.id != '' && (@request.auth.role = 'admin' || technician_id = @request.auth.id || @request.auth.permissions.service_orders.view = true)",
         "create": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.edit = true || service_order_id.technician_id = @request.auth.id)",
         "update": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.edit = true || service_order_id.technician_id = @request.auth.id)",
         "delete": "@request.auth.id != '' && (@request.auth.role = 'admin' || @request.auth.permissions.service_orders.delete = true)"
