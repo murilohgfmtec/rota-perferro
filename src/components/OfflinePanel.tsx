@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { offlineDB } from '@/lib/offline'
 import { offlineSync } from '@/lib/offlineSync'
 import { useAuth } from '@/contexts/AuthContext'
+import { useEmpresa } from '@/contexts/EmpresaContext'
 import { CloudOff, CloudUpload, Download, Loader2, CheckCircle2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
@@ -17,10 +17,24 @@ import { toast } from 'sonner'
  * O download é manual de propósito: baixar consome dados do celular do técnico
  * e ele deve decidir a hora. A exceção é o envio das pendências, que acontece
  * sozinho assim que a rede volta.
+ *
+ * EMPRESA ATIVA (dono, 18/12/2026): "finalize com o offline".
+ *
+ * O contador do aparelho passou a ser o da EMPRESA ATIVA. Antes ele somava tudo
+ * que estava guardado, então com o seletor na GF — onde não existe OS — o painel
+ * anunciava as OS da Perferro. Número que não bate com a tela ao lado derruba a
+ * confiança no aviso inteiro, e este aviso é o que decide se o técnico pode sair
+ * sem sinal.
+ *
+ * O que está guardado de OUTRA empresa NÃO é apagado (o técnico pode trocar de
+ * volta e continua com tudo), e o painel diz quantas são, para ninguém achar que
+ * perdeu o trabalho.
  */
 export default function OfflinePanel() {
   const { user, isAdmin, isTechnician } = useAuth()
+  const { empresaId, rotulo } = useEmpresa()
   const [guardadas, setGuardadas] = useState(0)
+  const [outrasEmpresas, setOutrasEmpresas] = useState(0)
   const [pendentes, setPendentes] = useState(0)
   const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine)
   const [baixando, setBaixando] = useState(false)
@@ -28,8 +42,9 @@ export default function OfflinePanel() {
 
   const atualizarResumo = async () => {
     try {
-      const r = await offlineSync.resumo()
+      const r = await offlineSync.resumo(empresaId)
       setGuardadas(r.guardadas)
+      setOutrasEmpresas(r.deOutrasEmpresas)
       setPendentes(r.pendentes)
     } catch {
       /* IndexedDB indisponível: o app segue online */
@@ -61,8 +76,10 @@ export default function OfflinePanel() {
       window.removeEventListener('online', aoMudarRede)
       window.removeEventListener('offline', aoMudarRede)
     }
+    // Trocar de empresa recarrega o número: o que está guardado é o mesmo, mas o
+    // recorte muda.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [empresaId])
 
   const enviarPendentes = async (silencioso = false) => {
     if (enviando) return
@@ -97,7 +114,7 @@ export default function OfflinePanel() {
       const r = await offlineSync.baixarMinhasOrdens(alvo)
       await atualizarResumo()
       if (r.baixadas === 0) {
-        toast.info('Nenhuma OS pendente para baixar.')
+        toast.info(`Nenhuma OS de ${rotulo} para baixar.`)
       } else {
         toast.success(`${r.baixadas} OS guardada(s) no aparelho. Já pode trabalhar sem sinal.`)
       }
@@ -133,7 +150,7 @@ export default function OfflinePanel() {
           {!online ? (
             <span>
               <strong>Sem internet.</strong> Você pode abrir as OS já guardadas
-              {guardadas > 0 ? ` (${guardadas} no aparelho)` : ' — mas nenhuma foi baixada ainda'}.
+              {guardadas > 0 ? ` (${guardadas} de ${rotulo})` : ' — mas nenhuma foi baixada ainda'}.
             </span>
           ) : pendentes > 0 ? (
             <span>
@@ -144,14 +161,26 @@ export default function OfflinePanel() {
             <span>
               {guardadas > 0 ? (
                 <>
-                  <strong>{guardadas} OS guardada(s) no aparelho.</strong> Prontas para abrir sem
-                  sinal.
+                  <strong>
+                    {guardadas} OS de {rotulo} guardada(s) no aparelho.
+                  </strong>{' '}
+                  Prontas para abrir sem sinal.
                 </>
               ) : (
                 <>
-                  <strong>Nenhuma OS guardada.</strong> Baixe antes de sair para um local sem sinal.
+                  <strong>Nenhuma OS de {rotulo} guardada.</strong> Baixe antes de sair para um
+                  local sem sinal.
                 </>
               )}
+            </span>
+          )}
+          {/*
+            O que está guardado de outra empresa continua no aparelho — só não é
+            contado aqui. Dizer o número evita a leitura de "perdi as OS".
+          */}
+          {outrasEmpresas > 0 && (
+            <span className="block mt-0.5 text-[11px] opacity-70">
+              + {outrasEmpresas} OS de outra(s) empresa(s) também no aparelho.
             </span>
           )}
         </div>

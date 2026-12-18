@@ -1,4 +1,5 @@
 import { offlineDB } from '@/lib/offline'
+import { empresaAtivaIdSincrono } from '@/lib/empresaAtiva'
 import { serviceOrdersService } from '@/services/serviceOrders'
 import { serviceReportsService } from '@/services/serviceReports'
 import { equipmentsService } from '@/services/equipments'
@@ -332,10 +333,45 @@ export const offlineSync = {
     return resultado
   },
 
-  /** Quantas OS estão guardadas no aparelho e quantas têm envio pendente. */
-  async resumo(): Promise<{ guardadas: number; pendentes: number }> {
+  /**
+   * QUANTAS OS ESTÃO GUARDADAS NO APARELHO — recortado pela EMPRESA ATIVA.
+   *
+   * PEDIDO DO DONO (18/12/2026): "finalize com o offline", depois de pedir que
+   * toda tela mostrasse só a empresa selecionada.
+   *
+   * O download já baixava recortado (`getByTechnician` soma a cláusula da
+   * empresa), mas o que fica GUARDADO no aparelho não tem empresa no contador: o
+   * painel dizia "19 OS guardadas" mesmo com o seletor na GF, onde não há OS
+   * nenhuma. Número que não corresponde ao que a pessoa vê derruba a confiança
+   * no aviso inteiro.
+   *
+   * A cópia local guarda a OS inteira, então o `empresa_id` está disponível sem
+   * ir à rede — que é justamente o ponto: este número é lido SEM sinal.
+   */
+  async resumo(empresaId?: string): Promise<{
+    guardadas: number
+    pendentes: number
+    deOutrasEmpresas: number
+  }> {
     const ordens = await offlineDB.listarOrdens()
     const pendentes = await offlineDB.contarPendentes()
-    return { guardadas: ordens.length, pendentes }
+
+    const id = empresaId !== undefined ? empresaId : empresaAtivaIdSincrono()
+
+    // Sem empresa conhecida, conta tudo: esconder o que está no aparelho faria
+    // o técnico sair para a rua achando que baixou nada.
+    if (!id) {
+      return { guardadas: ordens.length, pendentes, deOutrasEmpresas: 0 }
+    }
+
+    let minhas = 0
+    let outras = 0
+    for (const item of ordens) {
+      const daOs = String((item.ordem as { empresa_id?: string })?.empresa_id || '')
+      if (!daOs || daOs === id) minhas += 1
+      else outras += 1
+    }
+
+    return { guardadas: minhas, pendentes, deOutrasEmpresas: outras }
   },
 }
