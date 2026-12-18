@@ -829,16 +829,18 @@ export default function ServiceDetail() {
             Finalizar. Dois botões verdes lado a lado, com funções diferentes,
             fazem o técnico apertar o errado — foi o que o dono apontou hoje.
           */}
-          {podeExecutar && (order.status === 'in_progress' || order.status === 'paused') && (
-            <Button
-              variant="outline"
-              onClick={() => navigate(`/servicos/${order.id}/executar`)}
-              className="border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white text-xs h-9"
-            >
-              <Camera className="w-4 h-4 mr-1.5 text-[#81C64D]" />
-              {report ? 'Anexar Fotos' : 'Anexar Fotos (Checklist & Itens)'}
-            </Button>
-          )}
+          {!modoOffline &&
+            podeExecutar &&
+            (order.status === 'in_progress' || order.status === 'paused') && (
+              <Button
+                variant="outline"
+                onClick={() => navigate(`/servicos/${order.id}/executar`)}
+                className="border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white text-xs h-9"
+              >
+                <Camera className="w-4 h-4 mr-1.5 text-[#81C64D]" />
+                {report ? 'Anexar Fotos' : 'Anexar Fotos (Checklist & Itens)'}
+              </Button>
+            )}
 
           {/* IMPRIMIR / PDF — só DEPOIS DE FINALIZADA.
               Pedido do dono (26/11/2026), para vendedor e técnico: "imprimir PDF
@@ -869,7 +871,7 @@ export default function ServiceDetail() {
           )}
 
           {/* Editar OS (Administrador / Permissão de OS) */}
-          {canEditOS && (
+          {!modoOffline && canEditOS && (
             <Button
               variant="outline"
               onClick={handleOpenEditModal}
@@ -993,27 +995,29 @@ export default function ServiceDetail() {
                 acompanha o andamento e lê o relatório, mas não mexe na execução.
                 A trava é de TELA; a regra de servidor continua valendo por cima. */}
             {/* INICIAR: escondido quando a OS é de um dia futuro. */}
-            {podeExecutar && (order.status === 'open' || order.status === 'delayed') && (
-              <Button
-                onClick={handleStartWithPreparation}
-                disabled={saving || finishedLocked || prepOpening}
-                className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-9 shadow-md"
-              >
-                {prepOpening ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
-                    Abrindo preparação...
-                  </>
-                ) : (
-                  <>
-                    <PlayCircle className="w-3.5 h-3.5 mr-1.5" />
-                    Iniciar
-                  </>
-                )}
-              </Button>
-            )}
+            {!modoOffline &&
+              podeExecutar &&
+              (order.status === 'open' || order.status === 'delayed') && (
+                <Button
+                  onClick={handleStartWithPreparation}
+                  disabled={saving || finishedLocked || prepOpening}
+                  className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs h-9 shadow-md"
+                >
+                  {prepOpening ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                      Abrindo preparação...
+                    </>
+                  ) : (
+                    <>
+                      <PlayCircle className="w-3.5 h-3.5 mr-1.5" />
+                      Iniciar
+                    </>
+                  )}
+                </Button>
+              )}
 
-            {podeExecutar && order.status === 'in_progress' && (
+            {!modoOffline && podeExecutar && order.status === 'in_progress' && (
               <Button
                 onClick={handlePauseResume}
                 disabled={saving || finishedLocked}
@@ -1024,7 +1028,7 @@ export default function ServiceDetail() {
               </Button>
             )}
 
-            {podeExecutar && order.status === 'paused' && (
+            {!modoOffline && podeExecutar && order.status === 'paused' && (
               <Button
                 onClick={handlePauseResume}
                 disabled={saving || finishedLocked}
