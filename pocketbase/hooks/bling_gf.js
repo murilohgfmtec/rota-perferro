@@ -973,3 +973,54 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+
+/**
+ * SONDAGEM DA LOJA/UNIDADE DE NEGÓCIO NO PEDIDO DA GF
+ * `GET /backend/v1/bling/gf/loja-sonda`
+ *
+ * A API v3 NÃO expõe `/lojas` nem `/unidades-negocio` (medido: 404 nos dois).
+ * Sem a lista, só existem os IDs que aparecem nos pedidos gravados:
+ *   - loja 204479969 / unidade 1403903  (pedidos 277 e 279)
+ *   - loja 0 / unidade 0                (todos os outros)
+ *
+ * Esta rota busca o cadastro por rotas alternativas e devolve o que responder.
+ * Só LEITURA: não grava, não cria pedido.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/gf/loja-sonda',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const chave = $security.sha256($secrets.get('BLING_GF_CLIENT_SECRET') || '').slice(0, 32)
+    let tok = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling_gf' })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) tok = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!tok) return e.json(400, { error: 'Bling da GF nao autorizado.' })
+    const cab = { Authorization: 'Bearer ' + tok, Accept: 'application/json' }
+
+    const caminhos = ['/lojas/204479969', '/unidades-negocio/1403903', '/depositos?limite=100']
+    const saida = {}
+    for (let i = 0; i < caminhos.length; i++) {
+      const c = caminhos[i]
+      try {
+        const r = $http.send({ url: BASE + c, method: 'GET', headers: cab, timeout: 25 })
+        saida[c] = {
+          status: r.statusCode,
+          corpo: r.json !== undefined ? r.json : String(r.raw || '').slice(0, 400),
+        }
+      } catch (err) {
+        saida[c] = { status: 0, erro: String(err) }
+      }
+      if (i < caminhos.length - 1) {
+        const alvo = Date.now() + 400
+        while (Date.now() < alvo) {}
+      }
+    }
+    return e.json(200, { conta: 'GF', respostas: saida })
+  },
+  $apis.requireAuth(),
+)
