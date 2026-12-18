@@ -188,6 +188,8 @@ export interface ServiceOrder {
   service_type: ServiceType
   status: ServiceOrderStatus
   client_id: string
+  /** Empresa (CNPJ) dona desta OS — 18/12/2026, usado no filtro por empresa ativa. */
+  empresa_id?: string
   equipment_id?: string
   equipment_ids?: string[]
   technician_id?: string

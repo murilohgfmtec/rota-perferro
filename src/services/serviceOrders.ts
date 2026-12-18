@@ -1,8 +1,45 @@
 // Service orders API service
 import pb from '@/lib/pocketbase/client'
+import { empresaAtivaIdSincrono } from '@/lib/empresaAtiva'
 import type { ServiceOrder } from '@/types/database'
 
 const EXPAND_FIELDS = 'client_id,equipment_id,equipment_ids,technician_id'
+
+/**
+ * FILTRO POR EMPRESA ATIVA (dono, 18/12/2026).
+ *
+ * PEDIDO: "ao selecionar a empresa (perferro, gf matri ou gf filiarl) todo o
+ * rota muda, mostrando apenas as OS, OP, negociações e vendas daquela empresa
+ * sem mostrar das outras."
+ *
+ * POR QUE AQUI, NO SERVIÇO, E NÃO EM CADA TELA:
+ * a lista de OS é lida pelo Painel, pela Lista de Serviços, pela Agenda, pelo
+ * histórico do equipamento e pelo cliente. Filtrar em cada tela significaria
+ * cinco lugares para esquecer um — e o que esquece mostra OS da empresa errada.
+ * No serviço, o recorte vale para todos de uma vez.
+ *
+ * POR QUE NÃO FILTRO A OS INDIVIDUAL (`getById`):
+ * abrir `/servicos/:id` por link direto e pelo QR do equipamento tem de
+ * continuar funcionando. Quem tem o link já tem o número da OS; esconder o
+ * documento não protege nada e quebraria o trabalho do técnico em campo.
+ *
+ * REGISTRO SEM EMPRESA: some da lista. Foi por isso que a Fase 0 classificou os
+ * órfãos ANTES de ligar este filtro — sumir dado é pior que mostrar dado na
+ * empresa errada, e a classificação foi feita com o dono.
+ */
+function clausulaEmpresa(): string {
+  const id = empresaAtivaIdSincrono()
+  if (!id) return ''
+  return `empresa_id = "${id}"`
+}
+
+/** Junta a condição da empresa com a condição própria da consulta. */
+function comEmpresa(extra?: string): string {
+  const emp = clausulaEmpresa()
+  if (!emp) return extra || ''
+  if (!extra) return emp
+  return `(${emp}) && (${extra})`
+}
 
 /**
  * NOME DO TÉCNICO RESOLVIDO À PARTE (15/12/2026).
@@ -78,23 +115,47 @@ function comTecnicoResolvido<T extends ServiceOrder>(ordem: T, mapa: Record<stri
 }
 
 export const serviceOrdersService = {
-  async getAll(): Promise<ServiceOrder[]> {
+  /**
+   * Todas as OS da empresa ativa.
+   *
+   * `empresaId` pode ser passado pela tela para forçar um recorte; sem ele vale
+   * a empresa ativa do seletor.
+   */
+  async getAll(empresaId?: string): Promise<ServiceOrder[]> {
     const mapa = await nomesDaEquipe()
+    const id = empresaId !== undefined ? empresaId : empresaAtivaIdSincrono()
+    const filtro = id ? `empresa_id = "${id}"` : ''
     const lista = await pb.collection('service_orders').getFullList<ServiceOrder>({
+      ...(filtro ? { filter: filtro } : {}),
       expand: EXPAND_FIELDS,
       sort: '-scheduled_date,-created',
     })
     return lista.map((o) => comTecnicoResolvido(o, mapa))
   },
 
-  async getById(id: string): Promise<ServiceOrder> {
+  /**
+   * OS de um técnico — dentro da empresa ativa.
+   *
+   * O filtro do técnico vem do SERVIDOR quando quem chama não é admin; aqui o
+   * recorte por empresa é somado a ele, nunca o substitui.
+   */
+  async getByTechnician(technicianId: string): Promise<ServiceOrder[]> {
     const mapa = await nomesDaEquipe()
-    const o = await pb.collection('service_orders').getOne<ServiceOrder>(id, {
+    const lista = await pb.collection('service_orders').getFullList<ServiceOrder>({
+      filter: comEmpresa(`technician_id = "${technicianId}"`),
       expand: EXPAND_FIELDS,
+      sort: '-scheduled_date',
     })
-    return comTecnicoResolvido(o, mapa)
+    return lista.map((o) => comTecnicoResolvido(o, mapa))
   },
 
+  /**
+   * Histórico do equipamento — NÃO filtra por empresa, de propósito.
+   *
+   * O QR do aparelho é lido por quem está na frente dele, muitas vezes sem
+   * sessão e sem escolher empresa. Esconder parte do histórico do mesmo
+   * aparelho daria um documento incompleto sem ninguém entender por quê.
+   */
   async getByEquipment(equipmentId: string): Promise<ServiceOrder[]> {
     const mapa = await nomesDaEquipe()
     const lista = await pb.collection('service_orders').getFullList<ServiceOrder>({
@@ -105,14 +166,12 @@ export const serviceOrdersService = {
     return lista.map((o) => comTecnicoResolvido(o, mapa))
   },
 
-  async getByTechnician(technicianId: string): Promise<ServiceOrder[]> {
+  async getById(id: string): Promise<ServiceOrder> {
     const mapa = await nomesDaEquipe()
-    const lista = await pb.collection('service_orders').getFullList<ServiceOrder>({
-      filter: `technician_id = "${technicianId}"`,
+    const o = await pb.collection('service_orders').getOne<ServiceOrder>(id, {
       expand: EXPAND_FIELDS,
-      sort: '-scheduled_date',
     })
-    return lista.map((o) => comTecnicoResolvido(o, mapa))
+    return comTecnicoResolvido(o, mapa)
   },
 
   async isOrderNumberTaken(orderNumber: string): Promise<boolean> {
