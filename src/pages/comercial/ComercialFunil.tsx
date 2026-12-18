@@ -243,7 +243,7 @@ export default function ComercialFunil() {
     let ativo = true
     const buscar = () => {
       consertosService
-        .avisos()
+        .avisos(empresaId)
         .then((r) => {
           if (!ativo) return
           setAvisosConserto(r.total || 0)
