@@ -112,6 +112,52 @@ function formatarCnpj(cnpj?: string) {
   return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`
 }
 
+/**
+ * QUAIS EMPRESAS ESTE USUÁRIO PODE USAR (dono, 18/12/2026).
+ *
+ * O dono pediu: "Todos os usuários cadastrados usam as três empresas, porém
+ * coloque nas configurações do administrador a opção dele prender um usuário em
+ * uma, duas ou nas três empresas, parecido como o seletor de permissões."
+ *
+ * AS TRÊS REGRAS, em ordem de prioridade:
+ *  1. ADMIN nunca é limitado. Nem pelo campo, nem por engano de cadastro. Um
+ *     administrador preso numa empresa não conseguiria consertar o cadastro dos
+ *     outros — e o dono ficaria trancado fora da própria configuração.
+ *  2. Lista VAZIA significa TODAS. É o estado de todo usuário que já existia, e
+ *     é o que mantém o comportamento atual até alguém decidir limitar. Se vazio
+ *     significasse "nenhuma", todo mundo perderia acesso no minuto em que a
+ *     tela passasse a respeitar o campo.
+ *  3. A lista menciona ids que não existem mais (empresa apagada): ignoro o id
+ *     órfão em vez de deixar a lista vazia. O contrário trancaria o usuário
+ *     fora do sistema por causa de um registro que sumiu.
+ *
+ * ⚠ ISTO É A TELA, NÃO A TRAVA. Quem protege de verdade é a regra do servidor
+ * (migration 0122 + as regras de coleção). Este filtro existe para o seletor
+ * não oferecer o que o usuário não pode usar — se ele divergir do servidor, o
+ * servidor ganha.
+ */
+function empresasDoUsuario(todas: Empresa[]): Empresa[] {
+  let eu: { role?: string; empresas?: string[] } | null = null
+  try {
+    eu = (pb.authStore.record as unknown as { role?: string; empresas?: string[] }) || null
+  } catch {
+    eu = null
+  }
+
+  // 1) admin (ou ainda sem papel carregado) vê todas
+  if (!eu || eu.role === 'admin' || !eu.role) return todas
+
+  const permitidas = Array.isArray(eu.empresas) ? eu.empresas.filter(Boolean) : []
+
+  // 2) sem restrição gravada = todas
+  if (permitidas.length === 0) return todas
+
+  const filtradas = todas.filter((e) => permitidas.includes(e.id))
+
+  // 3) nenhuma das permitidas existe mais: não trancar o usuário fora
+  return filtradas.length > 0 ? filtradas : todas
+}
+
 export function EmpresaProvider({ children }: { children: ReactNode }) {
   const [empresas, setEmpresas] = useState<Empresa[]>([])
   const [empresaId, setEmpresaId] = useState<string>(() => {
@@ -131,17 +177,23 @@ export function EmpresaProvider({ children }: { children: ReactNode }) {
         sort: 'ordem',
         requestKey: null,
       })
-      const ativas = lista.filter((e) => e.ativa !== false)
+      const ativas = empresasDoUsuario(lista.filter((e) => e.ativa !== false))
       setEmpresas(ativas)
-
       /**
-       * A empresa guardada só vale se ainda existir e estiver ativa. Sem esta
-       * conferência, desativar uma empresa deixaria o usuário preso nela, com
-       * a tela criando registro numa empresa desligada.
+       * A empresa guardada só vale se ainda existir E estiver na lista deste
+       * usuário. Sem a segunda condição, um usuário recém-limitado abriria o
+       * app preso numa empresa que ele não pode mais usar.
        */
       setEmpresaId((atual) => {
         if (atual && ativas.some((e) => e.id === atual)) return atual
-        return ativas.length ? ativas[0].id : ''
+        const primeira = ativas.length ? ativas[0].id : ''
+        // Corrige o localStorage para não guardar uma empresa que ele perdeu.
+        try {
+          if (primeira) localStorage.setItem(CHAVE, primeira)
+        } catch {
+          /* modo privado: a correção vale só nesta sessão */
+        }
+        return primeira
       })
     } catch {
       setEmpresas([])
@@ -160,6 +212,9 @@ export function EmpresaProvider({ children }: { children: ReactNode }) {
   }, [empresaId, empresas])
 
   const trocar = (id: string) => {
+    // Só aceita empresa da lista DESTE usuário. A trava real é do servidor;
+    // esta linha evita gravar no localStorage algo que ele não pode usar.
+    if (!empresas.some((e) => e.id === id)) return
     setEmpresaId(id)
     try {
       localStorage.setItem(CHAVE, id)

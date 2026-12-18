@@ -3,6 +3,7 @@ import type { User, UserRole, UserPermissions } from '@/types/database'
 import { usersService } from '@/services/users'
 import { useAuth } from '@/contexts/AuthContext'
 import { extractFieldErrors, translateAuthError } from '@/lib/pocketbase/errors'
+import pb from '@/lib/pocketbase/client'
 
 // Nome do campo em português — o erro precisa dizer o que corrigir, não "Cannot be blank".
 const FIELD_LABELS: Record<string, string> = {
@@ -289,8 +290,55 @@ export default function UserManagementSection() {
     defaultPermissionsForProfile('os_only'),
   )
 
+  /**
+   * EMPRESAS QUE ESTE USUÁRIO PODE USAR (dono, 18/12/2026).
+   *
+   * "Prender um usuário em uma, duas ou nas três empresas, parecido como o
+   * seletor de permissões."
+   *
+   * LISTA VAZIA = TODAS. É o estado de todo usuário que já existe, e é o que
+   * mantém o comportamento atual até alguém decidir limitar. Guardar as três
+   * marcadas seria diferente de "sem restrição" no dia em que uma quarta
+   * empresa for criada — o usuário não veria a nova sem ninguém ter pedido.
+   */
+  const [empresasPermitidas, setEmpresasPermitidas] = useState<string[]>([])
+  const [listaEmpresas, setListaEmpresas] = useState<
+    Array<{
+      id: string
+      apelido?: string
+      cnpj?: string
+      cidade?: string
+      uf?: string
+      cor?: string
+    }>
+  >([])
+
   useEffect(() => {
     loadUsers()
+  }, [])
+
+  /**
+   * As empresas do seletor vêm do SERVIDOR, não de uma lista fixa no código:
+   * empresa nova aparece aqui sozinha. Falha de rede devolve lista vazia e o
+   * bloco não é renderizado — o cadastro continua funcionando sem ele.
+   */
+  useEffect(() => {
+    let ativo = true
+    ;(async () => {
+      try {
+        const lista = await pb.collection('empresa').getFullList({
+          sort: 'ordem',
+          filter: 'ativa = true',
+          requestKey: null,
+        })
+        if (ativo) setListaEmpresas(lista as never)
+      } catch {
+        if (ativo) setListaEmpresas([])
+      }
+    })()
+    return () => {
+      ativo = false
+    }
   }, [])
 
   const loadUsers = async () => {
@@ -318,7 +366,23 @@ export default function UserManagementSection() {
     setRole('sales')
     setPersonalizado(false)
     setPermissions(defaultPermissionsForProfile('os_only'))
+    setEmpresasPermitidas([])
     setModalOpen(true)
+  }
+
+  /**
+   * Marca/desmarca uma empresa para este usuário.
+   *
+   * LISTA VAZIA = TODAS (ver o comentário do estado `empresasPermitidas`).
+   * Por isso desmarcar a última empresa NÃO deixa a lista vazia por acidente
+   * de digitação: ela volta a significar "todas", que é o padrão. O botão
+   * "Liberar todas as empresas" faz isso de forma explícita, para o
+   * administrador não descobrir o comportamento por acidente.
+   */
+  const toggleEmpresa = (id: string) => {
+    setEmpresasPermitidas((atual) =>
+      atual.includes(id) ? atual.filter((x) => x !== id) : [...atual, id],
+    )
   }
 
   const handleOpenEdit = (u: User) => {
@@ -349,6 +413,7 @@ export default function UserManagementSection() {
             : // custom e qualquer outro: o que está gravado manda
               u.permissions || defaultPermissionsForProfile('custom'),
     )
+    setEmpresasPermitidas(Array.isArray(u.empresas) ? u.empresas : [])
     setModalOpen(true)
   }
 
@@ -515,6 +580,15 @@ export default function UserManagementSection() {
         // Telefone e veículo aceitam vazio (serve para apagar o dado), então vão sempre.
         payload.phone = phone.trim()
         payload.vehicle = vehicle.trim()
+        /**
+         * EMPRESAS PERMITIDAS (18/12/2026).
+         *
+         * VAI SEMPRE, inclusive vazia: lista vazia é o que significa "todas".
+         * Se só mandasse quando houvesse itens, tirar a restrição de um
+         * usuário seria impossível — o servidor manteria a lista antiga e o
+         * administrador acharia que liberou.
+         */
+        payload.empresas = empresasPermitidas
         // A senha NÃO vai no update do registro: o PocketBase exige
         // `oldPassword` em qualquer troca de senha, e enviá-la aqui fazia o
         // salvamento inteiro falhar. A troca acontece nas rotas próprias.
@@ -549,6 +623,7 @@ export default function UserManagementSection() {
           vehicle: vehicle.trim() || undefined,
           active,
           permissions: papelFinal === 'admin' ? defaultPermissionsForProfile('admin') : permissions,
+          empresas: empresasPermitidas,
           // EMAIL VISÍVEL — é isto que faz o e-mail aparecer na lista.
           //
           // BUG (relatado pelo dono em 26/11/2026): "ao cadastrar um vendedor, o
@@ -1054,6 +1129,71 @@ export default function UserManagementSection() {
                       )
                     })}
                   </div>
+                </div>
+              )}
+
+              {/* EMPRESAS QUE ESTE USUÁRIO PODE USAR (18/12/2026) */}
+              {role !== 'admin' && listaEmpresas.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-slate-800">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs text-slate-300 font-semibold">Empresas</Label>
+                    <span className="text-[11px] text-slate-400">
+                      {empresasPermitidas.length === 0
+                        ? 'Todas'
+                        : `${empresasPermitidas.length} de ${listaEmpresas.length}`}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-400 leading-snug">
+                    Sem nenhuma marcada, o usuário usa as três. Marcar restringe o seletor de
+                    empresa dele — o administrador nunca é restringido.
+                  </p>
+
+                  <div className="space-y-1.5">
+                    {listaEmpresas.map((e) => {
+                      const marcada = empresasPermitidas.includes(e.id)
+                      return (
+                        <button
+                          key={e.id}
+                          type="button"
+                          onClick={() => toggleEmpresa(e.id)}
+                          className={`w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-left transition-colors ${
+                            marcada
+                              ? 'bg-[#81C64D]/10 border-[#81C64D]/50'
+                              : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
+                          }`}
+                          aria-pressed={marcada}
+                        >
+                          <span className="pointer-events-none min-w-0">
+                            <span className="block text-xs font-bold text-white truncate">
+                              {e.apelido || 'Empresa'}
+                            </span>
+                            <span className="block text-[10px] text-slate-400 truncate">
+                              {e.cnpj}
+                              {e.cidade ? ` · ${e.cidade}` : ''}
+                              {e.uf ? `/${e.uf}` : ''}
+                            </span>
+                          </span>
+                          <span
+                            className={`pointer-events-none shrink-0 w-4 h-4 rounded border flex items-center justify-center ${
+                              marcada ? 'bg-[#81C64D] border-[#81C64D]' : 'border-slate-600'
+                            }`}
+                          >
+                            {marcada && <Check className="w-3 h-3 text-[#111827]" />}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  {empresasPermitidas.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setEmpresasPermitidas([])}
+                      className="text-[11px] text-slate-400 hover:text-slate-200 underline"
+                    >
+                      Liberar todas as empresas
+                    </button>
+                  )}
                 </div>
               )}
 

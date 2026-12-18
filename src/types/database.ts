@@ -55,6 +55,21 @@ export interface User {
   avatar?: string
   active?: boolean
   permissions?: UserPermissions
+  /**
+   * EMPRESAS QUE ESTE USUÁRIO PODE USAR (18/12/2026).
+   *
+   * Lista de ids da coleção `empresa`. O dono pediu "prender um usuário em uma,
+   * duas ou nas três empresas, parecido com o seletor de permissões".
+   *
+   * ⚠ VAZIO SIGNIFICA TODAS, NÃO NENHUMA. É o que mantém o comportamento de
+   * hoje para todo usuário que já existe: sem restrição gravada, ele vê todas
+   * as empresas ativas. Se vazio fosse "nenhuma", todo mundo perderia acesso
+   * no dia em que a tela passasse a respeitar o campo.
+   *
+   * O ADMIN NUNCA É LIMITADO — nem por este campo. Um administrador preso numa
+   * empresa não conseguiria consertar o cadastro dos outros.
+   */
+  empresas?: string[]
   created: string
   updated: string
 }
