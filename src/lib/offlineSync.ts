@@ -1,3 +1,4 @@
+import pb from '@/lib/pocketbase/client'
 import { offlineDB } from '@/lib/offline'
 import { empresaAtivaIdSincrono } from '@/lib/empresaAtiva'
 import { serviceOrdersService } from '@/services/serviceOrders'
@@ -53,7 +54,40 @@ export const offlineSync = {
    */
   async baixarOrdem(ordemId: string): Promise<void> {
     const ordem = await serviceOrdersService.getById(ordemId)
-    const relatorio = await serviceReportsService.getByServiceOrder(ordemId)
+    /**
+     * RELATÓRIO — lido pela ROTA, não pela coleção (18/12/2026).
+     *
+     * DEFEITO MEDIDO: o técnico recebia 403 ao ler a coleção de relatórios, mesmo
+     * na OS em que é o responsável. O download então gravava a cópia SEM o `id`
+     * e SEM as fotos — e o PDF offline saía sem imagem, que é a prova do serviço.
+     *
+     * A rota `/backend/v1/os/relatorio` faz a mesma checagem de permissão do lado
+     * do servidor (admin, quem tem service_orders.view, ou o técnico da OS) e
+     * devolve o registro completo, com `photos` e `equipment_sections`.
+     *
+     * Mantenho a coleção como PRIMEIRA tentativa: para admin e vendedor ela
+     * funciona e é o caminho normal. A rota só assume quando a coleção recusa.
+     */
+    let relatorio = await serviceReportsService.getByServiceOrder(ordemId).catch(() => null)
+    if (!relatorio) {
+      try {
+        const baseUrl = import.meta.env.VITE_POCKETBASE_URL || ''
+        const resp = await fetch(
+          `${baseUrl}/backend/v1/os/relatorio?os=${encodeURIComponent(ordemId)}`,
+          {
+            headers: { Authorization: pb.authStore.token },
+          },
+        )
+        if (resp.ok) {
+          const corpo = (await resp.json()) as { relatorio?: Record<string, unknown> | null }
+          if (corpo?.relatorio) {
+            relatorio = corpo.relatorio as unknown as typeof relatorio
+          }
+        }
+      } catch {
+        /* sem a rota: segue com o que a coleção devolveu (pode ser nulo) */
+      }
+    }
 
     // Equipamentos da OS (o expand pode vir vazio em OS antiga)
     let equips: Equipment[] = []
