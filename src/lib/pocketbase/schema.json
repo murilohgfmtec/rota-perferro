@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-18T11:57:04.271Z",
+  "generatedAt": "2026-12-18T11:58:20.944Z",
   "collections": [
     {
       "name": "users",
@@ -2412,8 +2412,8 @@
       "name": "empresa",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != \"\" && ((@request.auth.role = 'admin') || (@request.auth.empresas:len = 0) || (@request.auth.empresas = null) || (id ?= @request.auth.empresas))",
-        "view": "@request.auth.id != \"\" && ((@request.auth.role = 'admin') || (@request.auth.empresas:len = 0) || (@request.auth.empresas = null) || (id ?= @request.auth.empresas))",
+        "list": "@request.auth.id != \"\"",
+        "view": "@request.auth.id != \"\"",
         "create": "@request.auth.role = \"admin\"",
         "update": "@request.auth.role = \"admin\"",
         "delete": "@request.auth.role = \"admin\""

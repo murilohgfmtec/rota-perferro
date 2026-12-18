@@ -19,18 +19,27 @@ import pb from '@/lib/pocketbase/client'
  *   - qualquer tela pergunta "qual e a ativa?" e obtem a mesma resposta;
  *   - fica impossivel criar um registro novo sem empresa, porque o valor
  *     sempre existe.
+ *
  * ---------------------------------------------------------------------------
+ * A LISTA VEM DA ROTA, NÃO DA COLEÇÃO (18/12/2026)
  *
- * POR QUE O PADRAO E A PRIMEIRA DA LISTA (Perferro), e nao vazio:
- * o dono decidiu "deixar tudo na perferro" e a Perferro e a operacao principal.
- * Comecar vazio obrigaria a escolher em toda abertura de tela — e quando o
- * usuario esta com pressa ele escolhe a primeira da lista de qualquer jeito.
- * Melhor comecar no certo e trocar quando for o caso.
+ * O dono pediu: "prender um usuário em uma, duas ou nas três empresas, parecido
+ * com o seletor de permissões".
  *
- * POR QUE FICA NO localStorage: muda de tela e nao pode voltar para a Perferro
- * no meio do atendimento. Mas guardo o ID, e confiro contra a lista que veio do
- * servidor: se a empresa guardada nao existir mais (ou estiver desativada), cai
- * para a primeira em vez de abrir a tela com uma empresa fantasma.
+ * Eu tentei primeiro aplicar essa restrição na REGRA DA COLEÇÃO `empresa`. Não
+ * funcionou, e o defeito foi medido: a coleção passou a responder **400** para
+ * técnico e vendedor — o que derrubaria o seletor de todo mundo que não é
+ * admin. Duas sintaxes falharam (`empresas = ""` e `empresas:len = 0`), e a
+ * migration 0125 desfez aquilo.
+ *
+ * O caminho que funciona: `GET /backend/v1/empresa/minhas` devolve exatamente
+ * as empresas que ESTA pessoa pode operar. A regra mora no servidor (não é
+ * filtro de tela), e a coleção `empresa` segue legível porque guarda o dado
+ * fiscal da emitente — que o orçamento precisa para qualquer empresa que
+ * apareça no documento.
+ *
+ * FALLBACK: se a rota falhar (versão antiga, rede), cai para a coleção e filtra
+ * pelo campo `empresas` do usuário logado. Nunca fica sem lista.
  */
 
 export type Empresa = {
@@ -58,6 +67,8 @@ type Contexto = {
   /** "Perferro · 22.159.872/0001-30" — é o que o usuário precisa ver para não confundir. */
   descricao: string
   carregando: boolean
+  /** true quando o administrador prendeu este usuário em 1 ou 2 empresas. */
+  restrito: boolean
   trocar: (id: string) => void
   recarregar: () => Promise<void>
 }
@@ -112,54 +123,38 @@ function formatarCnpj(cnpj?: string) {
   return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`
 }
 
+const baseUrl = import.meta.env.VITE_POCKETBASE_URL || ''
+
 /**
- * QUAIS EMPRESAS ESTE USUÁRIO PODE USAR (dono, 18/12/2026).
+ * FALLBACK pelo campo do próprio usuário — usado só se a rota não responder.
  *
- * O dono pediu: "Todos os usuários cadastrados usam as três empresas, porém
- * coloque nas configurações do administrador a opção dele prender um usuário em
- * uma, duas ou nas três empresas, parecido como o seletor de permissões."
- *
- * AS TRÊS REGRAS, em ordem de prioridade:
- *  1. ADMIN nunca é limitado. Nem pelo campo, nem por engano de cadastro. Um
- *     administrador preso numa empresa não conseguiria consertar o cadastro dos
- *     outros — e o dono ficaria trancado fora da própria configuração.
- *  2. Lista VAZIA significa TODAS. É o estado de todo usuário que já existia, e
- *     é o que mantém o comportamento atual até alguém decidir limitar. Se vazio
- *     significasse "nenhuma", todo mundo perderia acesso no minuto em que a
- *     tela passasse a respeitar o campo.
- *  3. A lista menciona ids que não existem mais (empresa apagada): ignoro o id
- *     órfão em vez de deixar a lista vazia. O contrário trancaria o usuário
- *     fora do sistema por causa de um registro que sumiu.
- *
- * ⚠ ISTO É A TELA, NÃO A TRAVA. Quem protege de verdade é a regra do servidor
- * (migration 0122 + as regras de coleção). Este filtro existe para o seletor
- * não oferecer o que o usuário não pode usar — se ele divergir do servidor, o
- * servidor ganha.
+ * AS TRÊS REGRAS, em ordem de prioridade (as mesmas do servidor):
+ *  1. ADMIN nunca é limitado. Um administrador preso numa empresa não
+ *     conseguiria consertar o cadastro dos outros.
+ *  2. Lista VAZIA significa TODAS. É o estado de todo usuário que já existia;
+ *     se vazio fosse "nenhuma", todos perderiam acesso de uma vez.
+ *  3. Id órfão (empresa apagada) não tranca: ignoro o id em vez de deixar a
+ *     lista vazia e o usuário sem empresa nenhuma.
  */
-function empresasDoUsuario(todas: Empresa[]): Empresa[] {
+function filtrarPeloUsuario(todas: Empresa[]): Empresa[] {
   let eu: { role?: string; empresas?: string[] } | null = null
   try {
     eu = (pb.authStore.record as unknown as { role?: string; empresas?: string[] }) || null
   } catch {
     eu = null
   }
-
-  // 1) admin (ou ainda sem papel carregado) vê todas
   if (!eu || eu.role === 'admin' || !eu.role) return todas
 
   const permitidas = Array.isArray(eu.empresas) ? eu.empresas.filter(Boolean) : []
-
-  // 2) sem restrição gravada = todas
   if (permitidas.length === 0) return todas
 
   const filtradas = todas.filter((e) => permitidas.includes(e.id))
-
-  // 3) nenhuma das permitidas existe mais: não trancar o usuário fora
   return filtradas.length > 0 ? filtradas : todas
 }
 
 export function EmpresaProvider({ children }: { children: ReactNode }) {
   const [empresas, setEmpresas] = useState<Empresa[]>([])
+  const [restrito, setRestrito] = useState(false)
   const [empresaId, setEmpresaId] = useState<string>(() => {
     try {
       return localStorage.getItem(CHAVE) || ''
@@ -170,36 +165,60 @@ export function EmpresaProvider({ children }: { children: ReactNode }) {
   const [carregando, setCarregando] = useState(true)
 
   const carregar = async () => {
+    let lista: Empresa[] = []
+    let ehRestrito = false
+
+    // 1) caminho normal: a rota que sabe a regra
     try {
-      // `sort=ordem` deixa a Perferro em primeiro: é a operação principal e a
-      // que o usuário espera ver selecionada.
-      const lista = await pb.collection('empresa').getFullList<Empresa>({
-        sort: 'ordem',
-        requestKey: null,
+      const res = await fetch(`${baseUrl}/backend/v1/empresa/minhas`, {
+        headers: { Authorization: pb.authStore.token },
       })
-      const ativas = empresasDoUsuario(lista.filter((e) => e.ativa !== false))
-      setEmpresas(ativas)
-      /**
-       * A empresa guardada só vale se ainda existir E estiver na lista deste
-       * usuário. Sem a segunda condição, um usuário recém-limitado abriria o
-       * app preso numa empresa que ele não pode mais usar.
-       */
-      setEmpresaId((atual) => {
-        if (atual && ativas.some((e) => e.id === atual)) return atual
-        const primeira = ativas.length ? ativas[0].id : ''
-        // Corrige o localStorage para não guardar uma empresa que ele perdeu.
-        try {
-          if (primeira) localStorage.setItem(CHAVE, primeira)
-        } catch {
-          /* modo privado: a correção vale só nesta sessão */
-        }
-        return primeira
-      })
+      if (res.ok) {
+        const corpo = (await res.json()) as { itens?: Empresa[]; restrito?: boolean }
+        lista = Array.isArray(corpo.itens) ? corpo.itens : []
+        ehRestrito = Boolean(corpo.restrito)
+      }
     } catch {
-      setEmpresas([])
-    } finally {
-      setCarregando(false)
+      /* sem rede ou rota indisponível: cai no fallback abaixo */
     }
+
+    // 2) fallback: coleção + campo do usuário
+    if (lista.length === 0) {
+      try {
+        const todas = await pb.collection('empresa').getFullList<Empresa>({
+          sort: 'ordem',
+          requestKey: null,
+        })
+        lista = filtrarPeloUsuario(todas.filter((e) => e.ativa !== false))
+        const eu = pb.authStore.record as unknown as { role?: string; empresas?: string[] }
+        ehRestrito = Boolean(
+          eu && eu.role !== 'admin' && Array.isArray(eu.empresas) && eu.empresas.length > 0,
+        )
+      } catch {
+        lista = []
+      }
+    }
+
+    setEmpresas(lista)
+    setRestrito(ehRestrito)
+
+    /**
+     * A empresa guardada só vale se estiver na lista DESTE usuário. Sem essa
+     * segunda condição, um usuário recém-limitado abriria o app preso numa
+     * empresa que não pode mais usar.
+     */
+    setEmpresaId((atual) => {
+      if (atual && lista.some((e) => e.id === atual)) return atual
+      const primeira = lista.length ? lista[0].id : ''
+      try {
+        if (primeira) localStorage.setItem(CHAVE, primeira)
+      } catch {
+        /* modo privado: a correção vale só nesta sessão */
+      }
+      return primeira
+    })
+
+    setCarregando(false)
   }
 
   useEffect(() => {
@@ -212,8 +231,7 @@ export function EmpresaProvider({ children }: { children: ReactNode }) {
   }, [empresaId, empresas])
 
   const trocar = (id: string) => {
-    // Só aceita empresa da lista DESTE usuário. A trava real é do servidor;
-    // esta linha evita gravar no localStorage algo que ele não pode usar.
+    // Só aceita empresa da lista DESTE usuário.
     if (!empresas.some((e) => e.id === id)) return
     setEmpresaId(id)
     try {
@@ -236,6 +254,7 @@ export function EmpresaProvider({ children }: { children: ReactNode }) {
         rotulo,
         descricao,
         carregando,
+        restrito,
         trocar,
         recarregar: carregar,
       }}
