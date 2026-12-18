@@ -902,8 +902,7 @@ routerAdd(
               idProduto +
               ' nao existe no Bling da ' +
               nomeEmpresa +
-              '. Cada conta tem os seus produtos: use produto_codigo (ex.: CP1500) para a rota '
-                ' resolver na conta certa.',
+              '. Cada conta tem os seus produtos: use produto_codigo (ex.: CP1500) para a rota resolver na conta certa.',
           })
         }
         if (codigo && String(produtoConfere.codigo || '') !== codigo) {
