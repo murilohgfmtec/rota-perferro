@@ -18,6 +18,15 @@
 
 ---
 
+## 2026-12-18 · v0.0.623 (df01d51) — achados do AUDITOR BLING corrigidos
+
+- **O que mudou:** `crm_fluxo_gatilho.js` — a OP de instalação usava `set('quantidade')` (campo inexistente) e `set('status','fila')` (valor inválido); agora `qtd` e `aberta`. `crm_venda_gf.js` — OP da GF usava `cliente_id` (campo é `client_id`). `bling_escrita.js` — retorno confirmado do pedido GF usava `unidadeNome` (variável é `nomeUnidade`).
+- **Por quê:** a OP de instalação **nunca nascia** — o `select` recusava `fila` e o campo `quantidade` não existe, então `$app.save` lançava dentro do try do gatilho, que engolia o erro. Resultado medido: zero OP com número `OP-2026-*` e 4 vendas de instalação sem OP.
+- **Regras tocadas:** R-19, R-17, R-07.
+- **Verificado como:** venda de teste na Perferro (cliente sem documento, para o hook de pedido não criar nada no Bling) → OP `OP-2026-562185` com `status=aberta`/`qtd=1`, OS `OS-2026-1214` de instalação em 2027-01-22, `fluxo_em` gravado. Registros de teste apagados: base voltou a 2 OP, 32 OS, 20 negociações, 222 clientes.
+- **Fora do escopo:** a rota antiga `POST /bling/pedido` continua sem a validação `produto_id`×conta (achado R-07 do auditor, não corrigido).
+- **Risco conhecido:** apagar OS com hooks pendentes **estoura o timeout do servidor** — durante a limpeza, `DELETE` de uma OS de teste travou por mais de 60 s sem responder. R-22 na prática: hook que faz chamada externa segura a única thread.
+
 ## 2026-12-18 · v0.0.621 (f64b3d0) — senha do admin removida do código
 
 - **O que mudou:** senha em texto puro removida das migrations `0013` e `0014`; script de QA passou a usar `ADMIN_PASSWORD` do ambiente; histórico local sanitizado. Regras R-39 e R-40 criadas.
