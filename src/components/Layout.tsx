@@ -77,6 +77,19 @@ export default function Layout() {
    */
   const { descricao: empresaAtiva, empresaId } = useEmpresa()
 
+  const isComercialRoute = location.pathname.startsWith('/comercial')
+
+  /**
+   * Abre o grupo Comercial quando a pessoa entra numa tela dele.
+   *
+   * PRECISA FICAR ANTES DO `return` condicional de /login: hook chamado
+   * depois de um return só roda em alguns renders, e o React recusa (foi o
+   * erro que derrubou o lint na 0.0.569).
+   */
+  useEffect(() => {
+    if (isComercialRoute) setAbrirComercial(true)
+  }, [isComercialRoute])
+
   // If we are on public QR code page or login page, do not render layout chrome
   if (location.pathname.startsWith('/public/') || location.pathname === '/login') {
     return <Outlet />
@@ -87,12 +100,6 @@ export default function Layout() {
     navigate('/login')
     toast.success('Sessão encerrada.')
   }
-
-  const isComercialRoute = location.pathname.startsWith('/comercial')
-
-  useEffect(() => {
-    if (isComercialRoute) setAbrirComercial(true)
-  }, [isComercialRoute])
 
   const navItems = [
     {
