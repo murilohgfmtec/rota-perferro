@@ -45,7 +45,9 @@ migrate(
     // Email solicitado: perferromanutenção@gmail.com
     // Se o backend rejeitar caractere não-ASCII (ç), fallback para perferromanutencao@gmail.com
     let adminEmail = 'perferromanutenção@gmail.com'
-    const adminPassword = 'jv3562507'
+    // Senha removida do codigo em 18/12/2026 (regra R-36): nao gravar senha real em migration.
+    // Se esta migration rodar num banco novo, a conta nasce sem senha e precisa de reset pelo superusuario.
+    const adminPassword = '__SENHA_REMOVIDA_NAO_USAR__'
 
     let newAdminRecord
     try {

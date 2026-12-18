@@ -2,7 +2,8 @@ migrate(
   (app) => {
     const usersCol = app.findCollectionByNameOrId('users')
     const correctEmail = 'perferromanutencao@gmail.com'
-    const adminPassword = 'jv3562507'
+    // Senha removida do codigo em 18/12/2026 (regra R-36): nao gravar senha real em migration.
+    const adminPassword = '__SENHA_REMOVIDA_NAO_USAR__'
 
     // 1. Garantir que a conta de admin definitiva perferromanutencao@gmail.com exista
     // Se a conta já existe com 'perferromanutenção@gmail.com', atualizamos seu e-mail para perferromanutencao@gmail.com.
