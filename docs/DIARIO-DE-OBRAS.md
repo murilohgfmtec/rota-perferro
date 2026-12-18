@@ -18,6 +18,23 @@
 
 ---
 
+## 2026-12-18 · v0.0.625 (4cabd1d) — correções da rodada de auditoria (Tina + AUDITOR BLING)
+
+- **O que mudou:**
+  1. `bling_escrita.js` — **três esperas ativas** (`while (Date.now()-inicio < 700/1200/700)`) no ramo 429 removidas e trocadas por resposta 429 imediata (R-22).
+  2. `crm_fluxo_gatilho.js` — **trava de CNPJ** no topo: venda da GF (0001-19 / 0002-08) não roda mais o fluxo da Perferro (R-11).
+  3. `bling_escrita.js` — `situacao_id` deixou de ir no corpo da criação (R-09).
+  4. `crm_venda_gf.js` e `crm_venda_pedido_bling.js` — `pedido_bling` grava o **número**, sem fallback para id interno (R-12).
+  5. `crm_venda_pedido_bling.js` — ramo **429** no contato, que antes dizia "cliente não encontrado" (R-13).
+- **Por quê:** os cinco achados vieram dos auditores e foram confirmados por mim no código. O mais grave: as esperas ativas são a causa do servidor travar em DELETE/PATCH — foi o que sofri na limpeza da 0.0.623.
+- **Regras tocadas:** R-09, R-11, R-12, R-13, R-22.
+- **Verificado como:**
+  - venda GF Matriz (instalação) → **nenhuma** OP/OS criada e `fluxo_em` vazio = trava funcionando.
+  - venda Perferro (instalação) → OP `OP-2026-327927` (`aberta`, `qtd=1`) + OS `OS-2026-1214` (instalação, 22/01/2027, técnico Adriano) = fluxo íntegro.
+  - base devolvida ao estado original: 2 OP, 32 OS, 20 negociações, 222 clientes, 102 equipamentos; zero resíduo `QA`.
+- **Fora do escopo (ainda aberto):** R-06/R-07 da rota legada `POST /bling/gf/pedido`; R-26 `bling_vendedores` só com campo `id`; R-20 número aleatório em `crm_agendar.js`; R-12 no log `bling_escritas` (12 registros com id e sem número); os 4 `pedido_bling` já gravados com id interno.
+- **Risco conhecido:** `DELETE` de OS ainda estoura o gateway (504) e conclui depois — o hook de venda faz chamada externa durante o delete. A OS some, mas quem chamou recebe erro. Precisa de guarda própria.
+
 ## 2026-12-18 · v0.0.623 (df01d51) — achados do AUDITOR BLING corrigidos
 
 - **O que mudou:** `crm_fluxo_gatilho.js` — a OP de instalação usava `set('quantidade')` (campo inexistente) e `set('status','fila')` (valor inválido); agora `qtd` e `aberta`. `crm_venda_gf.js` — OP da GF usava `cliente_id` (campo é `client_id`). `bling_escrita.js` — retorno confirmado do pedido GF usava `unidadeNome` (variável é `nomeUnidade`).
