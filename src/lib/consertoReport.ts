@@ -98,6 +98,7 @@ export const NOME_ETAPA_CONSERTO: Record<string, string> = {
  */
 export function buildConsertoReportHtml(data: ConsertoReportData): string {
   const { conserto: c, fotos = {}, urlFoto, emitente } = data
+  const esc = escapeHtml
 
   /**
    * EMITENTE DO PAPEL (dono, 18/12/2026).
