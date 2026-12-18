@@ -3268,6 +3268,10 @@ routerAdd('GET', '/backend/v1/bling/pedidos', (e) => {
   const numero = q.get('numero') || ''
   const documento = q.get('documento') || ''
   const texto = q.get('texto') || ''
+  // CONTA (18/12/2026): o VALDECIR mediu que ?conta= era ignorado e a listagem
+  // devolvia sempre os mesmos pedidos do cache da Perferro. A rota le SO o cache
+  // `bling_pedidos`, que e da Perferro: nao existe cache da GF.
+  const contaPedida = String(q.get('conta') || '').toLowerCase()
 
   let filtro = '1 = 1'
   const params = {}
@@ -3304,7 +3308,26 @@ routerAdd('GET', '/backend/v1/bling/pedidos', (e) => {
     }
   })
 
-  return e.json(200, { total: itens.length, pedidos: itens })
+  /**
+   * GUARDA DA CONTA (18/12/2026).
+   *
+   * Esta rota le APENAS o cache `bling_pedidos`, alimentado pela conta da
+   * PERFERRO — nao existe cache da GF. Sem esta guarda, `?conta=gf` devolvia os
+   * pedidos da Perferro e o assistente anunciava pedido da empresa errada.
+   *
+   * Para a GF: /bling/gf/pedidos-situacao?de=&ate= (ao vivo) ou
+   * /bling/gf/pedido-raw?numero=.
+   */
+  if (contaPedida === 'gf') {
+    return e.json(400, {
+      error:
+        'Esta listagem e o cache da PERFERRO e nao cobre a GF. Para pedidos da GF use ' +
+        'GET /backend/v1/bling/gf/pedidos-situacao?de=AAAA-MM-DD&ate=AAAA-MM-DD ' +
+        '(ou /bling/gf/pedido-raw?numero=N para um pedido).',
+    })
+  }
+
+  return e.json(200, { total: itens.length, pedidos: itens, conta: 'perferro' })
 })
 
 routerAdd('GET', '/backend/v1/bling/pedido/{numero}', (e) => {
