@@ -3,46 +3,28 @@
 /**
  * LEITURA DAS ORDENS DE PRODUÇÃO (07/12/2026 · unificada em 08/12/2026).
  *
- * PEDIDO DO DONO: painel de OP no calendário, junto das OS e das atividades
- * comerciais, com abertas / em execução (com o responsável) / finalizadas, só
- * para administrador. Depois: "mais informações sobre a OP, como o modelo,
- * descrição e observações" e "criar, editar ou apagar ordens de produção".
- *
- * DUAS ORIGENS, UM PAINEL (08/12/2026)
+ * DUAS ORIGENS, UM PAINEL
  *  - `bling_ops`      → espelho do Bling (só leitura; a sincronização manda)
  *  - `producao_ordens`→ OP criadas no Rota (manual ou pela venda de instalação)
- * Aqui as duas são convertidas para o MESMO formato e ordenadas juntas pela
- * data. O painel não precisa saber de onde veio; ele mostra a fábrica inteira.
- *
- * `origem` vai em cada item para a tela poder marcar o que veio do Bling e o que
- * nasceu aqui — e só oferecer editar/apagar nas do Rota (o espelho é do Bling;
- * editar aqui seria mentira, porque a próxima sincronização sobrescreve).
  *
  * ESTA ROTA NÃO FALA COM O BLING. Lê só o banco: responde em milissegundos e
  * continua de pé com o Bling fora do ar — que é justamente quando alguém quer
  * olhar a produção.
  *
- * AJUSTES DE 15/12/2026 — pedido: "mostre apenas o que é importante, como
- * cliente, modelo, responsável e prazo".
+ * FILTRO POR EMPRESA (dono, 18/12/2026): "aplique o filtro em todas as telas."
  *
- * 1. CLIENTE VAZIO EM TODAS AS OP DO BLING. Medido: 103 de 103 sem nome. A
- *    ordem de produção do Bling NÃO traz cliente, nem na listagem nem no
- *    detalhe — o que existe é a linha "PEDIDO DE VENDA: 1153" dentro das
- *    observações. A busca pelo pedido agora acontece em `producao_detalhe.js`
- *    (cache de pedidos → contato → API), e aqui ela só é lida.
- * 2. RESPONSÁVEL COMO ID. As OP do Rota guardam `responsavel` = id do usuário
- *    (`bbnig8zo59uell9`) e o cartão imprimia o id. Agora vira nome.
- * 3. SITUAÇÃO REPETINDO O NOME. O Bling grava "ELIZEU NÃO INICIADO",
- *    "GABRIELLY  EM PRODUÇÃO". O prefixo vira o responsável e a situação fica
- *    só com a etapa — o mesmo nome não aparece duas vezes no cartão.
- * 4. CLIENTE DA OP DO ROTA. `cliente` saía sempre vazio mesmo com o
- *    `client_id` preenchido. Agora resolve pelo cadastro.
+ * REGRA DO DONO: "apenas o bling da perferro é usado para gerar OP". Medido:
+ * 2 OP do Rota + 105 do Bling = 107, TODAS na Perferro. Então nas empresas GF o
+ * painel fica VAZIO — e é o correto: não existe produção lá. A tela recebe
+ * vazio com aviso, em vez de o módulo sumir: se o painel desaparecesse, ninguém
+ * saberia se está vazio ou quebrado.
  */
+
 routerAdd(
   'GET',
   '/backend/v1/producao/ops',
   (e) => {
-    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (!e.auth || !e.auth.id) return e.unauthorizedError('auth required')
     if (e.auth.getString('role') !== 'admin') {
       return e.forbiddenError('Apenas o administrador vê as ordens de produção.')
     }
@@ -50,6 +32,7 @@ routerAdd(
     const q = e.request.url.query()
     const de = q.get('de') || ''
     const ate = q.get('ate') || ''
+    const empresaQ = q.get('empresa') || ''
 
     const limpaData = function (v) {
       const s = String(v || '')
@@ -89,9 +72,6 @@ routerAdd(
      * O Bling prefixa a situação com quem executa: "ELIZEU NÃO INICIADO",
      * "GABRIELLY  EM PRODUÇÃO", "JULIANO EM PRODUÇÃO". No cartão isso competia
      * com o campo responsável e repetia a mesma pessoa duas vezes.
-     *
-     * Aqui separo: o prefixo vira o responsável (quando o campo vem vazio) e a
-     * situação fica só com a etapa.
      *
      * Uso `lastIndexOf` porque o nome pode conter a etapa ("VICENTE EM
      * PRODUÇÃO" — o nome é VICENTE): o que interessa é a ÚLTIMA ocorrência.
@@ -167,6 +147,10 @@ routerAdd(
 
     for (let i = 0; i < regs.length; i++) {
       const r = regs[i]
+
+      // FILTRO POR EMPRESA: OP de outra empresa não entra na contagem nem na lista.
+      if (empresaQ && r.getString('empresa_id') !== empresaQ) continue
+
       const ini = limpaData(r.getString('ini_real'))
       const fim = limpaData(r.getString('fim_real'))
       const pIni = limpaData(r.getString('prev_inicio'))
@@ -233,6 +217,10 @@ routerAdd(
 
     for (let i = 0; i < rota.length; i++) {
       const r = rota[i]
+
+      // FILTRO POR EMPRESA (mesmo critério do espelho do Bling).
+      if (empresaQ && r.getString('empresa_id') !== empresaQ) continue
+
       const st = r.getString('status') || 'aberta'
       let grupo = 'aberta'
       if (st === 'em_producao') grupo = 'execucao'
@@ -256,7 +244,7 @@ routerAdd(
       else if (grupo === 'finalizada') finalizadas++
       else if (grupo === 'cancelada') canceladas++
 
-      const carimbo = r.getString('prev_inicio') || ''
+      const carimboRota = r.getString('prev_inicio') || ''
       const rotulo = {
         aberta: 'Aberta',
         em_producao: 'Em produção',
@@ -314,7 +302,7 @@ routerAdd(
         modelo: r.getString('modelo') || '',
         modelo_codigo: '',
         modelo_descricao: r.getString('descricao') || '',
-        detalhe_em: carimbo,
+        detalhe_em: carimboRota,
         sincronizado_em: '',
         dias: r.get('dias') || 0,
       })
