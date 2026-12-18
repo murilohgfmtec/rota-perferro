@@ -646,9 +646,9 @@ routerAdd(
             '. ' +
             'Confira o numero e a conta: o mesmo numero pode existir na outra conta.',
         })
-        idPedido = lista[0].id
-        numeroReal = String(lista[0].numero || numero)
       }
+      idPedido = lista[0].id
+      numeroReal = String(lista[0].numero || numero)
     }
 
     // 2) achar "Cancelado" pelo nome
