@@ -186,8 +186,9 @@ export interface DadosAbertura {
 
 export const consertosService = {
   /** Tudo o que o funil precisa numa chamada, com os nomes já resolvidos. */
-  async lista(): Promise<RespostaConsertos> {
-    const res = await fetch(`${baseUrl}/backend/v1/consertos/lista`, {
+  async lista(empresa?: string): Promise<RespostaConsertos> {
+    const qs = empresa ? `?empresa=${encodeURIComponent(empresa)}` : ''
+    const res = await fetch(`${baseUrl}/backend/v1/consertos/lista${qs}`, {
       headers: { Authorization: pb.authStore.token },
     })
     if (!res.ok) {

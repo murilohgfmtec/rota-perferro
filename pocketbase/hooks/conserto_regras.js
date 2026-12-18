@@ -129,6 +129,15 @@ routerAdd(
       return e.json(200, { itens: [], por_etapa: {}, etapas: [], pode: false })
     }
 
+    /**
+     * FILTRO POR EMPRESA (dono, 18/12/2026): "aplique o filtro em todas as telas".
+     *
+     * Mesmo critério das OS e do funil de vendas: a lista recorta, o documento
+     * não. Abrir o conserto por link direto continua funcionando — quem está
+     * com o aparelho na bancada não escolheu empresa para consultar.
+     */
+    const empresaQ = e.request.url.query().get('empresa') || ''
+
     let registros = []
     try {
       registros = $app.findRecordsByFilter('consertos', 'id != ""', '-id', 500, 0)
@@ -141,10 +150,13 @@ routerAdd(
     const itens = []
     const ocultas = ['concerto_finalizado', 'sem_concerto']
     const contaEtapa = {}
-
     for (let i = 0; i < registros.length; i++) {
       const r = registros[i]
       const st = r.getString('status') || 'em_avaliacao'
+
+      // FILTRO POR EMPRESA (dono, 18/12/2026): "aplique o filtro em todas as telas".
+      // Mesmo critério das OS e do funil de vendas.
+      if (empresaQ && r.getString('empresa_id') !== empresaQ) continue
 
       // Etapas de encerramento: só admin.
       if (!ehAdmin && ocultas.indexOf(st) >= 0) continue
