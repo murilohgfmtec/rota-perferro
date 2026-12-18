@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { useEmpresa } from '@/contexts/EmpresaContext'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import {
@@ -87,11 +88,20 @@ export default function ConsertosFunil() {
   const [novaAberta, setNovaAberta] = useState(false)
   const [aberto, setAberto] = useState<Conserto | null>(null)
 
+  /**
+   * EMPRESA ATIVA (dono, 18/12/2026): "aplique o filtro em todas as telas".
+   * O servidor filtra; a tela só informa qual.
+   */
+  const { empresaId } = useEmpresa()
+
   const carregar = useCallback(async () => {
     setCarregando(true)
     setErro('')
     try {
-      const [r, a] = await Promise.all([consertosService.lista(), consertosService.avisos()])
+      const [r, a] = await Promise.all([
+        consertosService.lista(empresaId),
+        consertosService.avisos(),
+      ])
       setItens(r.itens || [])
       setAvisos(a.itens || [])
     } catch (e) {
