@@ -59,6 +59,22 @@ routerAdd(
       filtros.push('titulo ~ {:q}')
       params.q = busca
     }
+    /**
+     * FILTRO POR EMPRESA (dono, 18/12/2026).
+     *
+     * Pedido: "mostrando apenas as OS, OP, negociações e vendas daquela empresa
+     * sem mostrar das outras" e depois "aplique o filtro em todas as telas".
+     *
+     * Vem por parâmetro (`?empresa=`), e não do usuário logado, porque um
+     * admin pode escolher a empresa no seletor — a escolha é da sessão, não do
+     * cadastro. Sem o parâmetro, devolve tudo (compatível com o assistente e
+     * com chamadas antigas).
+     */
+    const empresaQ = q.get('empresa') || ''
+    if (empresaQ) {
+      filtros.push('empresa_id = {:emp}')
+      params.emp = empresaQ
+    }
     const filtro = filtros.length ? filtros.join(' && ') : 'id != ""'
     let regs = []
     let falhaListagem = ''
@@ -317,6 +333,15 @@ routerAdd(
         id: r.id,
         titulo: r.getString('titulo'),
         client_id: cid,
+        /**
+         * EMPRESA DA NEGOCIAÇÃO (18/12/2026).
+         *
+         * A tela do funil não tinha como filtrar porque a rota não devolvia
+         * este campo — era o que faltava para "só as negociações da empresa
+         * selecionada". Sem ele, o recorte teria de ser adivinhado pelo
+         * cliente, e cliente não decide de quem é o negócio.
+         */
+        empresa_id: r.getString('empresa_id'),
         cliente: clientes[cid] || '',
         etapa_id: etd,
         etapa: etapas[etd] || '',

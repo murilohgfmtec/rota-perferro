@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
 import { crmService, type EtapaFunil, type Negociacao } from '@/services/crm'
+import { useEmpresa } from '@/contexts/EmpresaContext'
 import ConsertosFunil from './ConsertosFunil'
 import { consertosService, type AvisoConserto } from '@/services/consertos'
 import { Button } from '@/components/ui/button'
@@ -284,6 +285,15 @@ export default function ComercialFunil() {
   const [moverTexto, setMoverTexto] = useState('')
   const [movendo, setMovendo] = useState(false)
 
+  /**
+   * EMPRESA ATIVA (dono, 18/12/2026): "aplique o filtro em todas as telas".
+   *
+   * O funil passa a empresa para o servidor, que filtra. Assim o TOTAL em jogo
+   * e as contagens por coluna já vêm da empresa certa — filtrar só na tela
+   * deixaria o total somando as três, que foi o erro que o dono cobrou.
+   */
+  const { empresaId } = useEmpresa()
+
   const carregar = () => {
     // Quem não vê vendas não precisa carregar o funil comercial: seria uma
     // chamada por carga para mostrar nada.
@@ -295,7 +305,7 @@ export default function ComercialFunil() {
     setErro('')
     Promise.all([
       crmService.etapas(),
-      crmService.negociacoes(),
+      crmService.negociacoes({ empresa: empresaId }),
       crmService.motivosPerda(),
       crmService.revendedores().catch(() => []),
     ])
@@ -316,7 +326,7 @@ export default function ComercialFunil() {
   useEffect(() => {
     carregar()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [podeVendas])
+  }, [podeVendas, empresaId])
 
   useEffect(() => {
     if (!novaAberta) return

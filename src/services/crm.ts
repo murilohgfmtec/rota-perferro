@@ -145,6 +145,14 @@ export interface Negociacao {
    * preventiva/corretiva/laudo) e sim do que foi orçado: o `type` de cada item
    * no catálogo. Verbo no servidor, em crm_negociacoes.js.
    */
+  /**
+   * EMPRESA DA NEGOCIAÇÃO (18/12/2026).
+   *
+   * A rota passou a devolver este campo para a tela do funil poder filtrar.
+   * Era o que faltava: sem ele, "só as negociações da empresa selecionada" não
+   * tinha como ser feito — e o recorte não pode ser adivinhado pelo cliente.
+   */
+  empresa_id?: string
   tipo_negocio?:
     | 'servico'
     | 'equipamento'
@@ -606,11 +614,20 @@ export const crmService = {
     status?: string
     etapa?: string
     q?: string
+    /** Empresa ativa (id) — o servidor filtra por ela. */
+    empresa?: string
   }): Promise<Negociacao[]> {
     const p = new URLSearchParams()
     if (filtros?.status) p.set('status', filtros.status)
     if (filtros?.etapa) p.set('etapa', filtros.etapa)
     if (filtros?.q) p.set('q', filtros.q)
+    /**
+     * EMPRESA ATIVA (dono, 18/12/2026): "aplique o filtro em todas as telas".
+     *
+     * Vai como PARÂMETRO e o servidor filtra — não é recorte de tela. Assim o
+     * total do funil e as contagens por coluna já vêm da empresa certa.
+     */
+    if (filtros?.empresa) p.set('empresa', filtros.empresa)
     const res = await comAuth(`${baseUrl}/backend/v1/crm/negociacoes?${p.toString()}`)
     if (!res.ok) {
       const corpo = await res.json().catch(() => ({}))
