@@ -583,8 +583,8 @@ routerAdd(
     const BASE = 'https://api.bling.com.br/Api/v3'
     const body = e.requestInfo().body || {}
     /** aceita { id: <id interno do Bling> } alem de { numero: } — ver passo 1 */
-const porId = !!(body.id && !body.numero)
-const numero = String(body.numero || body.id || '').replace(/\D/g, '')
+    const porId = !!(body.id && !body.numero)
+    const numero = String(body.numero || body.id || '').replace(/\D/g, '')
     if (conta !== 'perferro' && conta !== 'gf') {
       return e.json(400, {
         error: 'Informe a conta: "perferro" ou "gf". Sem isso nao sei em qual Bling procurar.',
@@ -617,31 +617,33 @@ const numero = String(body.numero || body.id || '').replace(/\D/g, '')
       numeroReal = 'ID ' + numero
     } else {
       const busca = $http.send({
-      url: BASE + '/pedidos/vendas?numero=' + encodeURIComponent(numero),
-      method: 'GET',
-      headers: cab,
-      timeout: 30,
-    })
-    if (busca.statusCode === 401) {
-      return e.json(401, { error: 'Bling da ' + conta + ' recusou o token. Reautorize.' })
-    }
-    if (busca.statusCode === 429) {
-      return e.json(429, { error: 'Limite do Bling (3 req/s). Tente em alguns segundos.' })
-    }
-    const lista = (busca.json && busca.json.data) || []
-    if (!lista.length) {
-      return e.json(404, {
-        error:
-          'Pedido ' +
-          numero +
-          ' nao existe no Bling da ' +
-          conta +
-          '. ' +
-          'Confira o numero e a conta: o mesmo numero pode existir na outra conta.',
+        url: BASE + '/pedidos/vendas?numero=' + encodeURIComponent(numero),
+        method: 'GET',
+        headers: cab,
+        timeout: 30,
       })
-      idPedido = lista[0].id
-      numeroReal = String(lista[0].numero || numero)
+      if (busca.statusCode === 401) {
+        return e.json(401, { error: 'Bling da ' + conta + ' recusou o token. Reautorize.' })
+      }
+      if (busca.statusCode === 429) {
+        return e.json(429, { error: 'Limite do Bling (3 req/s). Tente em alguns segundos.' })
+      }
+      const lista = (busca.json && busca.json.data) || []
+      if (!lista.length) {
+        return e.json(404, {
+          error:
+            'Pedido ' +
+            numero +
+            ' nao existe no Bling da ' +
+            conta +
+            '. ' +
+            'Confira o numero e a conta: o mesmo numero pode existir na outra conta.',
+        })
+        idPedido = lista[0].id
+        numeroReal = String(lista[0].numero || numero)
+      }
     }
+
     // 2) achar "Cancelado" pelo nome
     let idCancelado = 0
     let nomeAchado = ''
