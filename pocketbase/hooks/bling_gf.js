@@ -633,6 +633,85 @@ cronAdd('bling_gf_token_automatico', '*/20 * * * *', () => {
 })
 
 /* ===========================================================================
+ * 5b) SITUACOES DA GF — os nomes das situacoes desta conta (17/12/2026)
+ * ===========================================================================
+ *
+ * POR QUE EXISTE: os ids de situacao sao POR CONTA. A GF tem ids proprios que
+ * nao estao no mapa fixo do `bling.js` (74791, 468742, 884037) e sem o nome eu
+ * teria que adivinhar qual deles e "Acerto" — exatamente o erro que o dono
+ * alertou ao falar das situacoes parecidas. Esta rota pergunta ao Bling, com o
+ * token da GF, o nome de cada id. So leitura.
+ * =========================================================================== */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/gf/situacoes',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+
+    const chave = $security.sha256($secrets.get('BLING_GF_CLIENT_SECRET') || '').slice(0, 32)
+    let tok = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling_gf' })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) tok = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!tok) return e.json(400, { error: 'Bling da GF nao autorizado.' })
+
+    const cab = { Authorization: 'Bearer ' + tok, Accept: 'application/json' }
+
+    // Passo 1: qual e o modulo de Pedidos de Venda nesta conta.
+    let idModulo = 0
+    try {
+      const rm = $http.send({
+        url: 'https://api.bling.com.br/Api/v3/situacoes/modulos',
+        method: 'GET',
+        headers: cab,
+        timeout: 20,
+      })
+      if (rm.statusCode >= 200 && rm.statusCode < 300) {
+        const mods = (rm.json && rm.json.data) || []
+        for (let i = 0; i < mods.length; i++) {
+          const desc = String((mods[i] && (mods[i].descricao || mods[i].nome)) || '').toLowerCase()
+          if (desc.indexOf('pedidos de venda') >= 0) {
+            idModulo = Number(mods[i].id || 0)
+            break
+          }
+          if (!idModulo && desc.indexOf('vendas') >= 0) idModulo = Number(mods[i].id || 0)
+        }
+      }
+    } catch (_) {}
+
+    // Passo 2: as situacoes do modulo. Sem id descoberto, cai no 98310.
+    const tentar = idModulo ? idModulo : 98310
+    let lista = []
+    let statusBling = 0
+    try {
+      const r = $http.send({
+        url: 'https://api.bling.com.br/Api/v3/situacoes/modulos/' + tentar,
+        method: 'GET',
+        headers: cab,
+        timeout: 20,
+      })
+      statusBling = r.statusCode
+      if (r.statusCode >= 200 && r.statusCode < 300) {
+        const corpo = r.json || {}
+        lista = corpo.data || corpo || []
+      }
+    } catch (_) {}
+
+    const saida = []
+    for (let i = 0; i < lista.length; i++) {
+      const s = lista[i]
+      if (!s) continue
+      saida.push({ id: Number(s.id || 0), nome: String(s.nome || s.descricao || s.valor || '') })
+    }
+
+    return e.json(200, { conta: 'GF', modulo: tentar, status_bling: statusBling, situacoes: saida })
+  },
+  $apis.requireAuth(),
+)
+
+/* ===========================================================================
  * 6) PEDIDOS DA GF — leitura por situacao, espelho da rota da Perferro
  * ===========================================================================
  *
