@@ -1,6 +1,5 @@
 import pb from '@/lib/pocketbase/client'
 import type { CatalogItem } from '@/types/database'
-
 /**
  * IMAGEM DO ITEM DE CATÁLOGO — pedido do dono em 27/11/2026.
  *
@@ -78,7 +77,6 @@ export const catalogService = {
       sort: 'name',
     })
   },
-
   async create(data: Partial<CatalogItem>): Promise<CatalogItem> {
     return await pb.collection('catalog_items').create<CatalogItem>(data)
   },
