@@ -925,3 +925,51 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+
+/**
+ * LOJAS E UNIDADES DE NEGÓCIO DO BLING DA GF
+ * `GET /backend/v1/bling/gf/lojas`
+ *
+ * O pedido tem o campo `loja: { id, unidadeNegocio: { id } }` — descoberto
+ * lendo o pedido 281 cru. Para abrir pedido pela empresa certa preciso do ID
+ * numérico da loja ("GF CLIMATIZAÇÃO") e o da unidade de negócio ("Matriz" ou
+ * a filial). Nome não serve: o Bling grava id.
+ *
+ * Só LEITURA.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/gf/lojas',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const chave = $security.sha256($secrets.get('BLING_GF_CLIENT_SECRET') || '').slice(0, 32)
+    let tok = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling_gf' })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) tok = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!tok) return e.json(400, { error: 'Bling da GF nao autorizado.' })
+    const cab = { Authorization: 'Bearer ' + tok, Accept: 'application/json' }
+
+    const tentativas = [
+      '/lojas',
+      '/lojas?limite=100',
+      '/unidades-negocio',
+      '/unidades-negocio?limite=100',
+    ]
+    const saida = {}
+    for (let i = 0; i < tentativas.length; i++) {
+      const caminho = tentativas[i]
+      try {
+        const r = $http.send({ url: BASE + caminho, method: 'GET', headers: cab, timeout: 25 })
+        saida[caminho] = { status: r.statusCode, corpo: r.json !== undefined ? r.json : r.raw }
+      } catch (err) {
+        saida[caminho] = { status: 0, erro: String(err) }
+      }
+    }
+    return e.json(200, { conta: 'GF', respostas: saida })
+  },
+  $apis.requireAuth(),
+)
