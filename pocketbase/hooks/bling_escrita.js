@@ -582,15 +582,22 @@ routerAdd(
     }
     const BASE = 'https://api.bling.com.br/Api/v3'
     const body = e.requestInfo().body || {}
-    /** aceita { id: <id interno do Bling> } alem de { numero: } — ver passo 1 */
+    /**
+     * Aceita { numero: "281" } OU { id: <id interno do Bling> }.
+     * O campo `pedido_bling` da negociacao as vezes guarda o ID INTERNO, e o
+     * assistente repassa esse campo: sem aceitar id, pedido criado pelo Rota
+     * ficaria impossivel de cancelar.
+     */
     const porId = !!(body.id && !body.numero)
     const numero = String(body.numero || body.id || '').replace(/\D/g, '')
+    const conta = String(body.conta || '').toLowerCase()
+    const confirmar = !!body.confirmar
+    if (!numero) return e.json(400, { error: 'Informe o numero (ou o id) do pedido.' })
     if (conta !== 'perferro' && conta !== 'gf') {
       return e.json(400, {
         error: 'Informe a conta: "perferro" ou "gf". Sem isso nao sei em qual Bling procurar.',
       })
     }
-
     const chaveConfig = conta === 'gf' ? 'bling_gf' : 'bling'
     const nomeSecret = conta === 'gf' ? 'BLING_GF_CLIENT_SECRET' : 'BLING_CLIENT_SECRET'
     const segredo = $secrets.get(nomeSecret) || ''
