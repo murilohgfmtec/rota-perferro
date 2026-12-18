@@ -1,0 +1,67 @@
+# Diário de Obras — Rota Perferro
+
+**O que é.** Registro append-only de toda mudança no projeto. Existe para o agente auditor ter o que auditar: sem saber o que mudou, ele não consegue provar que uma regra foi cumprida.
+
+**Como entrar.** Uma entrada por mudança publicada ou por decisão técnica relevante. Nunca editar entrada antiga — se corrigiu, entra uma nova referenciando a anterior.
+
+**Formato.**
+
+```
+## AAAA-MM-DD · vX.Y.ZZZ (ref) — título curto
+- O que mudou:
+- Por quê:
+- Regras tocadas: R-XX, R-YY
+- Verificado como: (rota, tela, query — o teste real)
+- Fora do escopo:
+- Risco conhecido:
+```
+
+---
+
+## 2026-12-18 · v0.0.618 (3e6aef5) — Manual de OS/negociações/pedidos no projeto
+
+- **O que mudou:** `docs/MANUAL-OS-NEGOCIACOES-PEDIDOS-BLING.md` gravado dentro do projeto.
+- **Por quê:** o manual só existia no workspace do SISTEMAS e a Tina não conseguia ler. Material para outro agente tem de morar no projeto.
+- **Regras tocadas:** R-35.
+- **Verificado como:** `skip_file_read` do arquivo, íntegro após o build.
+- **Fora do escopo:** não alterou código de tela nem rota.
+- **Risco conhecido:** nenhum.
+
+## 2026-12-18 · v0.0.617 (be1cf13) — `/bling/pedidos?conta=gf` recusa em vez de devolver cache da Perferro
+
+- **O que mudou:** a listagem sem cache da GF passou a responder 400 com orientação.
+- **Por quê:** devolvia pedidos da Perferro como se fossem da GF. Achado do VALDECIR.
+- **Regras tocadas:** R-06.
+- **Verificado como:** chamada real com `?conta=gf` → 400.
+- **Fora do escopo:** não criou cache da GF (a leitura da GF é ao vivo).
+- **Risco conhecido:** o assistente precisa saber que a listagem da GF é por período.
+
+## 2026-12-18 · v0.0.616 (1a60e8f) — rota única `pedido-empresa` e validação de `produto_id` entre contas
+
+- **O que mudou:** a empresa da escrita passou a ser resolvida pela fala do usuário; produto de uma conta deixou de passar calado na outra.
+- **Por quê:** pedido saía na conta errada quando o seletor divergia da fala; produto com id da outra conta gerava pedido com item errado.
+- **Regras tocadas:** R-01, R-02, R-07.
+- **Verificado como:** fala "gf mato grosso" → unidade 1403903; `produto_id` cruzado → 400.
+- **Fora do escopo:** captura de vendedor por conta (segue pendente).
+- **Risco conhecido:** `bling_vendedor_id` do usuário aponta para ID da Perferro.
+
+## 2026-12-18 · v0.0.612 (73afaff) — ligação do Bling GF com a venda
+
+- **O que mudou:** venda de empresa GF abre pedido com loja+unidade, cria OS e, se instalação, OP. Trava por CNPJ no hook da Perferro. Rota `/bling/cancelar-pedido`.
+- **Por quê:** o hook antigo criava na conta da Perferro e o da GF desistia.
+- **Regras tocadas:** R-06, R-08, R-11, R-17, R-21.
+- **Verificado como:** venda de teste GF MT → pedido com loja 204479969/unidade 1403903, OS-2026-1213, OP-0003; pedidos de teste cancelados e conferência de situação 12.
+- **Fora do escopo:** regra completa de agenda (feriado, fila de OP) para OS gerada pela GF.
+- **Risco conhecido:** data da OS gerada é hoje+20 (instalação) / hoje+2 (serviço), sem feriado nem agenda do técnico.
+
+---
+
+## Pendências abertas (o auditor deve cobrar)
+
+| Item                                               | Regra | Estado |
+| -------------------------------------------------- | ----- | ------ |
+| Senha do admin em texto puro na migration `0013`   | R-36  | ABERTO |
+| 3 pedidos de teste no Bling Perferro para cancelar | R-32  | ABERTO |
+| Regra de agenda completa para OS gerada pela GF    | —     | ABERTO |
+| `bling_vendedor_id` aponta para ID da Perferro     | R-07  | ABERTO |
+| 44 itens do catálogo sem `bling_produto_id`        | —     | ABERTO |
