@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useAuth } from '@/contexts/AuthContext'
+import { useEmpresa } from '@/contexts/EmpresaContext'
 import {
   producaoService,
   GRUPO_OP,
@@ -78,10 +79,21 @@ export default function Producao() {
   const [formAberto, setFormAberto] = useState(false)
   const [editando, setEditando] = useState<OrdemProducao | null>(null)
 
+  /**
+   * EMPRESA ATIVA (dono, 18/12/2026): "aplique o filtro em todas as telas".
+   *
+   * Só o Bling da Perferro gera OP — medido: 107 OP, todas na Perferro. Nas
+   * empresas GF o painel vem vazio, com aviso, em vez de sumir.
+   */
+  const { empresaId } = useEmpresa()
+
   const carregar = async () => {
     try {
       setErro('')
-      const [r, m] = await Promise.all([producaoService.ops(), producaoService.media()])
+      const [r, m] = await Promise.all([
+        producaoService.ops(undefined, undefined, empresaId),
+        producaoService.media(),
+      ])
       setDados(r)
       setMedia(m)
     } catch (e) {
@@ -99,7 +111,7 @@ export default function Producao() {
     const t = setInterval(() => void carregar(), 120000)
     return () => clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isAdmin])
+  }, [isAdmin, empresaId])
 
   const sincronizar = async (completo: boolean) => {
     setSincronizando(true)

@@ -14,7 +14,6 @@
 import pb from '@/lib/pocketbase/client'
 
 const baseUrl = import.meta.env.VITE_POCKETBASE_URL || ''
-
 /** As cinco etapas pedidas pelo dono. A ordem é a do fluxo. */
 export type EtapaConserto =
   | 'em_avaliacao'
@@ -197,7 +196,6 @@ export const consertosService = {
     }
     return (await res.json()) as RespostaConsertos
   },
-
   /**
    * QUANTOS AVISOS ESTA PESSOA TEM — é o número do contador.
    *

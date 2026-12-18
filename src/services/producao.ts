@@ -120,10 +120,18 @@ async function erro(res: Response, padrao: string): Promise<Error> {
 
 export const producaoService = {
   /** Lê o espelho + as OP do Rota. Rápido, não toca no Bling. */
-  async ops(de?: string, ate?: string): Promise<RespostaOps> {
+  async ops(de?: string, ate?: string, empresa?: string): Promise<RespostaOps> {
     const p = new URLSearchParams()
     if (de) p.set('de', de)
     if (ate) p.set('ate', ate)
+    /**
+     * FILTRO POR EMPRESA (dono, 18/12/2026): "aplique o filtro em todas as telas".
+     *
+     * REGRA DO DONO: só o Bling da Perferro gera OP. Medido: 107 OP, todas na
+     * Perferro. Então nas GF o painel vem vazio — e é o correto. A tela mostra
+     * um aviso explicando isso, em vez de esconder o painel e parecer quebrado.
+     */
+    if (empresa) p.set('empresa', empresa)
     const qs = p.toString()
     const res = await fetch(`${baseUrl}/backend/v1/producao/ops${qs ? '?' + qs : ''}`, {
       headers: { Authorization: pb.authStore.token },
