@@ -573,3 +573,97 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+
+/**
+ * RELATÓRIO DA OS PARA QUEM É DONO DELA — `GET /backend/v1/os/relatorio?os=<id>`
+ * (18/12/2026)
+ *
+ * POR QUE ESTA ROTA EXISTE
+ *
+ * Descoberto no teste do offline: o TÉCNICO recebia 403 ao ler a coleção de
+ * relatórios, mesmo na OS em que é o responsável. Sem ler o relatório, o
+ * download da OS ficava sem o `id` e sem as fotos — e o PDF offline saía sem
+ * imagem, justamente a prova do serviço.
+ *
+ * Tentei resolver pela regra da coleção em DUAS migrations (0126 e 0127) e não
+ * deu; a 0128 preencheu `technician_id` no próprio relatório e também seguiu
+ * 403. Foram três tentativas no mesmo caminho — o certo era sair dele.
+ *
+ * Esta rota roda com privilégio de servidor e REPETE a checagem de forma
+ * explícita, sem depender de regra nem de travessia de relação.
+ *
+ * QUEM PODE LER: admin; quem tem `service_orders.view`; o técnico responsável
+ * pela OS. É exatamente quem já podia ver a OS — não abre nada além disso.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/os/relatorio',
+  (e) => {
+    if (!e.auth || !e.auth.id) return e.unauthorizedError('auth required')
+
+    const osId = e.request.url.query().get('os') || ''
+    if (!osId) return e.json(400, { error: 'Informe a ordem de servico.' })
+
+    let ordem = null
+    try {
+      ordem = $app.findRecordById('service_orders', osId)
+    } catch (_) {
+      ordem = null
+    }
+    if (!ordem) return e.json(404, { error: 'Ordem de servico nao encontrada.' })
+
+    const papel = e.auth.getString('role')
+    let podeVer = papel === 'admin'
+    if (!podeVer) {
+      try {
+        podeVer = e.auth.getBool('permissions.service_orders.view') === true
+      } catch (_) {
+        podeVer = false
+      }
+    }
+    if (!podeVer && ordem.getString('technician_id') === e.auth.id) podeVer = true
+    if (!podeVer) return e.forbiddenError('Sem acesso a esta ordem de servico.')
+
+    let rel = null
+    try {
+      const achados = $app.findRecordsByFilter(
+        'service_reports',
+        'service_order_id = {:o}',
+        '',
+        1,
+        0,
+        { o: osId },
+      )
+      rel = achados.length > 0 ? achados[0] : null
+    } catch (_) {
+      rel = null
+    }
+    if (!rel) return e.json(200, { relatorio: null })
+
+    let secoes = null
+    try {
+      const bruto = rel.getString('equipment_sections')
+      secoes = bruto ? JSON.parse(bruto) : null
+    } catch (_) {
+      secoes = null
+    }
+
+    return e.json(200, {
+      relatorio: {
+        id: rel.id,
+        service_order_id: rel.getString('service_order_id'),
+        technician_id: rel.getString('technician_id'),
+        started_at: rel.getString('started_at'),
+        completed_at: rel.getString('completed_at'),
+        technical_summary: rel.getString('technical_summary'),
+        customer_name: rel.getString('customer_name'),
+        customer_document: rel.getString('customer_document'),
+        customer_signature: rel.getString('customer_signature'),
+        photos: rel.getStringSlice('photos'),
+        preparation_photos: rel.getStringSlice('preparation_photos'),
+        equipment_sections: secoes,
+      },
+    })
+  },
+  $apis.requireAuth(),
+)
