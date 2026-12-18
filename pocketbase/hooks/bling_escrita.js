@@ -582,11 +582,9 @@ routerAdd(
     }
     const BASE = 'https://api.bling.com.br/Api/v3'
     const body = e.requestInfo().body || {}
-    const numero = String(body.numero || '').replace(/\D/g, '')
-    const conta = String(body.conta || '').toLowerCase()
-    const confirmar = !!body.confirmar
-
-    if (!numero) return e.json(400, { error: 'Informe o numero do pedido.' })
+    /** aceita { id: <id interno do Bling> } alem de { numero: } — ver passo 1 */
+const porId = !!(body.id && !body.numero)
+const numero = String(body.numero || body.id || '').replace(/\D/g, '')
     if (conta !== 'perferro' && conta !== 'gf') {
       return e.json(400, {
         error: 'Informe a conta: "perferro" ou "gf". Sem isso nao sei em qual Bling procurar.',
@@ -611,8 +609,14 @@ routerAdd(
     }
     const cab = { Authorization: 'Bearer ' + token, Accept: 'application/json' }
 
-    // 1) numero -> id interno
-    const busca = $http.send({
+    // 1) localizar o pedido: por NUMERO ou por ID INTERNO
+    let idPedido = 0
+    let numeroReal = numero
+    if (porId) {
+      idPedido = Number(numero)
+      numeroReal = 'ID ' + numero
+    } else {
+      const busca = $http.send({
       url: BASE + '/pedidos/vendas?numero=' + encodeURIComponent(numero),
       method: 'GET',
       headers: cab,
@@ -635,9 +639,9 @@ routerAdd(
           '. ' +
           'Confira o numero e a conta: o mesmo numero pode existir na outra conta.',
       })
+      idPedido = lista[0].id
+      numeroReal = String(lista[0].numero || numero)
     }
-    const idPedido = lista[0].id
-
     // 2) achar "Cancelado" pelo nome
     let idCancelado = 0
     let nomeAchado = ''
