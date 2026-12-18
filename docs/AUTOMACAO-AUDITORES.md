@@ -225,13 +225,15 @@ PROIBIDO: alterar arquivo; publicar; julgar código (não é seu território).
 
 Rodar cinco auditores no mesmo minuto faz todos baterem no mesmo banco e no mesmo limite de requisição do Bling. Escalonado, cada um termina antes do próximo começar:
 
-| Bot               | Início | Fim previsto |
-| ----------------- | ------ | ------------ |
-| Tina              | 19h    | 22h          |
-| AUDITOR BLING     | 21h    | 23h          |
-| AUDITOR DADOS     | 22h    | 00h          |
-| ADUITOR TELAS     | 00h    | 02h          |
-| AUDITOR PROCESSOS | 02h    | 04h          |
-| SISTEMAS          | 07h    | 08h          |
+| Bot                     | Início | Fim previsto |
+| ----------------------- | ------ | ------------ |
+| Tina                    | 19h    | 22h          |
+| AUDITOR BLING           | 21h    | 23h          |
+| AUDITOR DADOS           | 22h    | 00h          |
+| ADUITOR TELAS           | 00h    | 02h          |
+| AUDITOR PROCESSOS       | 02h    | 04h          |
+| SISTEMAS (consolidação) | 05h    | 07h          |
+
+A consolidação roda **05h**, não 07h: o último auditor termina às 04h e o relatório precisa estar pronto bem antes das 08h, quando o dono publica. Sobra 1h de margem.
 
 Sobreposição é proposital: enquanto um grava o relatório, o próximo já começou.
