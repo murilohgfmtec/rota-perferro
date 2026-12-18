@@ -247,7 +247,27 @@ export const serviceOrdersService = {
 
   async create(data: Partial<ServiceOrder>): Promise<ServiceOrder> {
     const mapa = await nomesDaEquipe()
-    const o = await pb.collection('service_orders').create<ServiceOrder>(data, {
+    /**
+     * A OS NASCE COM A EMPRESA ATIVA (18/12/2026).
+     *
+     * Mesmo defeito dos clientes: o `beforeSend` não aplicava o `empresa_id` e o
+     * registro nascia sem empresa, sumindo da lista filtrada. Aqui a empresa vai
+     * explícita, e a escolha da tela (se veio) continua mandando.
+     */
+    let empresaId = data.empresa_id || ''
+    if (!empresaId) {
+      empresaId = empresaAtivaIdSincrono()
+      if (!empresaId) {
+        try {
+          const { empresaAtivaId } = await import('@/lib/empresaAtiva')
+          empresaId = await empresaAtivaId()
+        } catch {
+          empresaId = ''
+        }
+      }
+    }
+    const corpo = empresaId ? { ...data, empresa_id: empresaId } : data
+    const o = await pb.collection('service_orders').create<ServiceOrder>(corpo, {
       expand: EXPAND_FIELDS,
     })
     return comTecnicoResolvido(o, mapa)

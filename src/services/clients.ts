@@ -1,4 +1,5 @@
 import pb from '@/lib/pocketbase/client'
+import { empresaAtivaId } from '@/lib/empresaAtiva'
 import { filtroEmpresa } from '@/lib/filtroEmpresa'
 import type { Client } from '@/types/database'
 
@@ -27,8 +28,29 @@ export const clientsService = {
     return await pb.collection('clients').getOne<Client>(id)
   },
 
+  /**
+   * CRIA COM A EMPRESA ATIVA — e não confia só no `beforeSend` (18/12/2026).
+   *
+   * DEFEITO MEDIDO NA TELA: com a GF MT selecionada, cadastrei um cliente e ele
+   * foi gravado com `empresa_id` VAZIO. Consequência: o cliente some da lista
+   * (a lista filtra por empresa) e vira órfão — exatamente o problema que a
+   * separação por empresa veio resolver.
+   *
+   * A causa é o `beforeSend` do cliente do PocketBase: ele existe, mas o corpo
+   * nem sempre chega como string no ponto em que eu o lia, e o retorno antigo
+   * não preserva as opções. Em vez de depender de um detalhe interno da
+   * biblioteca, a empresa é resolvida aqui, explicitamente, e vai no payload.
+   *
+   * PRECEDÊNCIA: se a tela mandou `empresa_id`, ele manda (importação e
+   * correção manual). Aqui só preencho o vazio.
+   */
   async create(data: Partial<Client>): Promise<Client> {
-    return await pb.collection('clients').create<Client>(data)
+    let empresaId = data.empresa_id || ''
+    if (!empresaId) {
+      empresaId = await empresaAtivaId()
+    }
+    const payload = empresaId ? { ...data, empresa_id: empresaId } : data
+    return await pb.collection('clients').create<Client>(payload)
   },
 
   async update(id: string, data: Partial<Client>): Promise<Client> {

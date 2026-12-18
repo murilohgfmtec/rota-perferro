@@ -39,9 +39,8 @@ pb.afterSend = function (response, data) {
  *
  * Se cada tela tivesse de lembrar de mandar `empresa_id`, a primeira que
  * esquecesse criaria registro sem empresa — e registro sem empresa volta a ser
- * exatamente o problema que o dono quis resolver. O PocketBase expõe um único
- * ponto por onde TODA requisição passa: `beforeSend`. Interceptando ali, é
- * impossível esquecer, e nenhuma tela precisa saber que o campo existe.
+ * exatamente o problema que o dono quis resolver. Este é o ponto por onde TODA
+ * requisição passa.
  *
  * POR QUE SÓ NO `create` (POST SEM id NO CAMINHO):
  * - no `update`, sobrescrever a empresa de um registro antigo moveria dado
@@ -54,6 +53,27 @@ pb.afterSend = function (response, data) {
  * se a tela mandou o campo (importação, correção manual), a escolha dela manda.
  * Aqui é um preenchimento de vazio, não uma reclassificação.
  * ---------------------------------------------------------------------------
+ *
+ * ⚠ CORRIGIDO EM 18/12/2026 — ESTE BLOCO JÁ FALHOU EM SILÊNCIO UMA VEZ
+ *
+ * DEFEITO MEDIDO: com a GF MT selecionada, um cliente foi cadastrado e gravado
+ * com `empresa_id` VAZIO. O cliente saiu da lista (que filtra por empresa) e
+ * virou órfão.
+ *
+ * CAUSA RAIZ: a versão do cliente do PocketBase usada aqui faz
+ *   `const opts = Object.assign({}, await beforeSend(url, options))`
+ * e só aplica o resultado quando ele traz `url` ou `options`. Eu retornava o
+ * próprio object de opções; isso cai no ramo "formato depreciado", o object é
+ * copiado e o `body` que eu tinha reescrito NÃO volta para a requisição. Ou
+ * seja: o preenchimento acontecia e era descartado antes de sair da memória.
+ *
+ * A correção tem duas partes:
+ *  1. devolver `{ url, options }`, o formato que ESTA versão aplica;
+ *  2. tratar `body` como string JSON e como `URLSearchParams`.
+ *
+ * E, como garantia que não depende de detalhe interno de biblioteca, cada
+ * `create` de serviço também manda `empresa_id` explicitamente (ver
+ * `clientsService.create`). Duas travas, porque este defeito é silencioso.
  */
 
 /** Coleções que pertencem a um CNPJ. Ficam de fora `users`, `empresa`,
@@ -73,30 +93,33 @@ pb.beforeSend = function (url, options) {
   try {
     const texto = String(url || '')
     const metodo = String(options?.method || 'GET').toUpperCase()
-    if (metodo !== 'POST') return options
+    if (metodo !== 'POST') return { url, options }
     // Rota de hook (`/backend/v1/...`) ou de autenticação: o servidor decide.
-    if (texto.indexOf('/api/') < 0) return options
+    if (texto.indexOf('/api/') < 0) return { url, options }
 
     const m = texto.match(/\/api\/collections\/([a-zA-Z0-9_]+)\/records\/?$/)
-    if (!m) return options
-    const colecao = m[1]
-    if (!COM_EMPRESA.has(colecao)) return options
+    if (!m) return { url, options }
+    if (!COM_EMPRESA.has(m[1])) return { url, options }
 
     const empresaId = empresaAtivaIdSincrono()
-    if (!empresaId) return options // sem empresa conhecida: não invento
+    if (!empresaId) return { url, options } // sem empresa conhecida: não invento
 
-    if (typeof options.body === 'string') {
-      const corpo = JSON.parse(options.body)
-      if (!corpo.empresa_id) {
-        corpo.empresa_id = empresaId
-        options.body = JSON.stringify(corpo)
+    const corpo = options?.body
+    if (typeof corpo === 'string' && corpo.trim().startsWith('{')) {
+      const dados = JSON.parse(corpo)
+      if (!dados.empresa_id) {
+        dados.empresa_id = empresaId
+        options.body = JSON.stringify(dados)
       }
+    } else if (corpo instanceof URLSearchParams && !corpo.get('empresa_id')) {
+      corpo.set('empresa_id', empresaId)
+      options.body = corpo
     }
   } catch {
-    // Qualquer falha aqui NÃO pode impedir a gravação: o registro sem empresa
-    // é um problema menor que o registro não salvo.
+    // Qualquer falha aqui NÃO pode impedir a gravação: registro sem empresa é
+    // um problema menor que registro não salvo.
   }
-  return options
+  return { url, options }
 }
 
 export default pb

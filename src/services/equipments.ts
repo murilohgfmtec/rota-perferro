@@ -1,4 +1,5 @@
 import pb from '@/lib/pocketbase/client'
+import { empresaAtivaId } from '@/lib/empresaAtiva'
 import { filtroEmpresa } from '@/lib/filtroEmpresa'
 import type { Equipment } from '@/types/database'
 
@@ -43,8 +44,20 @@ export const equipmentsService = {
     }
   },
 
+  /**
+   * Cria já com a empresa ativa (18/12/2026).
+   *
+   * Mesmo defeito e mesma correção do serviço de clientes: o `beforeSend` do
+   * PocketBase não estava aplicando o `empresa_id`, e o registro nascia sem
+   * empresa — sumindo das listas filtradas. A empresa vai explícita no payload.
+   */
   async create(data: Partial<Equipment>): Promise<Equipment> {
-    return await pb.collection('equipments').create<Equipment>(data)
+    let empresaId = data.empresa_id || ''
+    if (!empresaId) {
+      empresaId = await empresaAtivaId()
+    }
+    const payload = empresaId ? { ...data, empresa_id: empresaId } : data
+    return await pb.collection('equipments').create<Equipment>(payload)
   },
 
   async update(id: string, data: Partial<Equipment>): Promise<Equipment> {
