@@ -10,14 +10,10 @@
  *
  * POR QUE UM HOOK SEPARADO DO `crm_venda_pedido_bling.js`
  *
- * O hook que já existe escreve SEMPRE na conta da Perferro: lê o token de
- * `bling_config` com `chave='bling'` e usa o `bling_produto_id` do catálogo,
- * que é ID da Perferro. Apenas "deixar" a venda da GF cair ali faria o pedido
- * sair na conta errada — exatamente o defeito que hoje se corrige.
- *
- * Então este hook trata AS VENDAS DA GF e não toca na Perferro: só age quando a
- * empresa da negociação é a GF (CNPJ 0001-19 ou 0002-08). Para a Perferro não
- * faz nada, e o hook antigo segue como está.
+ * O hook que já existe escreve SEMPRE na conta da Perferro. Apenas "deixar" a
+ * venda da GF cair ali faria o pedido sair na conta errada. Este hook trata AS
+ * VENDAS DA GF; a Perferro tem uma trava em `crm_venda_pedido_bling.js` que
+ * impede o hook dela de agir quando a empresa é a GF.
  *
  * A LOJA E A UNIDADE DE NEGÓCIO (o ponto que o dono apontou)
  *
@@ -32,12 +28,11 @@
  *   - 46 dos 61 pedidos estão com loja 0 / unidade 0: o defeito em si.
  *
  * A LOJA é a mesma nas duas ("GF CLIMATIZAÇÃO"). Quem separa matriz de filial é
- * a UNIDADE DE NEGÓCIO, escolhida pelo CNPJ da EMPRESA DA NEGOCIAÇÃO — não por
- * configuração de tela.
+ * a UNIDADE DE NEGÓCIO, escolhida pelo CNPJ da EMPRESA DA NEGOCIAÇÃO.
  *
  * ARMADILHAS DO JSVM respeitadas: nada de função no topo; `json` por
- * getString+JSON.parse; filtro 'id != ""'; nenhum laço de espera (o motor é uma
- * thread só e um `while` de espera congela o sistema); `e.next()` sempre.
+ * getString+JSON.parse; filtro 'id != ""'; nenhum laço de espera; `e.next()`
+ * sempre.
  */
 onRecordAfterUpdateSuccess((e) => {
   try {
@@ -218,6 +213,23 @@ onRecordAfterUpdateSuccess((e) => {
         registrarErro('Bling da GF recusou o token (401). Reautorize a conta da GF.')
         return
       }
+      /**
+       * 429 NÃO É "CLIENTE NÃO EXISTE" (corrigido 18/12/2026).
+       *
+       * O Bling limita a 3 req/s. Numa venda o hook faz contato + produto +
+       * pedido. O 429 aparecia na PRIMEIRA chamada e eu tratava o retorno
+       * vazio como "contato não encontrado", mandando cadastrar um cliente
+       * que já existe. Mensagem ERRADA é pior que erro: faz a pessoa mexer no
+       * cadastro sem necessidade.
+       */
+      if (r.statusCode === 429) {
+        registrarErro(
+          'Bling da GF limitou as requisicoes (3/s) ao procurar o cliente. Nada foi criado. ' +
+            'Abra a negociacao e salve de novo em alguns segundos: a venda continua em ' +
+            'Venda Realizada e o pedido sera criado.',
+        )
+        return
+      }
       if (r.statusCode >= 200 && r.statusCode < 300 && r.json) {
         const lista = r.json.data || []
         for (let i = 0; i < lista.length; i++) {
@@ -276,9 +288,9 @@ onRecordAfterUpdateSuccess((e) => {
       })
       if (rp.statusCode === 429) {
         registrarErro(
-          'Bling da GF limitou as requisições (3/s) ao buscar o produto ' +
+          'Bling da GF limitou as requisicoes (3/s) ao buscar o produto ' +
             it.produto_codigo +
-            '. Tente de novo em alguns segundos.',
+            '. Nada foi criado. Salve de novo em alguns segundos.',
         )
         return
       }
@@ -343,7 +355,7 @@ onRecordAfterUpdateSuccess((e) => {
         reg.set('erro', msg.slice(0, 1000))
       }
       reg.set('criado_em', new Date().toISOString())
-      reg.set('usuario_nome', 'Automático (Venda Realizada GF)')
+      reg.set('usuario_nome', 'Automatico (Venda Realizada GF)')
       reg.set('confirmado_pelo_usuario', true)
       try {
         reg.set('payload', payload)
@@ -388,7 +400,6 @@ onRecordAfterUpdateSuccess((e) => {
       )
     }
 
-    // instalação precisa de fabricação; serviço é imediato
     const dataOs = ehInstalacao ? somarDias(hoje, 20) : somarDias(hoje, 2)
 
     const equipamentos = []
@@ -409,9 +420,12 @@ onRecordAfterUpdateSuccess((e) => {
 
     if (!neg.getString('os_instalacao_id') && !neg.getString('os_id')) {
       try {
-        // NÚMERO DA OS: o sequencial vem depois do ÚLTIMO hífen.
-        // BUG MEDIDO: tirar TODOS os dígitos de 'OS-2026-1210' dá 20261210; +1
-        // e a OS saía como 'OS-2026-20261213'.
+        /**
+         * NÚMERO DA OS: o sequencial é o que vem DEPOIS do último hífen.
+         *
+         * BUG MEDIDO: tirar TODOS os dígitos de "OS-2026-1210" dá 20261210;
+         * somar 1 e formatar produzia "OS-2026-20261213".
+         */
         let maior = 0
         try {
           const todas = $app.findRecordsByFilter('service_orders', 'id != ""', '-id', 1000, 0)
@@ -422,6 +436,7 @@ onRecordAfterUpdateSuccess((e) => {
           }
         } catch (_) {}
         const numeroOs = 'OS-' + new Date().getUTCFullYear() + '-' + (maior + 1)
+
         const colOs = $app.findCollectionByNameOrId('service_orders')
         const os = new Record(colOs)
         os.set('order_number', numeroOs)
@@ -442,6 +457,8 @@ onRecordAfterUpdateSuccess((e) => {
             '). ' +
             observacoes.slice(0, 500),
         )
+        // EMPRESA DA OS = empresa da NEGOCIAÇÃO (18/12/2026). Sem isto a OS
+        // nasce sem empresa e desaparece das listas filtradas.
         os.set('empresa_id', empresaId)
         if (equipamentos.length) os.set('equipment_ids', equipamentos)
 
@@ -480,9 +497,14 @@ onRecordAfterUpdateSuccess((e) => {
         ordem.set('cliente_id', clientId)
         ordem.set('negociacao_id', neg.id)
         ordem.set('empresa_id', empresaId)
-        // "aberta" é o valor válido da coleção (aberta/em_producao/finalizada/cancelada).
-        // "pendente" não existe e a gravação falhava em silêncio: o pedido saía certo
-        // e a OP simplesmente não nascia.
+        /**
+         * "aberta" é o valor válido da coleção
+         * (aberta/em_producao/finalizada/cancelada).
+         *
+         * MEDIDO: eu havia posto "pendente", que não existe na lista. A
+         * gravação falhava em silêncio — o pedido saía certo e a OP
+         * simplesmente não nascia, sem erro visível.
+         */
         ordem.set('status', 'aberta')
         ordem.set('prev_inicio', somarDias(hoje, 1))
         ordem.set('prev_fim', dataOs)
