@@ -373,8 +373,11 @@ onRecordAfterUpdateSuccess((e) => {
       return
     }
 
-    const criado = corpo.data || {}
-    neg.set('pedido_bling', String(criado.numero || criado.id || ''))
+    // R-12 (18/12/2026): guardar o NUMERO, nunca o id interno. Medido: 4
+    // negociacoes tinham id interno e nenhuma delas era achavel pelo numero.
+    // Sem numero na resposta, o campo fica vazio de proposito (e o erro explica).
+    const numeroParaGuardar = String(criado.numero || '')
+    neg.set('pedido_bling', numeroParaGuardar)
     neg.set('pedido_bling_erro', '')
     try {
       $app.save(neg)

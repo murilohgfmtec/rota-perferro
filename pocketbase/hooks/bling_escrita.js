@@ -993,7 +993,10 @@ routerAdd(
     if (ehGF) {
       payload.loja = { id: LOJA_GF, unidadeNegocio: { id: unidadeNegocio } }
     }
-    if (body.situacao_id) payload.situacao = { id: Number(body.situacao_id) }
+    // R-09 (18/12/2026): `situacao_id` NAO e mais enviado na criacao. Mandar
+    // `situacao: {id: 6}` faz o Bling recusar o pedido com VALIDATION_ERROR 50.
+    // O pedido nasce "Em aberto" sozinho.
+    if (false && body.situacao_id) payload.situacao = { id: Number(body.situacao_id) }
     if (body.vendedor_id) payload.vendedor = { id: Number(body.vendedor_id) }
 
     if (!confirmar) {
@@ -1394,12 +1397,15 @@ routerAdd(
         return e.json(401, { error: 'Bling recusou o token. Reautorize o Bling.' })
       }
       if (r.statusCode === 429) {
-        const inicio = Date.now()
-        while (Date.now() - inicio < 700) {
-          /* espera ativa — $sleep nao existe no JSVM */
-        }
-        pagina--
-        continue
+        // R-22: espera ativa removida (18/12/2026). Um while aqui segura a
+        // unica thread do JSVM e trava o sistema inteiro para todos os usuarios.
+        // 429 volta na hora e quem chama decide quando tentar de novo.
+        return e.json(429, {
+          error:
+            'O Bling recusou por limite de requisicoes (3 por segundo). Nada foi criado. Aguarde alguns segundos e tente de novo.',
+          bling_status: 429,
+          nada_foi_criado: true,
+        })
       }
       if (r.statusCode < 200 || r.statusCode >= 300) {
         erroApi = 'Bling respondeu ' + r.statusCode + ' na pagina ' + pagina
@@ -1786,12 +1792,13 @@ routerAdd(
         break
       }
       if (r.statusCode === 429) {
-        const inicio = Date.now()
-        while (Date.now() - inicio < 1200) {
-          /* espera ativa — $sleep nao existe no JSVM */
-        }
-        pagina--
-        continue
+        // R-22: espera ativa removida (18/12/2026) — ver comentario no bloco anterior.
+        return e.json(429, {
+          error:
+            'O Bling recusou por limite de requisicoes (3 por segundo). Nada foi criado. Aguarde alguns segundos e tente de novo.',
+          bling_status: 429,
+          nada_foi_criado: true,
+        })
       }
       if (r.statusCode < 200 || r.statusCode >= 300) {
         erroApi = 'Bling respondeu ' + r.statusCode + ' na pagina ' + pagina
@@ -2134,14 +2141,14 @@ routerAdd(
         return e.json(401, { error: 'Bling recusou o token. Reautorize o Bling.' })
       }
       if (r.statusCode === 429) {
-        // Limite de 3 req/s. `$sleep` nao existe no JSVM; a espera e por relogio
-        // e curta de proposito (o motor e uma thread so).
-        const inicio = Date.now()
-        while (Date.now() - inicio < 700) {
-          /* espera ativa */
-        }
-        pagina--
-        continue
+        // R-22: espera ativa removida (18/12/2026). O comentario antigo dizia que
+        // a espera era curta de proposito; na pratica travava o sistema.
+        return e.json(429, {
+          error:
+            'O Bling recusou por limite de requisicoes (3 por segundo). Nada foi criado. Aguarde alguns segundos e tente de novo.',
+          bling_status: 429,
+          nada_foi_criado: true,
+        })
       }
       if (r.statusCode < 200 || r.statusCode >= 300) {
         erroApi = 'Bling respondeu ' + r.statusCode + ' na pagina ' + pagina

@@ -346,6 +346,23 @@ onRecordAfterUpdateSuccess((e) => {
           }
         }
       }
+      /**
+       * R-13 (18/12/2026): 429 NAO e "cliente nao existe".
+       * O AUDITOR BLING mediu tres respostas seguidas mandando cadastrar o
+       * contato durante rate-limit — a pessoa ia mexer num cadastro que existia.
+       * Aqui o 429 aborta com mensagem propria.
+       */
+      if (r.statusCode === 429) {
+        neg.set(
+          'pedido_bling_erro',
+          'Limite de requisicoes do Bling (3 por segundo) ao procurar o contato. ' +
+            'O cliente NAO foi declarado inexistente e nada foi criado. Salve de novo em alguns segundos.',
+        )
+        try {
+          $app.save(neg)
+        } catch (_) {}
+        return
+      }
     } catch (_) {}
 
     if (!contato) {
@@ -449,7 +466,8 @@ onRecordAfterUpdateSuccess((e) => {
     // ---------- 11) Marca na negociação ----------
     if (ok) {
       const criado = corpo.data || {}
-      neg.set('pedido_bling', String(criado.numero || criado.id || ''))
+      // R-12 (18/12/2026): guardar o NUMERO, nunca o id interno.
+      neg.set('pedido_bling', String(criado.numero || ''))
       neg.set('pedido_bling_erro', '')
     } else {
       let msg = 'Bling recusou o pedido (' + (resposta ? resposta.statusCode : '?') + ')'

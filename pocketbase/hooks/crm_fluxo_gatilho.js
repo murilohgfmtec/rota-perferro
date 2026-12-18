@@ -53,6 +53,23 @@ onRecordAfterUpdateSuccess((e) => {
     if (neg.getString('status') !== 'ganha') return
     if (!neg.getString('client_id')) return
 
+    // ---------- TRAVA DE EMPRESA (R-11, 18/12/2026) ----------
+    /**
+     * Venda da GF tem fluxo próprio (`crm_venda_gf.js`). Medido pelo AUDITOR
+     * BLING e pela Tina em 18/12: este gatilho NÃO tinha a trava por CNPJ e
+     * rodava também na venda da GF, no mesmo onRecordAfterUpdateSuccess. Os
+     * três hooks (este, crm_venda_gf, crm_venda_pedido_bling) disparavam na
+     * mesma gravação.
+     */
+    const empresaDoGatilho = neg.getString('empresa_id')
+    if (empresaDoGatilho) {
+      try {
+        const empGat = $app.findRecordById('empresa', empresaDoGatilho)
+        const cnpjGat = String(empGat.getString('cnpj') || '').replace(/\D/g, '')
+        if (cnpjGat === '48059076000119' || cnpjGat === '48059076000208') return
+      } catch (_) {}
+    }
+
     const tipoCru = String(neg.getString('tipo_servico') || '').toLowerCase()
     const ehInstalacao = tipoCru === 'instalacao' || tipoCru === 'instalação'
     // "apenas de OS": preventiva, corretiva, laudo e peça.
