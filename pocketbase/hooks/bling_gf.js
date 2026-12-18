@@ -975,6 +975,70 @@ routerAdd(
 )
 
 /**
+ * PRODUTOS DO BLING DA GF — `GET /backend/v1/bling/gf/produtos?codigo=CP840`
+ *
+ * O pedido de venda exige o ID NUMÉRICO do produto. O catálogo do Rota guarda
+ * `bling_produto_id` de UMA conta (a da Perferro). A GF tem cadastro próprio,
+ * com IDs próprios: usar o id da Perferro no pedido da GF apontaria para
+ * produto inexistente ou, pior, para outro produto.
+ *
+ * Esta rota procura o produto NA CONTA DA GF, por código.
+ * Só LEITURA.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/gf/produtos',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const chave = $security.sha256($secrets.get('BLING_GF_CLIENT_SECRET') || '').slice(0, 32)
+    let tok = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling_gf' })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) tok = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!tok) return e.json(400, { error: 'Bling da GF nao autorizado.' })
+    const cab = { Authorization: 'Bearer ' + tok, Accept: 'application/json' }
+
+    const q = e.request.url.query()
+    const codigo = String(q.get('codigo') || '').trim()
+    const busca = String(q.get('busca') || '').trim()
+    const limite = Math.min(Number(q.get('limite')) || 20, 100)
+
+    let url = BASE + '/produtos?limite=' + limite
+    if (codigo) url += '&codigo=' + encodeURIComponent(codigo)
+    if (busca) url += '&nome=' + encodeURIComponent(busca)
+
+    const r = $http.send({ url: url, method: 'GET', headers: cab, timeout: 30 })
+    if (r.statusCode === 401) {
+      return e.json(401, { error: 'Bling da GF recusou o token (401). Reautorize.' })
+    }
+    if (r.statusCode === 429) {
+      return e.json(429, { error: 'Limite do Bling atingido (3 req/s). Tente em segundos.' })
+    }
+    if (r.statusCode < 200 || r.statusCode >= 300) {
+      return e.json(400, { error: 'Bling respondeu ' + r.statusCode, detalhe: r.raw })
+    }
+
+    const lista = (r.json && r.json.data) || []
+    const itens = []
+    for (let i = 0; i < lista.length; i++) {
+      const p = lista[i] || {}
+      itens.push({
+        id: Number(p.id || 0),
+        codigo: String(p.codigo || ''),
+        nome: String(p.nome || ''),
+        preco: Number(p.preco || 0),
+        situacao: String(p.situacao || ''),
+      })
+    }
+    return e.json(200, { conta: 'GF', total: itens.length, itens: itens })
+  },
+  $apis.requireAuth(),
+)
+
+/**
  * SONDAGEM DA LOJA/UNIDADE DE NEGÓCIO NO PEDIDO DA GF
  * `GET /backend/v1/bling/gf/loja-sonda`
  *
