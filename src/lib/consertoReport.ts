@@ -40,7 +40,6 @@ export interface ConsertoReportData {
   /** URL da foto, quando não houver a versão local. */
   urlFoto?: (arquivo: string, campo: 'fotos_antes' | 'fotos_depois') => string
 }
-
 function escapeHtml(str: unknown): string {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
