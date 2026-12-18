@@ -18,6 +18,15 @@
 
 ---
 
+## 2026-12-18 · v0.0.621 (f64b3d0) — senha do admin removida do código
+
+- **O que mudou:** senha em texto puro removida das migrations `0013` e `0014`; script de QA passou a usar `ADMIN_PASSWORD` do ambiente; histórico local sanitizado. Regras R-39 e R-40 criadas.
+- **Por quê:** a senha estava em DOIS arquivos (a `0014` reescrevia a da `0013`). Medido antes: a senha do código já **não autenticava** (login 400), então o risco ativo era nulo e restava a limpeza.
+- **Regras tocadas:** R-36, R-39, R-40.
+- **Verificado como:** login com a senha antiga → 400; varredura do projeto e do workspace → zero ocorrências; migrations relidas do servidor.
+- **Fora do escopo:** o histórico de versões do git do Skip não é reescrito — a senha velha continua lá, sem valor de acesso.
+- **Risco conhecido:** ambiente criado do zero herdará senha-placeholder e exigirá reset pelo superusuário.
+
 ## 2026-12-18 · v0.0.618 (3e6aef5) — Manual de OS/negociações/pedidos no projeto
 
 - **O que mudou:** `docs/MANUAL-OS-NEGOCIACOES-PEDIDOS-BLING.md` gravado dentro do projeto.
@@ -58,10 +67,10 @@
 
 ## Pendências abertas (o auditor deve cobrar)
 
-| Item                                               | Regra | Estado |
-| -------------------------------------------------- | ----- | ------ |
-| Senha do admin em texto puro na migration `0013`   | R-36  | ABERTO |
-| 3 pedidos de teste no Bling Perferro para cancelar | R-32  | ABERTO |
-| Regra de agenda completa para OS gerada pela GF    | —     | ABERTO |
-| `bling_vendedor_id` aponta para ID da Perferro     | R-07  | ABERTO |
-| 44 itens do catálogo sem `bling_produto_id`        | —     | ABERTO |
+| Item                                                        | Regra | Estado                                |
+| ----------------------------------------------------------- | ----- | ------------------------------------- |
+| Senha do admin em texto puro nas migrations `0013` e `0014` | R-36  | **RESOLVIDO** em 18/12/2026 (0.0.621) |
+| 3 pedidos de teste no Bling Perferro para cancelar          | R-32  | ABERTO                                |
+| Regra de agenda completa para OS gerada pela GF             | —     | ABERTO                                |
+| `bling_vendedor_id` aponta para ID da Perferro              | R-07  | ABERTO                                |
+| 44 itens do catálogo sem `bling_produto_id`                 | —     | ABERTO                                |

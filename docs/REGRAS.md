@@ -217,10 +217,20 @@ Entrega sem essa seção está incompleta.
 
 ## F. Pendências de segurança conhecidas
 
-| Item                                                                            | Estado                                                          |
-| ------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| Senha do admin `perferromanutencao@gmail.com` em texto puro na migration `0013` | **ABERTO** — trocar antes de qualquer publicação do repositório |
-| 3 pedidos de teste antigos no Bling Perferro                                    | ABERTO — cancelar                                               |
+| Item                                                        | Estado                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Senha do admin em texto puro nas migrations `0013` e `0014` | **RESOLVIDO em 18/12/2026 (0.0.621)** — a senha do código não autenticava mais (medido: login 400). Removida de `0013`, `0014`, do script de QA e do histórico local. Continua no histórico de versões do git do Skip, sem valor de acesso. Ver R-39. |
+| 3 pedidos de teste antigos no Bling Perferro                | ABERTO — cancelar                                                                                                                                                                                                                                     |
+
+### R-39 · Antes de declarar um segredo eliminado, varrer o projeto inteiro pelo VALOR
+
+**Por que existe:** 18/12/2026 — a senha do admin estava na migration `0013` **e** na `0014`, que reescrevia a mesma senha. Procurar por arquivo suspeito não acharia a segunda; só varrer pelo valor achou.
+**Como verificar:** buscar a string literal em todo o projeto, não só nos arquivos que parecem óbvios.
+
+### R-40 · Medir se o segredo ainda vale antes de tratá-lo como risco alto
+
+**Por que existe:** a senha do `0013` já tinha sido trocada pelo dono e **não autenticava** — o risco era de imagem, não de acesso. Testar o login primeiro mudou a prioridade da correção.
+**Como verificar:** tentar a autenticação com a credencial exposta; se falhar, o risco ativo é nulo e resta a limpeza.
 
 ---
 
