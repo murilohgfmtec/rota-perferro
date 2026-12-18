@@ -199,9 +199,15 @@ export const offlineSync = {
         if (Array.isArray(sec.photos)) nomes.push(...sec.photos)
       }
       for (const nome of Array.from(new Set(nomes))) {
-        await fotosLocais
-          .guardarDoServidor(relatorio.id, nome, serviceReportsService.getFileUrl(relatorio, nome))
-          .catch(() => false)
+        /**
+         * URL DO ARQUIVO NO BACKEND (18/12/2026).
+         *
+         * `getFileUrl` monta a URL pelo host público, que responde com o HTML do
+         * aplicativo — foi assim que a foto baixou como `text/html` de 4 KB e a
+         * ficha offline mostrava imagem vazia. O binário está no backend.
+         */
+        const urlFoto = `${pb.baseURL}/api/files/service_reports/${relatorio.id}/${nome}`
+        await fotosLocais.guardarDoServidor(relatorio.id, nome, urlFoto).catch(() => false)
       }
     }
   },
