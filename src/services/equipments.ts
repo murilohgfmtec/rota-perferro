@@ -1,21 +1,26 @@
 import pb from '@/lib/pocketbase/client'
 import { empresaAtivaId } from '@/lib/empresaAtiva'
-import { filtroEmpresa } from '@/lib/filtroEmpresa'
 import type { Equipment } from '@/types/database'
 
 export const equipmentsService = {
   /**
-   * Equipamentos da EMPRESA ATIVA (dono, 18/12/2026).
+   * EQUIPAMENTO É COMPARTILHADO PELAS TRÊS EMPRESAS (dono, 18/12/2026).
    *
-   * Mesmo critério das OS e dos clientes: a LISTA filtra, o documento não.
-   * `getByClient`, `getByCode` e `getById` continuam sem filtro porque o
-   * histórico do aparelho é lido pelo QR e pelo link direto — quem está na
-   * frente do equipamento não escolheu empresa.
+   * PEDIDO: "clientes, equipamentos, catálogo de preços, estoque e equipe
+   * técnica seja o mesmo para as três, com filtro apenas por serviço e
+   * negociações".
+   *
+   * O aparelho instalado no cliente é físico: o CP1400 da Prefeitura de Peabiru
+   * não deixa de existir porque a OS saiu pela GF. Filtrar a lista por empresa
+   * escondia equipamento do próprio cliente — e o histórico dele no QR já não
+   * filtrava (ficava incoerente: a tela do equipamento mostrava histórico de OS
+   * de outra empresa, mas o equipamento não aparecia na lista).
+   *
+   * `empresaId` continua na assinatura para não quebrar as telas que passam o
+   * parâmetro; ele é IGNORADO de propósito.
    */
-  async getAll(empresaId?: string): Promise<Equipment[]> {
-    const filtro = filtroEmpresa(empresaId)
+  async getAll(_empresaId?: string): Promise<Equipment[]> {
     return await pb.collection('equipments').getFullList<Equipment>({
-      ...(filtro ? { filter: filtro } : {}),
       expand: 'client_id',
       sort: 'code',
     })

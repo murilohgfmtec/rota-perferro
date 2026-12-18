@@ -1,34 +1,45 @@
 import pb from '@/lib/pocketbase/client'
-import { filtroEmpresa } from '@/lib/filtroEmpresa'
+import { empresaAtivaId } from '@/lib/empresaAtiva'
 import type { StockItem } from '@/types/database'
 
 /**
- * ESTOQUE POR EMPRESA (dono, 18/12/2026): "aplique o filtro em todas as telas".
+ * ESTOQUE COMPARTILHADO PELAS TRÊS EMPRESAS (dono, 18/12/2026).
  *
- * Estoque é o mais sensível dos filtros: peça contada na Perferro não existe na
- * GF. Mostrar as duas juntas faria a pessoa achar que tem peça que não tem.
+ * PEDIDO: "faça então que os clientes, equipamentos, catálogo de preços,
+ * estoque e equipe técnica seja o mesmo para as três, com filtro apenas por
+ * serviço e negociações".
+ *
+ * ANTES: a lista de estoque filtrava por empresa. O efeito era o oposto do que
+ * o dono queria — a GF Matriz abria a tela de estoque VAZIA, e o técnico que
+ * atende nas três via a peça desaparecer ao trocar de CNPJ, mesmo com a peça
+ * no carro dele.
+ *
+ * AGORA: o estoque é um só. O que separa um item do outro não é o CNPJ da
+ * empresa, é o DONO do estoque (`stock_type`: almoxarifado x veículo) e o
+ * técnico. Uma peça no carro do Adriano é a mesma peça, atenda ele pela
+ * Perferro ou pela GF.
+ *
+ * `empresaId` continua nas assinaturas para não quebrar as telas que já passam
+ * o parâmetro; ele é IGNORADO de propósito.
  */
 export const stockService = {
-  async getAll(empresaId?: string): Promise<StockItem[]> {
-    const filtro = filtroEmpresa(empresaId)
+  async getAll(_empresaId?: string): Promise<StockItem[]> {
     return await pb.collection('stock_items').getFullList<StockItem>({
-      ...(filtro ? { filter: filtro } : {}),
       expand: 'catalog_item_id,technician_id',
       sort: 'stock_type',
     })
   },
 
   /**
-   * Estoque de um técnico — dentro da empresa ativa.
+   * Estoque de um técnico — o saldo dele, inteiro.
    *
-   * O técnico pode ter peça nas duas empresas; sem o recorte, o saldo dele
-   * apareceria somado e o desconto na OS sairia do lugar errado.
+   * O técnico atende as três empresas com o mesmo carro; separar o saldo por
+   * CNPJ fazia o desconto da peça sair de um estoque que não é o que ele tem na
+   * mão.
    */
-  async getByTechnician(technicianId: string, empresaId?: string): Promise<StockItem[]> {
-    const base = `technician_id = "${technicianId}"`
-    const emp = filtroEmpresa(empresaId)
+  async getByTechnician(technicianId: string, _empresaId?: string): Promise<StockItem[]> {
     return await pb.collection('stock_items').getFullList<StockItem>({
-      filter: emp ? `(${emp}) && (${base})` : base,
+      filter: `technician_id = "${technicianId}"`,
       expand: 'catalog_item_id',
     })
   },
@@ -39,8 +50,20 @@ export const stockService = {
     })
   },
 
+  /**
+   * Cria já com a empresa ativa.
+   *
+   * A empresa continua gravada no item como ORIGEM (de onde a peça foi
+   * comprada), mas ela não esconde mais o item de ninguém. Gravar a origem
+   * ajuda na conferência e custa nada.
+   */
   async create(data: Partial<StockItem>): Promise<StockItem> {
-    return await pb.collection('stock_items').create<StockItem>(data)
+    let empresaId = data.empresa_id || ''
+    if (!empresaId) {
+      empresaId = await empresaAtivaId()
+    }
+    const payload = empresaId ? { ...data, empresa_id: empresaId } : data
+    return await pb.collection('stock_items').create<StockItem>(payload)
   },
 
   async update(id: string, data: Partial<StockItem>): Promise<StockItem> {

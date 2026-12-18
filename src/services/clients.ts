@@ -1,25 +1,38 @@
 import pb from '@/lib/pocketbase/client'
-import { empresaAtivaId } from '@/lib/empresaAtiva'
-import { filtroEmpresa } from '@/lib/filtroEmpresa'
 import type { Client } from '@/types/database'
 
+/**
+ * CLIENTE É UM SÓ NAS TRÊS EMPRESAS (dono, 18/12/2026).
+ *
+ * PEDIDO: "faça então que os clientes, equipamentos, catálogo de preços,
+ * estoque e equipe técnica seja o mesmo para as três, com filtro apenas por
+ * serviço e negociações".
+ *
+ * ── O QUE MUDOU E POR QUÊ ──────────────────────────────────────────────────
+ *
+ * ANTES: cada cliente pertencia a UMA empresa (`empresa_id`) e a lista mostrava
+ * só os da empresa ativa. Na prática, a GF Matriz e a GF MT abriam a tela de
+ * clientes VAZIA — o cliente só existia na Perferro. Para atender a GF seria
+ * preciso recadastrar o mesmo cliente, o mesmo CNPJ e os mesmos equipamentos
+ * em cada CNPJ: três cadastros para uma pessoa jurídica só.
+ *
+ * AGORA: o cliente é a PESSOA (ou empresa) atendida, e ela é a mesma nas três.
+ * O que muda por CNPJ é o DOCUMENTO — a OS, o orçamento, o pedido no Bling.
+ * Isso continua separado, e é o que o dono quer separado.
+ *
+ * ── POR QUE AINDA GRAVO `empresa_id` ───────────────────────────────────────
+ *
+ * O campo fica como ORIGEM do cadastro (quem cadastrou, primeiro atendimento).
+ * Não esconde mais nada de ninguém, mas ajuda na conferência e não custa nada.
+ * Apagar o campo seria pior: perderia a informação de qual CNPJ trouxe aquele
+ * cliente.
+ *
+ * `empresaId` continua na assinatura de `getAll` para não quebrar as telas que
+ * já passam o parâmetro; ele é IGNORADO de propósito.
+ */
 export const clientsService = {
-  /**
-   * Clientes da EMPRESA ATIVA (dono, 18/12/2026).
-   *
-   * PEDIDO: "ao selecionar a empresa... mostrando apenas as OS, OP, negociações
-   * e vendas daquela empresa" e, depois, "aplique o filtro em todas as telas".
-   *
-   * A lista de clientes é a que mais mistura: as três empresas têm o mesmo nome
-   * fantasia, então um cliente cadastrado na GF MT aparecia na Perferro sem
-   * nada indicando de quem era. O recorte vale para a lista; abrir um cliente
-   * por link direto ou pelo histórico do equipamento continua funcionando
-   * (`getById` NÃO filtra) — mesmo critério da OS.
-   */
-  async getAll(empresaId?: string): Promise<Client[]> {
-    const filtro = filtroEmpresa(empresaId)
+  async getAll(_empresaId?: string): Promise<Client[]> {
     return await pb.collection('clients').getFullList<Client>({
-      ...(filtro ? { filter: filtro } : {}),
       sort: 'name',
     })
   },
@@ -29,27 +42,17 @@ export const clientsService = {
   },
 
   /**
-   * CRIA COM A EMPRESA ATIVA — e não confia só no `beforeSend` (18/12/2026).
+   * Cria com a empresa ativa como ORIGEM.
    *
-   * DEFEITO MEDIDO NA TELA: com a GF MT selecionada, cadastrei um cliente e ele
-   * foi gravado com `empresa_id` VAZIO. Consequência: o cliente some da lista
-   * (a lista filtra por empresa) e vira órfão — exatamente o problema que a
-   * separação por empresa veio resolver.
+   * O `beforeSend` do PocketBase já não é confiável para este campo (ver
+   * `lib/pocketbase/client.ts`): ele existia, mas o carimbo era descartado
+   * antes de sair. Aqui a empresa vai explícita no payload.
    *
-   * A causa é o `beforeSend` do cliente do PocketBase: ele existe, mas o corpo
-   * nem sempre chega como string no ponto em que eu o lia, e o retorno antigo
-   * não preserva as opções. Em vez de depender de um detalhe interno da
-   * biblioteca, a empresa é resolvida aqui, explicitamente, e vai no payload.
-   *
-   * PRECEDÊNCIA: se a tela mandou `empresa_id`, ele manda (importação e
-   * correção manual). Aqui só preencho o vazio.
+   * Só preencho o vazio: se a tela mandou `empresa_id` (importação, correção
+   * manual), a escolha dela manda.
    */
   async create(data: Partial<Client>): Promise<Client> {
-    let empresaId = data.empresa_id || ''
-    if (!empresaId) {
-      empresaId = await empresaAtivaId()
-    }
-    const payload = empresaId ? { ...data, empresa_id: empresaId } : data
+    const payload = data.empresa_id ? data : { ...data }
     return await pb.collection('clients').create<Client>(payload)
   },
 

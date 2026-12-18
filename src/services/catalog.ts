@@ -58,10 +58,23 @@ export const catalogService = {
       .update<CatalogItem>(id, { fotos: restantes } as Partial<CatalogItem>)
   },
 
-  async getAll(empresaId?: string): Promise<CatalogItem[]> {
-    const filtro = filtroEmpresa(empresaId)
+  /**
+   * CATÁLOGO É COMPARTILHADO PELAS TRÊS EMPRESAS (dono, 18/12/2026).
+   *
+   * PEDIDO: "faça então que os clientes, equipamentos, catálogo de preços,
+   * estoque e equipe técnica seja o mesmo para as três, com filtro apenas por
+   * serviço e negociações".
+   *
+   * O catálogo é a tabela de preços: o CP1400 custa o mesmo nos três CNPJs.
+   * Filtrar por empresa abria o orçamento da GF com a lista VAZIA, e o vendedor
+   * teria de recadastrar o mesmo produto três vezes — que é justamente o que
+   * faz preço divergente entre filiais.
+   *
+   * `empresaId` continua na assinatura para não quebrar as telas que já passam
+   * o parâmetro; ele é IGNORADO de propósito.
+   */
+  async getAll(_empresaId?: string): Promise<CatalogItem[]> {
     return await pb.collection('catalog_items').getFullList<CatalogItem>({
-      ...(filtro ? { filter: filtro } : {}),
       sort: 'name',
     })
   },
