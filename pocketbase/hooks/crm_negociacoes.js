@@ -29,6 +29,7 @@ routerAdd(
     const etapaQ = q.get('etapa') || ''
     const responsavelQ = q.get('responsavel') || ''
     const busca = (q.get('q') || '').trim()
+
     const verTudo = role === 'admin' || e.auth.getBool('permissions', 'crm', 'view') === true
     if (!verTudo && role !== 'sales' && role !== 'technician') {
       return e.forbiddenError('Sem acesso ao comercial.')

@@ -39,7 +39,25 @@ export interface ConsertoReportData {
   fotos?: Record<string, string>
   /** URL da foto, quando não houver a versão local. */
   urlFoto?: (arquivo: string, campo: 'fotos_antes' | 'fotos_depois') => string
+  /**
+   * EMPRESA QUE EMITE O DOCUMENTO (dono, 18/12/2026).
+   *
+   * PEDIDO: "os orçamentos tanto de negociações de vendas quanto de concertos já
+   * sai com os dados da empresa selecionada corretamente".
+   *
+   * O relatório de conserto escrevia "Perferro Climatizadores" e a logo da
+   * Perferro FIXOS no código — um conserto aberto na GF MT saía com o CNPJ
+   * errado no papel entregue ao cliente. Agora a emitente vem de quem chama,
+   * igual ao orçamento de venda.
+   */
+  emitente?: {
+    nome?: string
+    cnpj?: string
+    linha2?: string
+    telefone?: string
+  }
 }
+
 function escapeHtml(str: unknown): string {
   return String(str ?? '')
     .replace(/&/g, '&amp;')
