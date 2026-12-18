@@ -494,7 +494,7 @@ onRecordAfterUpdateSuccess((e) => {
         const colP = $app.findCollectionByNameOrId('producao_ordens')
         const ordem = new Record(colP)
         ordem.set('numero', 'OP-' + String(maiorOp + 1).padStart(4, '0'))
-        ordem.set('cliente_id', clientId)
+        ordem.set('client_id', clientId)
         ordem.set('negociacao_id', neg.id)
         ordem.set('empresa_id', empresaId)
         /**

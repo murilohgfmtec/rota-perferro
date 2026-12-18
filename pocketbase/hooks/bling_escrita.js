@@ -1101,7 +1101,7 @@ routerAdd(
       ...(ehGF
         ? {
             loja: { id: LOJA_GF, nome: 'GF CLIMATIZACAO LTDA' },
-            unidade_negocio: { id: unidadeNegocio, nome: unidadeNome },
+            unidade_negocio: { id: unidadeNegocio, nome: nomeUnidade },
           }
         : {}),
     })
