@@ -424,6 +424,11 @@ onRecordAfterUpdateSuccess((e) => {
         )
         os.set('notes', neg.getString('descricao'))
         os.set('criado_por_nome', 'Venda ' + descricaoNeg)
+        // EMPRESA DA OS = empresa da NEGOCIAÇÃO (18/12/2026).
+        // Sem isto a OS nascia SEM EMPRESA e desaparecia das listas filtradas:
+        // foi o que aconteceu na venda de teste da GF em 18/12.
+        const empresaOsInstalacao = neg.getString('empresa_id')
+        if (empresaOsInstalacao) os.set('empresa_id', empresaOsInstalacao)
         // Técnico padrão também na instalação (dono, 16/12/2026): sem isso a
         // instalação nasce sem responsável e não aparece na agenda de ninguém.
         if (tecnicoPadrao) os.set('technician_id', tecnicoPadrao)
@@ -549,6 +554,11 @@ onRecordAfterUpdateSuccess((e) => {
       )
       os.set('notes', neg.getString('descricao'))
       os.set('criado_por_nome', 'Venda ' + descricaoNeg)
+      // EMPRESA DA OS = empresa da NEGOCIAÇÃO (18/12/2026).
+      // Este é o caminho da OS de SERVIÇO. A instalação tem o seu, acima.
+      // Sem empresa a OS some das listas filtradas — medido em 18/12.
+      const empresaOsServico = neg.getString('empresa_id')
+      if (empresaOsServico) os.set('empresa_id', empresaOsServico)
       if (equipamentos.length) os.set('equipment_ids', equipamentos)
       $app.save(os)
 

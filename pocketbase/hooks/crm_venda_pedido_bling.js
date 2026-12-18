@@ -7,52 +7,15 @@
  * Venda realizada. O pedido deve conter as observações da negociação e a forma
  * de pagamento conforme o orçamento."
  *
- * ---------------------------------------------------------------------------
- * O QUE FALHOU (16/12/2026) — dono: "o vendedor Régis colocou duas negociações
- * em Venda realizada ... mas não criou o pedido de venda em aberto no bling."
- *
- * CAUSA RAIZ, em cadeia:
- *  1) O item do orçamento não tinha `catalog_item_id`: quando o vendedor digita
- *     a descrição à mão ("Visita técnica (inspeção/laudo)"), o item nasce SEM
- *     vínculo com o catálogo — e o Bling exige o id do PRODUTO, não texto.
- *  2) O catálogo não tem `bling_produto_id` nos serviços: dos 132 itens, 45
- *     estavam sem vínculo e 29 deles são SERVIÇO. No Bling esses produtos
- *     EXISTEM ("VISITA TÉCNICA" 16107903891, "MÃO DE OBRA" 15994159073).
- *
- * CORREÇÕES: vínculo automático em três degraus (nome exato → nome do catálogo
- * contido na descrição, o mais longo → código de modelo único); NUNCA pedido
- * parcial; e mensagem que diz o que fazer.
+ * ⚠ ESTE HOOK É DA CONTA DA PERFERRO. Venda da GF sai por `crm_venda_gf.js`.
+ * A trava está no passo 2b, logo depois de "já criou" — e tem motivo medido:
+ * em 18/12/2026, ao virar venda uma negociação da GF MATRIZ, ESTE hook rodou
+ * primeiro, criou o pedido na conta da PERFERRO (sem `loja`, que só existe na
+ * conta da GF) e marcou `pedido_bling`. O hook da GF então encontrou o campo
+ * preenchido e desistiu. Resultado: pedido na conta errada, sem unidade de
+ * negócio — exatamente o defeito que estava sendo corrigido.
  *
  * ---------------------------------------------------------------------------
- * VENDEDOR NO PEDIDO (dono, 16/12/2026 — segunda rodada):
- * "O pedido aberto no bling ficou correto, exceto que ele não colocou o
- * vendedor, coloquei agora o regis manualmente nos pedidos."
- *
- * O pedido de venda do Bling TEM campo próprio de vendedor (`vendedor.id`), e o
- * id vem de um cadastro de VENDEDORES separado do cadastro de contatos. Eu não
- * mandava esse campo, então o pedido nascia sem comissão e o dono escolhia a
- * pessoa na mão, pedido por pedido.
- *
- * DE ONDE VEM O ID: do espelho `bling_vendedores`, alimentado pela rota
- * `/bling/vendedores/sincronizar`. NÃO consulto o Bling aqui de propósito: este
- * hook já faz duas chamadas (contato e pedido), e uma terceira aumenta a chance
- * de 504 no gateway e de bater no limite de 3 req/s — já aconteceu neste fluxo.
- *
- * QUEM É O VENDEDOR: o `responsavel_id` da negociação, que é quem fechou a
- * venda. NÃO é o `tecnico_padrao_id` — esse é quem executa o serviço.
- *
- * ⚠ FILTRO DO CATÁLOGO: uso 'id != ""' e não 'active = true'.
- * Aprendi medindo: `active = true` devolvia lista VAZIA dentro do hook e a
- * conciliação não acontecia, embora a mesma consulta pela API respondesse 131
- * registros. É a armadilha do filtro no JSVM — o padrão comprovado no projeto
- * (usado em `bling_produtos.js`) é 'id != ""'.
- *
- * POR QUE NÃO CRIO PRODUTO NO BLING SOZINHO: é escrita no cadastro fiscal do
- * cliente. "VISITA TÉCNICA" duplicado aparece na nota e no estoque.
- *
- * TRAVAS: cria uma vez só (`pedido_bling`); falha não derruba a venda; não cria
- * contato (procura pelo CNPJ/CPF e para se não achar).
- *
  * ARMADILHAS DO JSVM: tudo inline (sem função de topo); `e.next()` sempre;
  * campo `json` se lê com getString + JSON.parse.
  */
@@ -75,6 +38,22 @@ onRecordAfterUpdateSuccess((e) => {
 
     // ---------- 2) Já criou? ----------
     if (neg.getString('pedido_bling')) return
+
+    // ---------- 2b) VENDA DA GF SAI POR OUTRO HOOK ----------
+    /**
+     * Medido em 18/12/2026: sem esta trava, a venda da GF criava o pedido na
+     * conta da Perferro (sem loja) e bloqueava o hook da GF.
+     */
+    const empresaDaVenda = neg.getString('empresa_id')
+    if (empresaDaVenda) {
+      try {
+        const emp = $app.findRecordById('empresa', empresaDaVenda)
+        const cnpjEmp = String(emp.getString('cnpj') || '').replace(/\D/g, '')
+        if (cnpjEmp === '48059076000119' || cnpjEmp === '48059076000208') return
+      } catch (_) {
+        /* sem ler a empresa, segue o fluxo antigo (Perferro) */
+      }
+    }
 
     // ---------- 3) Cliente com documento ----------
     const clientId = neg.getString('client_id')
@@ -194,51 +173,42 @@ onRecordAfterUpdateSuccess((e) => {
           cat = null
         }
       }
-
-      const nomeIt = normalizar(it.descricao)
-
-      // Degrau 1: nome exato.
-      if (!cat) cat = porNome[nomeIt] || porCompacto[compactar(it.descricao)] || null
-
-      // Degrau 2: nome do catálogo contido na descrição — o MAIS LONGO.
-      // "MÃO DE OBRA DA TROCA DE BOMBA" contém "MÃO DE OBRA"; escolher o mais
-      // longo evita casar com o genérico.
       if (!cat) {
-        let melhor = null
-        let melhorLen = 0
-        for (let n = 0; n < nomesCatalogo.length; n++) {
-          const nomeCat = nomesCatalogo[n]
-          if (nomeCat.length <= melhorLen) continue
-          if ((' ' + nomeIt + ' ').indexOf(' ' + nomeCat + ' ') >= 0) {
-            melhor = porNome[nomeCat]
-            melhorLen = nomeCat.length
+        const desc = normalizar(it.descricao)
+        const descC = compactar(it.descricao)
+        if (porNome[desc]) cat = porNome[desc]
+        if (!cat && porCompacto[descC]) cat = porCompacto[descC]
+        if (!cat && desc) {
+          // nome do catálogo contido na descrição — o mais longo primeiro
+          let melhor = ''
+          for (let k = 0; k < nomesCatalogo.length; k++) {
+            const n = nomesCatalogo[k]
+            if (desc.indexOf(n) >= 0 && n.length > melhor.length) melhor = n
+          }
+          if (melhor) cat = porNome[melhor]
+        }
+        if (!cat) {
+          const cods = codigosDe(it.descricao)
+          for (let c3 = 0; c3 < cods.length && !cat; c3++) {
+            const lista = porCodigoModelo[cods[c3]]
+            if (lista && lista.length === 1) cat = lista[0]
           }
         }
-        if (melhor) cat = melhor
       }
 
-      // Degrau 3: código de modelo em comum, só se identificar UM item.
-      if (!cat) {
-        const noItem = codigosDe(it.descricao)
-        for (let q = 0; q < noItem.length && !cat; q++) {
-          const lista = porCodigoModelo[noItem[q]] || []
-          if (lista.length === 1) cat = lista[0]
-        }
-      }
+      let idProduto = ''
+      if (cat) idProduto = String(cat.getString('bling_produto_id') || '')
 
-      let produtoBling = ''
-      if (cat) produtoBling = String(cat.getString('bling_produto_id') || '')
-
-      if (!produtoBling) {
+      if (!idProduto) {
         semProduto.push({
-          descricao: String(it.descricao || '').slice(0, 70),
-          tem_catalogo: Boolean(cat),
+          descricao: String(it.descricao || 'item ' + (i + 1)),
+          tem_catalogo: !!cat,
           nome_catalogo: cat ? cat.getString('name') : '',
         })
         continue
       }
       itensBling.push({
-        produto: { id: Number(produtoBling) },
+        produto: { id: Number(idProduto) },
         quantidade: qtd,
         valor: valor,
         descricao: String(it.descricao || ''),
@@ -298,26 +268,6 @@ onRecordAfterUpdateSuccess((e) => {
 
     // ---------- 5b) Vendedor do Bling (dono, 16/12/2026) ----------
     /**
-     * PEDIDO: "O pedido aberto no bling ficou correto, exceto que ele não
-     * colocou o vendedor, coloquei agora o regis manualmente nos pedidos."
-     *
-     * O pedido de venda do Bling tem campo PRÓPRIO de vendedor (`vendedor.id`),
-     * e esse id vem de um cadastro separado do de contatos. Sem ele o pedido
-     * nasce sem comissão e alguém escolhe a pessoa na mão em cada pedido.
-     *
-     * DE ONDE VEM O ID: do espelho `bling_vendedores`, alimentado pela rota
-     * `/bling/vendedores/sincronizar`. NÃO consulto o Bling aqui de propósito:
-     * este hook já faz duas chamadas (contato e pedido) e uma terceira aumenta
-     * a chance de 504/limite de 3 req/s — já aconteceu neste fluxo.
-     *
-     * QUEM É O VENDEDOR: o `responsavel_id` da negociação, que é quem fechou a
-     * venda. NÃO é o `tecnico_padrao_id` — esse é quem executa o serviço.
-     *
-     * SE NÃO ACHAR O VÍNCULO: mando o pedido SEM vendedor, em vez de travar a
-     * venda. Venda sem comissão se corrige no Bling em dois cliques; venda que
-     * não vira pedido trava o faturamento.
-     */
-    /**
      * VENDEDOR DO PEDIDO — lido do cadastro da pessoa (16/12/2026).
      *
      * A primeira tentativa foi um espelho de vendedores do Bling casado por
@@ -326,12 +276,9 @@ onRecordAfterUpdateSuccess((e) => {
      * errado no pedido é comissão errada.
      *
      * O caminho explícito é melhor: o dono informa, UMA vez por pessoa, o id do
-     * vendedor no Bling (`users.bling_vendedor_id`) e o hook só lê. Sem
-     * adivinhação, sem sincronização, sem depender de rede.
+     * vendedor no Bling (`users.bling_vendedor_id`) e o hook só lê.
      *
-     * Sem o campo preenchido: o pedido sai SEM vendedor, como antes. Venda sem
-     * comissão se corrige no Bling em dois cliques; venda que não vira pedido
-     * trava o faturamento.
+     * Sem o campo preenchido: o pedido sai SEM vendedor, como antes.
      */
     let vendedorBling = ''
     let nomeVendedorBling = ''
@@ -430,8 +377,7 @@ onRecordAfterUpdateSuccess((e) => {
       /**
        * VENDEDOR DO PEDIDO (16/12/2026). Só entra quando o vínculo existe:
        * `{ id: 0 }` ou nome vazio fariam o Bling recusar o pedido inteiro por
-       * referência inválida — e aí eu perderia a venda para não perder a
-       * comissão.
+       * referência inválida.
        */
       ...(vendedorBling ? { vendedor: { id: Number(vendedorBling) } } : {}),
       /**
