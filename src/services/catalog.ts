@@ -1,5 +1,7 @@
 import pb from '@/lib/pocketbase/client'
+import { filtroEmpresa } from '@/lib/filtroEmpresa'
 import type { CatalogItem } from '@/types/database'
+
 /**
  * IMAGEM DO ITEM DE CATÁLOGO — pedido do dono em 27/11/2026.
  *
@@ -56,8 +58,10 @@ export const catalogService = {
       .update<CatalogItem>(id, { fotos: restantes } as Partial<CatalogItem>)
   },
 
-  async getAll(): Promise<CatalogItem[]> {
+  async getAll(empresaId?: string): Promise<CatalogItem[]> {
+    const filtro = filtroEmpresa(empresaId)
     return await pb.collection('catalog_items').getFullList<CatalogItem>({
+      ...(filtro ? { filter: filtro } : {}),
       sort: 'name',
     })
   },
