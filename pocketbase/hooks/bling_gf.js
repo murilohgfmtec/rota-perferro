@@ -856,3 +856,72 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+
+/**
+ * PEDIDO CRU DO BLING DA GF — `GET /backend/v1/bling/gf/pedido-raw?numero=281`
+ * (18/12/2026)
+ *
+ * POR QUE EXISTE: para ligar a escrita da GF é preciso saber os NOMES EXATOS dos
+ * campos que o Bling da GF usa para "Loja" e "Unidade de negócio". Chutar o nome
+ * do campo faz o Bling aceitar o pedido e ignorar o dado — o pedido nasce na
+ * empresa errada e ninguém percebe. Esta rota devolve o JSON como o Bling
+ * entrega, para eu LER em vez de supor.
+ *
+ * Só LEITURA. Não grava, não altera.
+ */
+routerAdd(
+  'GET',
+  '/backend/v1/bling/gf/pedido-raw',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const chave = $security.sha256($secrets.get('BLING_GF_CLIENT_SECRET') || '').slice(0, 32)
+    let tok = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling_gf' })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) tok = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!tok) return e.json(400, { error: 'Bling da GF nao autorizado.' })
+
+    const numero = String(e.request.url.query().get('numero') || '')
+    if (!numero) return e.json(400, { error: 'Informe o numero do pedido.' })
+
+    const cab = { Authorization: 'Bearer ' + tok, Accept: 'application/json' }
+    const busca = $http.send({
+      url: BASE + '/pedidos/vendas?numero=' + encodeURIComponent(numero),
+      method: 'GET',
+      headers: cab,
+      timeout: 30,
+    })
+    if (busca.statusCode < 200 || busca.statusCode >= 300) {
+      return e.json(400, {
+        error: 'Bling respondeu ' + busca.statusCode + ' na busca.',
+        detalhe: busca.raw,
+      })
+    }
+    const lista = (busca.json && busca.json.data) || []
+    if (!lista.length) return e.json(404, { error: 'Pedido ' + numero + ' nao encontrado.' })
+    const idBling = lista[0].id
+
+    const det = $http.send({
+      url: BASE + '/pedidos/vendas/' + encodeURIComponent(String(idBling)),
+      method: 'GET',
+      headers: cab,
+      timeout: 30,
+    })
+    if (det.statusCode < 200 || det.statusCode >= 300) {
+      return e.json(400, {
+        error: 'Bling respondeu ' + det.statusCode + ' no detalhe.',
+        detalhe: det.raw,
+      })
+    }
+    const p = (det.json && det.json.data) || {}
+    return e.json(200, {
+      numero: numero,
+      id_bling: idBling,
+      pedido: p,
+    })
+  },
+  $apis.requireAuth(),
+)
