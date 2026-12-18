@@ -127,6 +127,8 @@ export interface Conserto {
   cliente_telefone: string
   equipamento: string
   marca_modelo: string
+  /** Empresa que emite o relatório (18/12/2026) — define o CNPJ do papel. */
+  empresa_id?: string
   numero_serie: string
   problema_cliente: string
   relato_recebimento: string

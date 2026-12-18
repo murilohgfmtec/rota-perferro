@@ -97,9 +97,24 @@ export const NOME_ETAPA_CONSERTO: Record<string, string> = {
  * interface — não tem estado, evento nem re-render.
  */
 export function buildConsertoReportHtml(data: ConsertoReportData): string {
-  const { conserto: c, fotos = {}, urlFoto } = data
-  const esc = escapeHtml
+  const { conserto: c, fotos = {}, urlFoto, emitente } = data
 
+  /**
+   * EMITENTE DO PAPEL (dono, 18/12/2026).
+   *
+   * O cabeçalho e o rodapé escreviam "Perferro Climatizadores" FIXO: um conserto
+   * aberto na GF saía com o nome da outra empresa no papel entregue ao cliente.
+   *
+   * Aqui a emitente vem de quem chama (`emitente`), igual ao orçamento de venda.
+   * O padrão "Perferro" fica só como rede de segurança para chamada antiga que
+   * ainda não passe o dado — e some no primeiro build. As três empresas têm o
+   * MESMO nome fantasia, então o CNPJ é o que de fato identifica: por isso ele
+   * vai na linha de baixo, sempre que existir.
+   */
+  const nomeEmitente = emitente?.nome || 'Perferro Climatizadores'
+  const linhaEmitente = [emitente?.cnpj ? `CNPJ ${emitente.cnpj}` : '', emitente?.linha2]
+    .filter(Boolean)
+    .join(' · ')
   const urlDe = (arquivo: string, campo: 'fotos_antes' | 'fotos_depois'): string => {
     const local = fotos[arquivo]
     if (local) return local
@@ -148,11 +163,16 @@ export function buildConsertoReportHtml(data: ConsertoReportData): string {
   return `
   <div class="header-bar">
     <div class="logo-box">
-      <img src="${esc(logoPerferroAsset)}" alt="Perferro Climatizadores" />
+      <img src="${esc(logoPerferroAsset)}" alt="${esc(nomeEmitente)}" />
     </div>
     <div style="flex: 1;">
-      <h1 style="margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.02em;">Perferro Climatizadores</h1>
-      <p style="margin: 2px 0 0; font-size: 11px; opacity: 0.9;">Relatório de Conserto — Bancada de Eletrônica</p>
+      <h1 style="margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.02em;">${esc(nomeEmitente)}</h1>
+      ${
+        linhaEmitente
+          ? `<p style="margin: 1px 0 0; font-size: 10px; opacity: 0.9;">${esc(linhaEmitente)}</p>`
+          : ''
+      }
+      <p style="margin: 3px 0 0; font-size: 11px; opacity: 0.9;">Relatório de Conserto — Bancada de Eletrônica</p>
     </div>
     <div style="text-align: right;">
       <div class="accent-pill">${esc(c.numero)}</div>
@@ -266,7 +286,7 @@ export function buildConsertoReportHtml(data: ConsertoReportData): string {
 
   <!-- Rodapé -->
   <div style="margin-top: 18px; border-top: 1px solid #e2e8f0; padding-top: 8px; font-size: 10px; color: #94a3b8; display: flex; justify-content: space-between; gap: 12px;">
-    <span>Perferro Climatizadores — relatório de conserto ${esc(c.numero)}</span>
+    <span>${esc(nomeEmitente)} — relatório de conserto ${esc(c.numero)}</span>
     <span>${esc(dataBr(c.entrada_em) ? `Entrada ${dataBr(c.entrada_em)}` : '')}${
       c.entregue_em ? ` · Entrega ${esc(dataBr(c.entregue_em))}` : ''
     }</span>

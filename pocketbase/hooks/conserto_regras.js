@@ -197,6 +197,15 @@ routerAdd(
         id: r.id,
         numero: r.getString('numero'),
         status: st,
+        /**
+         * EMPRESA DO CONSERTO (18/12/2026).
+         *
+         * A tela de relatório precisa saber QUAL empresa emite o papel. Sem
+         * este campo, o PDF de um conserto da GF sairia com o CNPJ da Perferro
+         * — documento errado na mão do cliente. A lista já devolve o registro
+         * pronto, então é aqui que o campo tem de sair.
+         */
+        empresa_id: r.getString('empresa_id'),
         cliente: cliente,
         cliente_telefone: r.getString('cliente_telefone'),
         equipamento: r.getString('equipamento'),

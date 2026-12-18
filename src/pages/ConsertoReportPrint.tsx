@@ -24,6 +24,11 @@ import { mensagemErro } from '@/lib/pocketbase/errors'
  * FOTOS: viram `data:` URI antes de imprimir. Sem isso o PDF sai com quadrados
  * vazios quando a impressão acontece antes de a rede carregar as imagens — e
  * este papel é entregue ao cliente na hora.
+ *
+ * EMITENTE (18/12/2026): o cabeçalho escrevia "Perferro Climatizadores" fixo.
+ * Num conserto aberto pela GF, o papel ia para a mão do cliente com o CNPJ da
+ * outra empresa. Agora a empresa vem do próprio conserto (`empresa_id`) e o
+ * documento é montado com o nome e o CNPJ dela.
  */
 export default function ConsertoReportPrint() {
   const { id } = useParams<{ id: string }>()
@@ -35,6 +40,17 @@ export default function ConsertoReportPrint() {
   const [erro, setErro] = useState('')
   // iPhone com o app instalado: o window.print() pode não abrir a impressão.
   const [dicaIos, setDicaIos] = useState(false)
+
+  /**
+   * DADOS DA EMPRESA QUE EMITE O PAPEL.
+   *
+   * Guardo o objeto inteiro (e não só o nome) porque o cabeçalho usa nome,
+   * CNPJ e a linha de endereço — e o CNPJ é o que de fato distingue as três
+   * empresas, que têm o mesmo nome fantasia.
+   */
+  const [emitente, setEmitente] = useState<
+    { nome?: string; cnpj?: string; linha2?: string; telefone?: string } | undefined
+  >(undefined)
 
   useEffect(() => {
     async function carregar() {
@@ -56,6 +72,38 @@ export default function ConsertoReportPrint() {
           return
         }
         setConserto(achado)
+
+        /**
+         * EMPRESA DO CONSERTO → DADOS DO CABEÇALHO.
+         *
+         * Leio o cadastro da empresa para o papel sair com o CNPJ certo. É
+         * consulta simples e opcional: se falhar, o documento ainda é montado
+         * (sem o CNPJ), porque um relatório sem CNPJ é melhor que nenhum
+         * relatório na mão do cliente.
+         */
+        try {
+          const empId = achado.empresa_id || ''
+          if (empId) {
+            const e = await pb.collection('empresa').getOne<{
+              razao_social?: string
+              nome_fantasia?: string
+              apelido?: string
+              cnpj?: string
+              cidade?: string
+              uf?: string
+              telefone?: string
+            }>(empId, { requestKey: null })
+            const cidadeUf = [e.cidade, e.uf].filter(Boolean).join('/')
+            setEmitente({
+              nome: e.nome_fantasia || e.razao_social || e.apelido || '',
+              cnpj: e.cnpj || '',
+              linha2: cidadeUf,
+              telefone: e.telefone || '',
+            })
+          }
+        } catch {
+          /* sem a empresa: o relatório sai, só sem o CNPJ */
+        }
 
         /**
          * FOTOS EM data: URI.
@@ -124,6 +172,7 @@ export default function ConsertoReportPrint() {
       ? buildConsertoReportHtml({
           conserto,
           fotos,
+          emitente,
           urlFoto: (arquivo, campo) => consertosService.urlFoto(conserto, campo, arquivo),
         })
       : ''
