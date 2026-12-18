@@ -903,7 +903,6 @@ routerAdd(
     const lista = (busca.json && busca.json.data) || []
     if (!lista.length) return e.json(404, { error: 'Pedido ' + numero + ' nao encontrado.' })
     const idBling = lista[0].id
-
     const det = $http.send({
       url: BASE + '/pedidos/vendas/' + encodeURIComponent(String(idBling)),
       method: 'GET',
