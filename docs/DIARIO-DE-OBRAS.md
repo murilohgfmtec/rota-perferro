@@ -18,6 +18,19 @@
 
 ---
 
+## AUTORIZAÇÃO DE PUBLICAÇÃO — 2026-12-18 20:48 (dono)
+
+**Autorização registrada nesta entrada, para atender à R-31.**
+
+- **Pedido do dono, textual:** "1. Pode publicar a versão sem defeitos"
+- **Versão publicada:** 0.0.626 · ref `02dda61` · `publishedAt 2026-12-18T23:49:01.230Z` (20:49 BRT)
+- **Produção após a publicação:** HTTP 200 em 0,09 s · `/api/health` 200 · bundle `index-DhGBGUu3.js` (1.091.289 bytes) servindo
+- **Conferido no bundle público:** senha do admin **0 ocorrências**; e-mail do admin **0 ocorrências**
+- **O que entrou:** os 8 defeitos da rodada de auditoria (3 esperas ativas, trava de CNPJ no gatilho, `situacao_id`, `pedido_bling` com número, 429 no contato, `qtd`/`aberta` na OP, `client_id` na OP da GF, `unidadeNome`)
+- **Política confirmada pelo dono:** ele **mantém a autorização de publicação**. Publicar sempre depende da palavra dele, aqui ou direto no Skip. Eu **não** publico por conta própria, nem quando o QA passa.
+
+---
+
 ## 2026-12-18 · v0.0.625 (4cabd1d) — correções da rodada de auditoria (Tina + AUDITOR BLING)
 
 - **O que mudou:**
