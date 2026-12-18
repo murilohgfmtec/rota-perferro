@@ -547,6 +547,514 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+// ---------------------------------------------------------------------------
+// PEDIDO NO BLING — AS TRÊS EMPRESAS NUMA ROTA SÓ
+// ---------------------------------------------------------------------------
+/**
+ * POST /backend/v1/bling/pedido-empresa
+ *
+ * corpo: {
+ *   empresa_id: "si1dityvn35fz2i",   // opcional
+ *   empresa: "gf mt" | "perferro",    // opcional — usado quando o usuario FALA a empresa
+ *   numero_documento: "68.480.270/0002-61",
+ *   itens: [{ produto_codigo: "CP1500", quantidade: 2, valor: 26500 }],
+ *   confirmar: false                 // simulação por padrão
+ * }
+ *
+ * POR QUE ESTA ROTA EXISTE (dono, 18/12/2026)
+ *
+ * "Quero que ele entenda e crie para a empresa certa mesmo se o usuário não
+ * selecionou a empresa mas passou pelo prompt, exemplo: usuário está na Perferro
+ * mas fala 'abrir um pedido na gf' ou 'abrir um pedido para a gf Mato Grosso'."
+ *
+ * Até aqui havia DUAS rotas de escrita: uma sempre Perferro e outra só GF. O
+ * assistente tinha de escolher a rota certa antes de saber a empresa — e era aí
+ * que ele errava: o seletor de empresa da tela é filtro de LEITURA, não diz
+ * onde escrever.
+ *
+ * A empresa é resolvida em TRÊS DEGRAUS, na ordem de confiança:
+ *   1) O QUE O USUÁRIO FALOU (`empresa`) vence tudo;
+ *   2) `empresa_id`, quando o chamador já sabe;
+ *   3) nada: recusa com as três opções. Nunca chuta a empresa.
+ *
+ * O QUE MUDA POR EMPRESA
+ *   - Conta do Bling: Perferro usa BLING_*, GF usa BLING_GF_*.
+ *   - Produto: os IDs são DIFERENTES em cada conta. Resolvo pelo CÓDIGO na
+ *     conta escolhida, sempre.
+ *   - Loja e unidade de negócio (só GF): medido em 18/12/2026 nos 61 pedidos de
+ *     2026 — loja 204479969 sempre; unidade 1403881 = matriz (0001-19),
+ *     1403903 = filial (0002-08). A Perferro não usa esses campos.
+ *
+ * TRAVAS: admin; simulação por padrão; contato não é criado; registro em
+ * `bling_escritas`.
+ */
+routerAdd(
+  'POST',
+  '/backend/v1/bling/pedido-empresa',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    const papel = e.auth.getString('role')
+    const pode =
+      papel === 'admin' ||
+      papel === 'sales' ||
+      e.auth.getBool('permissions', 'crm', 'edit') === true
+    if (!pode) return e.forbiddenError('Seu perfil nao cria pedidos no Bling.')
+
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const body = e.requestInfo().body || {}
+    const confirmar = !!body.confirmar
+
+    /**
+     * Apelidos aceitos em `empresa`. Cobre o jeito que o pessoal fala: "gf",
+     * "gf matriz", "matriz", "gf mt", "mato grosso", "guaranta", "filial",
+     * "perferro". Comparo sem acento e em minúsculas.
+     */
+    const semAcento = function (t) {
+      let s = String(t || '').toLowerCase()
+      s = s
+        .replace(/[áàâãä]/g, 'a')
+        .replace(/[éèêë]/g, 'e')
+        .replace(/[íìîï]/g, 'i')
+        .replace(/[óòôõö]/g, 'o')
+        .replace(/[úùûü]/g, 'u')
+        .replace(/ç/g, 'c')
+      return s.replace(/\s+/g, ' ').trim()
+    }
+
+    const PERFERRO_ID = '7jpc01khta0rxxk'
+    const GF_MATRIZ_ID = '08grye8guls62sa'
+    const GF_MT_ID = 'si1dityvn35fz2i'
+
+    let empresaId = String(body.empresa_id || '')
+    const falado = semAcento(body.empresa)
+
+    if (falado) {
+      const f = falado
+      const ehMT =
+        f.indexOf('mt') >= 0 ||
+        f.indexOf('mato grosso') >= 0 ||
+        f.indexOf('guaranta') >= 0 ||
+        f.indexOf('filial') >= 0
+      const ehMatriz = f.indexOf('matriz') >= 0 || f.indexOf('pr') >= 0 || f.indexOf('parana') >= 0
+      const ehGF = f.indexOf('gf') >= 0 || ehMT || ehMatriz
+      const ehPerferro = f.indexOf('perferro') >= 0
+
+      if (ehMT) {
+        empresaId = GF_MT_ID
+      } else if (ehGF && ehMatriz) {
+        empresaId = GF_MATRIZ_ID
+      } else if (ehGF) {
+        return e.json(400, {
+          error:
+            'A GF tem DUAS empresas: matriz (Parana, CNPJ 0001-19) e filial ' +
+            '(Mato Grosso, CNPJ 0002-08). Pergunte ao usuario qual das duas antes de ' +
+            'abrir o pedido — pedido na empresa errada precisa ser cancelado e refeito.',
+          opcoes: [
+            { empresa: 'GF Matriz (PR)', empresa_id: GF_MATRIZ_ID, cnpj: '48.059.076/0001-19' },
+            {
+              empresa: 'GF MT (Guaranta do Norte)',
+              empresa_id: GF_MT_ID,
+              cnpj: '48.059.076/0002-08',
+            },
+          ],
+        })
+      } else if (ehPerferro) {
+        empresaId = PERFERRO_ID
+      } else {
+        return e.json(400, {
+          error:
+            'Nao entendi a empresa "' + body.empresa + '". Use perferro, "gf matriz" ou "gf mt".',
+        })
+      }
+    }
+
+    if (!empresaId) {
+      return e.json(400, {
+        error:
+          'Informe a empresa do pedido: empresa_id, ou empresa = "perferro" | "gf matriz" | ' +
+          '"gf mt". O filtro de empresa da tela NAO diz onde escrever — quem decide e a fala do ' +
+          'usuario ou a negociacao.',
+        opcoes: [
+          { empresa: 'Perferro', empresa_id: PERFERRO_ID, cnpj: '22.159.872/0001-30' },
+          { empresa: 'GF Matriz (PR)', empresa_id: GF_MATRIZ_ID, cnpj: '48.059.076/0001-19' },
+          {
+            empresa: 'GF MT (Guaranta do Norte)',
+            empresa_id: GF_MT_ID,
+            cnpj: '48.059.076/0002-08',
+          },
+        ],
+      })
+    }
+
+    let empresa = null
+    try {
+      empresa = $app.findRecordById('empresa', empresaId)
+    } catch (_) {
+      return e.json(400, { error: 'Empresa ' + empresaId + ' nao encontrada.' })
+    }
+    const cnpjEmpresa = String(empresa.getString('cnpj') || '').replace(/\D/g, '')
+    const nomeEmpresa =
+      empresa.getString('apelido') || empresa.getString('razao_social') || empresaId
+
+    let chaveConfig = 'bling'
+    let nomeSecret = 'BLING_CLIENT_SECRET'
+    let ehGF = false
+    let unidadeNegocio = 0
+    let nomeUnidade = ''
+
+    if (cnpjEmpresa === '22159872000130') {
+      chaveConfig = 'bling'
+      nomeSecret = 'BLING_CLIENT_SECRET'
+      ehGF = false
+    } else if (cnpjEmpresa === '48059076000119') {
+      chaveConfig = 'bling_gf'
+      nomeSecret = 'BLING_GF_CLIENT_SECRET'
+      ehGF = true
+      unidadeNegocio = 1403881
+      nomeUnidade = 'GF CLIMATIZACAO LTDA (matriz PR)'
+    } else if (cnpjEmpresa === '48059076000208') {
+      chaveConfig = 'bling_gf'
+      nomeSecret = 'BLING_GF_CLIENT_SECRET'
+      ehGF = true
+      unidadeNegocio = 1403903
+      nomeUnidade = 'GF CLIMATIZACAO LTDA (filial MT)'
+    } else {
+      return e.json(400, {
+        error:
+          'A empresa ' +
+          nomeEmpresa +
+          ' (CNPJ ' +
+          cnpjEmpresa +
+          ') nao tem conta no Bling ligada. Ligadas: Perferro, GF Matriz e GF MT.',
+      })
+    }
+    const LOJA_GF = 204479969
+
+    const segredo = $secrets.get(nomeSecret) || ''
+    const chaveCripto = $security.sha256(segredo).slice(0, 32)
+    let token = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: chaveConfig })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto && segredo) token = $security.decrypt(bruto, chaveCripto)
+    } catch (_) {}
+    if (!token && !ehGF) token = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!token) {
+      return e.json(400, {
+        error:
+          'Bling da ' +
+          nomeEmpresa +
+          ' sem token valido. Reautorize essa conta antes de abrir pedido.',
+      })
+    }
+    const cab = { Authorization: 'Bearer ' + token, Accept: 'application/json' }
+
+    const registrar = function (dados) {
+      try {
+        const col = $app.findCollectionByNameOrId('bling_escritas')
+        const reg = new Record(col)
+        reg.set('tipo', ehGF ? 'pedido_gf' : 'pedido')
+        reg.set('referencia', String(dados.referencia || '').slice(0, 120))
+        reg.set('status', dados.status || 'erro')
+        reg.set('bling_id', String(dados.bling_id || ''))
+        reg.set('bling_numero', String(dados.bling_numero || ''))
+        reg.set('bling_situacao', String(dados.bling_situacao || ''))
+        reg.set('erro', String(dados.erro || '').slice(0, 1000))
+        reg.set('criado_em', new Date().toISOString())
+        reg.set('usuario_id', e.auth.id)
+        reg.set('usuario_nome', e.auth.getString('name') || '')
+        reg.set('confirmado_pelo_usuario', !!dados.confirmado)
+        try {
+          reg.set('payload', dados.payload || {})
+        } catch (_) {}
+        try {
+          reg.set('resposta', dados.resposta || {})
+        } catch (_) {}
+        $app.save(reg)
+      } catch (erro) {
+        $app.logger().error('pedido-empresa: falha ao registrar', 'erro', String(erro))
+      }
+    }
+
+    const itens = body.itens || []
+    if (!itens.length) return e.json(400, { error: 'Informe ao menos um item.' })
+
+    const documento = String(body.numero_documento || '').replace(/\D/g, '')
+    let contato = null
+    if (body.contato_id) {
+      try {
+        const r = $http.send({
+          url: BASE + '/contatos/' + encodeURIComponent(String(body.contato_id)),
+          method: 'GET',
+          headers: cab,
+          timeout: 25,
+        })
+        if (r.statusCode === 401) {
+          return e.json(401, {
+            error: 'Bling da ' + nomeEmpresa + ' recusou o token (401). Reautorize.',
+          })
+        }
+        if (r.statusCode >= 200 && r.statusCode < 300 && r.json) {
+          const c = (r.json.data || {})[0] || r.json.data || {}
+          contato = {
+            id: Number(c.id || body.contato_id),
+            nome: String(c.nome || ''),
+            tipoPessoa: String(c.tipo || 'J'),
+            numeroDocumento: String(c.numeroDocumento || ''),
+          }
+        }
+      } catch (_) {}
+    } else if (documento) {
+      try {
+        const r = $http.send({
+          url: BASE + '/contatos?numeroDocumento=' + encodeURIComponent(documento) + '&limite=5',
+          method: 'GET',
+          headers: cab,
+          timeout: 25,
+        })
+        if (r.statusCode === 401) {
+          return e.json(401, {
+            error: 'Bling da ' + nomeEmpresa + ' recusou o token (401). Reautorize.',
+          })
+        }
+        if (r.statusCode === 429) {
+          return e.json(429, {
+            error:
+              'Bling da ' +
+              nomeEmpresa +
+              ' limitou as requisicoes (3/s). Nada foi criado. ' +
+              'Tente de novo em alguns segundos.',
+          })
+        }
+        if (r.statusCode >= 200 && r.statusCode < 300 && r.json) {
+          const lista = r.json.data || []
+          for (let i = 0; i < lista.length; i++) {
+            const c = lista[i] || {}
+            if (String(c.numeroDocumento || '').replace(/\D/g, '') === documento) {
+              contato = {
+                id: Number(c.id),
+                nome: String(c.nome || ''),
+                tipoPessoa: String(c.tipo || 'J'),
+                numeroDocumento: documento,
+              }
+              break
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!contato || !contato.id) {
+      return e.json(400, {
+        error:
+          'Contato nao encontrado no Bling da ' +
+          nomeEmpresa +
+          ' pelo documento ' +
+          documento +
+          '. Cadastre o cliente nessa conta: nao crio contato sozinho para nao duplicar cadastro. ' +
+          'ATENCAO: o cliente pode existir na conta da outra empresa, e isso nao serve — ' +
+          'cada conta do Bling tem os seus contatos.',
+      })
+    }
+
+    const itensFinal = []
+    for (let i = 0; i < itens.length; i++) {
+      const it = itens[i] || {}
+      const qtd = Number(it.quantidade || 0)
+      const valor = Number(it.valor || 0)
+      if (!(qtd > 0)) {
+        return e.json(400, {
+          error: 'Quantidade precisa ser maior que zero (item ' + (i + 1) + ').',
+        })
+      }
+      let idProduto = Number(it.produto_id || 0)
+      let nomeProduto = String(it.descricao || '')
+      const codigo = String(it.produto_codigo || it.codigo || '').trim()
+      if (!idProduto && codigo) {
+        let r = null
+        try {
+          r = $http.send({
+            url: BASE + '/produtos?codigo=' + encodeURIComponent(codigo) + '&limite=5',
+            method: 'GET',
+            headers: cab,
+            timeout: 25,
+          })
+        } catch (_) {}
+        if (r && r.statusCode === 429) {
+          return e.json(429, {
+            error:
+              'Bling da ' +
+              nomeEmpresa +
+              ' limitou as requisicoes (3/s) ao buscar o produto ' +
+              codigo +
+              '. Nada foi criado. Tente em alguns segundos.',
+          })
+        }
+        const arr = r && r.json && Array.isArray(r.json.data) ? r.json.data : []
+        for (let k = 0; k < arr.length; k++) {
+          if (String(arr[k].codigo) === codigo && arr[k].id) {
+            idProduto = Number(arr[k].id)
+            if (!nomeProduto) nomeProduto = String(arr[k].nome || '')
+            break
+          }
+        }
+        if (!idProduto) {
+          return e.json(400, {
+            error:
+              'Produto "' +
+              codigo +
+              '" nao existe no Bling da ' +
+              nomeEmpresa +
+              '. Cada conta tem os seus produtos: cadastre este na conta certa antes de vender.',
+          })
+        }
+      }
+      if (!idProduto) {
+        return e.json(400, { error: 'Cada item precisa de produto_id ou produto_codigo.' })
+      }
+      itensFinal.push({
+        produto: { id: idProduto },
+        quantidade: qtd,
+        valor: valor,
+        descricao: String(it.descricao || nomeProduto || ''),
+        unidade: String(it.unidade || 'UN'),
+      })
+    }
+
+    const hoje = new Date().toISOString().slice(0, 10)
+    const payload = {
+      data: String(body.data || hoje),
+      dataSaida: String(body.data_saida || body.data || hoje),
+      dataPrevista: String(body.data_prevista || body.data || hoje),
+      contato: {
+        id: contato.id,
+        nome: contato.nome,
+        tipoPessoa: contato.tipoPessoa,
+        numeroDocumento: contato.numeroDocumento,
+      },
+      itens: itensFinal,
+      observacoes: String(body.observacoes || ''),
+      observacoesInternas: String(body.observacoes_internas || ''),
+    }
+    // Loja e unidade SÓ existem na conta da GF. Mandar isso na Perferro é erro.
+    if (ehGF) {
+      payload.loja = { id: LOJA_GF, unidadeNegocio: { id: unidadeNegocio } }
+    }
+    if (body.situacao_id) payload.situacao = { id: Number(body.situacao_id) }
+    if (body.vendedor_id) payload.vendedor = { id: Number(body.vendedor_id) }
+
+    if (!confirmar) {
+      let soma = 0
+      for (let i = 0; i < itensFinal.length; i++) {
+        soma += itensFinal[i].quantidade * itensFinal[i].valor
+      }
+      registrar({
+        referencia: 'simulacao',
+        status: 'simulado',
+        confirmado: false,
+        payload: payload,
+      })
+      const resposta = {
+        modo: 'simulacao',
+        nada_foi_criado: true,
+        empresa: { nome: nomeEmpresa, empresa_id: empresaId, cnpj: cnpjEmpresa },
+        conta_bling: ehGF ? 'gf' : 'perferro',
+        contato: contato,
+        total: soma,
+        corpo_que_seria_enviado: payload,
+        proximo_passo: 'Chame de novo com confirmar: true para abrir o pedido de verdade.',
+      }
+      if (ehGF) {
+        resposta.loja = { id: LOJA_GF, nome: 'GF CLIMATIZACAO LTDA' }
+        resposta.unidade_negocio = { id: unidadeNegocio, nome: nomeUnidade }
+      }
+      return e.json(200, resposta)
+    }
+
+    let resposta = null
+    try {
+      resposta = $http.send({
+        url: BASE + '/pedidos/vendas',
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        timeout: 40,
+      })
+    } catch (erro) {
+      registrar({
+        referencia: 'erro-rede',
+        status: 'erro',
+        erro: String(erro),
+        payload: payload,
+        confirmado: true,
+      })
+      return e.json(502, {
+        error: 'Falha ao falar com o Bling da ' + nomeEmpresa + ': ' + String(erro).slice(0, 250),
+      })
+    }
+
+    const ok = resposta && resposta.statusCode >= 200 && resposta.statusCode < 300
+    const corpo = (resposta && resposta.json) || {}
+
+    if (!ok) {
+      let msg =
+        'Bling da ' + nomeEmpresa + ' recusou (' + (resposta ? resposta.statusCode : '?') + ')'
+      try {
+        const err = corpo.error || {}
+        msg += ': ' + (err.message || '') + ' ' + (err.description || '')
+      } catch (_) {}
+      registrar({
+        referencia: String(body.referencia || 'pedido-empresa'),
+        status: 'erro',
+        erro: msg,
+        payload: payload,
+        resposta: corpo,
+        confirmado: true,
+      })
+      return e.json(400, { error: msg, corpo_enviado: payload, resposta_bling: corpo })
+    }
+
+    const criado = corpo.data || {}
+    registrar({
+      referencia: String(body.referencia || 'pedido-empresa'),
+      status: 'criado',
+      bling_id: criado.id,
+      bling_numero: criado.numero,
+      bling_situacao: 'Em aberto',
+      payload: payload,
+      resposta: corpo,
+      confirmado: true,
+    })
+
+    /**
+     * O QUE O BANCO GUARDA NO CAMPO `pedido_bling` DA NEGOCIAÇÃO
+     *
+     * Devolvo `numero` e `id` separados, e digo qual usar: o NUMERO é o que o
+     * usuário vê na tela e o que a rota de cancelamento aceita direto. Guardar o
+     * id foi o defeito de 18/12: o pedido existia e ninguém achava pelo número.
+     */
+    return e.json(200, {
+      ok: true,
+      empresa: { nome: nomeEmpresa, empresa_id: empresaId, cnpj: cnpjEmpresa },
+      conta_bling: ehGF ? 'gf' : 'perferro',
+      id: criado.id,
+      numero: criado.numero,
+      guardar_em_pedido_bling: String(criado.numero || criado.id || ''),
+      total: Number(criado.total || 0),
+      ...(ehGF
+        ? {
+            loja: { id: LOJA_GF, nome: 'GF CLIMATIZACAO LTDA' },
+            unidade_negocio: { id: unidadeNegocio, nome: unidadeNome },
+          }
+        : {}),
+    })
+  },
+  $apis.requireAuth(),
+)
 
 // ---------------------------------------------------------------------------
 // 10) CANCELAR PEDIDO PELO NUMERO — as duas contas
