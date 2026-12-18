@@ -549,6 +549,207 @@ routerAdd(
 )
 
 // ---------------------------------------------------------------------------
+// 10) CANCELAR PEDIDO PELO NUMERO — as duas contas
+// ---------------------------------------------------------------------------
+/**
+ * POST /backend/v1/bling/cancelar-pedido
+ * corpo: { numero: "281", conta: "perferro" | "gf", confirmar: false }
+ *
+ * PEDIDO DO DONO (18/12/2026): "pedi para o assistente com a conta Valdecir
+ * apagar uma negociacao e colocar o pedido no Bling em cancelado porque a venda
+ * foi perdida. Mas ele devolveu que nao tem autorizacao".
+ *
+ * POR QUE ELE NAO CONSEGUIA: a rota que existia exige o ID INTERNO do Bling, e o
+ * assistente so conhece o NUMERO do pedido (e o que aparece na tela e no campo
+ * pedido_bling da negociacao). Sem rota por numero ele travava e respondia
+ * "sem autorizacao".
+ *
+ * COMO CANCELA: o Bling nao apaga pedido (DELETE da 403 insufficient_scope). O
+ * caminho oficial e trocar a SITUACAO para "Cancelado":
+ *   PATCH /pedidos/vendas/{id}/situacoes/{idSituacao}
+ * A situacao "Cancelado" e procurada PELO NOME, porque o id muda de conta para
+ * conta (Perferro e GF usam numeros diferentes).
+ *
+ * TRAVAS: admin; simulado sem confirmar: true; tudo em bling_escritas.
+ */
+routerAdd(
+  'POST',
+  '/backend/v1/bling/cancelar-pedido',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador cancela pedido no Bling.')
+    }
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const body = e.requestInfo().body || {}
+    const numero = String(body.numero || '').replace(/\D/g, '')
+    const conta = String(body.conta || '').toLowerCase()
+    const confirmar = !!body.confirmar
+
+    if (!numero) return e.json(400, { error: 'Informe o numero do pedido.' })
+    if (conta !== 'perferro' && conta !== 'gf') {
+      return e.json(400, {
+        error: 'Informe a conta: "perferro" ou "gf". Sem isso nao sei em qual Bling procurar.',
+      })
+    }
+
+    const chaveConfig = conta === 'gf' ? 'bling_gf' : 'bling'
+    const nomeSecret = conta === 'gf' ? 'BLING_GF_CLIENT_SECRET' : 'BLING_CLIENT_SECRET'
+    const segredo = $secrets.get(nomeSecret) || ''
+    const chaveCripto = $security.sha256(segredo).slice(0, 32)
+    let token = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: chaveConfig })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto && segredo) token = $security.decrypt(bruto, chaveCripto)
+    } catch (_) {}
+    if (!token && conta === 'perferro') token = $secrets.get('BLING_ACCESS_TOKEN') || ''
+    if (!token) {
+      return e.json(400, {
+        error: 'Bling da ' + conta + ' sem token. Reautorize essa conta antes de cancelar.',
+      })
+    }
+    const cab = { Authorization: 'Bearer ' + token, Accept: 'application/json' }
+
+    // 1) numero -> id interno
+    const busca = $http.send({
+      url: BASE + '/pedidos/vendas?numero=' + encodeURIComponent(numero),
+      method: 'GET',
+      headers: cab,
+      timeout: 30,
+    })
+    if (busca.statusCode === 401) {
+      return e.json(401, { error: 'Bling da ' + conta + ' recusou o token. Reautorize.' })
+    }
+    if (busca.statusCode === 429) {
+      return e.json(429, { error: 'Limite do Bling (3 req/s). Tente em alguns segundos.' })
+    }
+    const lista = (busca.json && busca.json.data) || []
+    if (!lista.length) {
+      return e.json(404, {
+        error:
+          'Pedido ' +
+          numero +
+          ' nao existe no Bling da ' +
+          conta +
+          '. ' +
+          'Confira o numero e a conta: o mesmo numero pode existir na outra conta.',
+      })
+    }
+    const idPedido = lista[0].id
+
+    // 2) achar "Cancelado" pelo nome
+    let idCancelado = 0
+    let nomeAchado = ''
+    try {
+      const rm = $http.send({
+        url: BASE + '/situacoes/modulos',
+        method: 'GET',
+        headers: cab,
+        timeout: 20,
+      })
+      let idModulo = 0
+      if (rm.statusCode >= 200 && rm.statusCode < 300) {
+        const mods = (rm.json && rm.json.data) || []
+        for (let i = 0; i < mods.length; i++) {
+          const desc = String((mods[i] && (mods[i].descricao || mods[i].nome)) || '').toLowerCase()
+          if (desc.indexOf('pedidos de venda') >= 0 || desc.indexOf('vendas') >= 0) {
+            idModulo = Number(mods[i].id || 0)
+            break
+          }
+        }
+      }
+      if (idModulo) {
+        const rs = $http.send({
+          url: BASE + '/situacoes/modulos/' + idModulo + '?limite=100',
+          method: 'GET',
+          headers: cab,
+          timeout: 25,
+        })
+        const sits = (rs.json && rs.json.data) || []
+        for (let i = 0; i < sits.length; i++) {
+          const nome = String(sits[i].nome || '')
+          if (nome.toLowerCase().indexOf('cancel') >= 0) {
+            idCancelado = Number(sits[i].id || 0)
+            nomeAchado = nome
+            break
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (!idCancelado) {
+      return e.json(400, {
+        error:
+          'Nao achei a situacao "Cancelado" no modulo de pedidos da ' +
+          conta +
+          '. ' +
+          'Confira as situacoes disponiveis antes de tentar de novo.',
+      })
+    }
+
+    if (!confirmar) {
+      return e.json(200, {
+        modo: 'simulacao',
+        nada_foi_alterado: true,
+        conta: conta,
+        pedido: numero,
+        id_interno: idPedido,
+        situacao: { id: idCancelado, nome: nomeAchado },
+        proximo_passo: 'Chame de novo com confirmar: true para cancelar de verdade.',
+      })
+    }
+
+    // 3) troca a situacao
+    const r = $http.send({
+      url: BASE + '/pedidos/vendas/' + idPedido + '/situacoes/' + idCancelado,
+      method: 'PATCH',
+      headers: cab,
+      timeout: 30,
+    })
+    const ok = r.statusCode >= 200 && r.statusCode < 300
+
+    try {
+      const col = $app.findCollectionByNameOrId('bling_escritas')
+      const reg = new Record(col)
+      reg.set('tipo', 'pedido_situacao')
+      reg.set('referencia', 'cancelar ' + numero)
+      reg.set('status', ok ? 'criada' : 'erro')
+      reg.set('bling_id', String(idPedido))
+      reg.set('bling_numero', numero)
+      reg.set('bling_situacao', nomeAchado)
+      if (!ok)
+        reg.set(
+          'erro',
+          ('Bling respondeu ' + r.statusCode + ' ' + String(r.raw || '')).slice(0, 1000),
+        )
+      reg.set('criado_em', new Date().toISOString())
+      reg.set('usuario_id', e.auth.id)
+      reg.set('usuario_nome', e.auth.getString('name') || '')
+      reg.set('confirmado_pelo_usuario', true)
+      $app.save(reg)
+    } catch (erro) {
+      $app.logger().error('cancelar pedido: falha ao registrar', 'erro', String(erro))
+    }
+
+    if (!ok) {
+      return e.json(400, {
+        error: 'Bling da ' + conta + ' recusou o cancelamento (' + r.statusCode + ').',
+        detalhe: String(r.raw || '').slice(0, 500),
+      })
+    }
+    return e.json(200, {
+      ok: true,
+      conta: conta,
+      pedido: numero,
+      situacao: nomeAchado,
+      mensagem: 'Pedido ' + numero + ' cancelado no Bling da ' + conta + '.',
+    })
+  },
+  $apis.requireAuth(),
+)
+
+// ---------------------------------------------------------------------------
 // 14) PEDIDOS EM UMA SITUACAO DENTRO DE UM PERIODO (16/12/2026)
 // ---------------------------------------------------------------------------
 /**
