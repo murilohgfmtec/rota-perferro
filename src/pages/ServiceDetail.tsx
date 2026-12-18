@@ -69,6 +69,9 @@ import { useAuth } from '@/contexts/AuthContext'
 import { toast } from 'sonner'
 import { stockService } from '@/services/stock'
 import { returnStockForReport } from '@/lib/stockMovements'
+import { lerOrdemLocal, urlDaFoto } from '@/lib/ordemLocal'
+import { ehFalhaDeRede } from '@/lib/rede'
+import { CloudOff } from 'lucide-react'
 
 export default function ServiceDetail() {
   const { id } = useParams<{ id: string }>()
@@ -156,6 +159,19 @@ export default function ServiceDetail() {
   const [saving, setSaving] = useState(false)
   const [previewPhotoModal, setPreviewPhotoModal] = useState<string | null>(null)
 
+  /**
+   * MODO OFFLINE DA FICHA (dono, 18/12/2026).
+   *
+   * "Implemente sim a visualização offline de todas as informações da OS".
+   *
+   * Quando `true`, a tela está mostrando a CÓPIA DO APARELHO: nada é editável
+   * (o servidor não está ali para receber) e um aviso amarelo explica a situação.
+   * `fotosLocais` traz as fotos em `data:` URI para elas aparecerem sem rede.
+   */
+  const [modoOffline, setModoOffline] = useState(false)
+  const [fotosLocais, setFotosLocais] = useState<Record<string, string>>({})
+  const [baixadaEm, setBaixadaEm] = useState('')
+
   // Modal de Edição Completa da OS (Apenas Admin / Permissão)
   const [showEditModal, setShowEditModal] = useState(false)
   const [editOrderNumber, setEditOrderNumber] = useState('')
@@ -237,7 +253,48 @@ export default function ServiceDetail() {
         const rep = await serviceReportsService.getByServiceOrder(id)
         setReport(rep)
       } catch (err) {
-        toast.error('Erro ao carregar os dados da ordem de serviço.')
+        /**
+         * SEM REDE: abre a CÓPIA DO APARELHO (dono, 18/12/2026).
+         *
+         * O técnico baixou a OS antes de sair. Se a rede cai, a ficha tem de
+         * continuar legível — cliente, equipamentos, datas, valores, relatório
+         * e fotos. Antes daqui saía "Erro ao carregar", que na frente do
+         * cliente parece que o sistema perdeu o serviço.
+         *
+         * Só uso a cópia quando a falha é de REDE. Um 403 (sem permissão) ou um
+         * 404 (OS apagada) não podem virar "estou offline" — isso esconderia o
+         * problema real.
+         */
+        if (ehFalhaDeRede(err)) {
+          try {
+            const local = await lerOrdemLocal(id)
+            if (local) {
+              setOrder(local.ordem)
+              setStatus(local.ordem.status)
+              setTechnicianId(local.ordem.technician_id || '')
+              setScheduledDate(local.ordem.scheduled_date || '')
+              setScheduledTime(local.ordem.scheduled_time || '')
+              setNotes(local.ordem.notes || '')
+              setOrderEquipments(local.equipamentos)
+              setReport(local.relatorio)
+              setFotosLocais(local.fotos)
+              setBaixadaEm(local.baixadaEm)
+              setModoOffline(true)
+              // Listas de apoio não vêm da cópia; a tela não edita offline.
+              setTechnicians([])
+              setClients([])
+              setAllEquipments([])
+              return
+            }
+            toast.error(
+              'Sem internet e esta OS não está guardada no aparelho. Conecte-se e use "Baixar minhas OS" antes de sair para o campo.',
+            )
+          } catch {
+            toast.error('Sem internet e não foi possível ler a cópia desta OS.')
+          }
+        } else {
+          toast.error('Erro ao carregar os dados da ordem de serviço.')
+        }
       } finally {
         setLoading(false)
       }
@@ -708,6 +765,27 @@ export default function ServiceDetail() {
 
   return (
     <div className="space-y-6 max-w-5xl mx-auto">
+      {/*
+        AVISO DE CÓPIA DO APARELHO (dono, 18/12/2026).
+
+        Aparece quando a ficha está sendo lida do armazenamento local. Diz três
+        coisas que o técnico precisa saber: que é cópia, de quando ela é, e que
+        nada aqui pode ser alterado até a rede voltar. Sem o aviso ele tentaria
+        editar e veria o botão falhar sem entender por quê.
+      */}
+      {modoOffline && (
+        <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-200">
+          <CloudOff className="w-4 h-4 shrink-0 mt-0.5" />
+          <div>
+            <strong>Sem internet — esta é a cópia guardada no aparelho.</strong> Os dados abaixo são
+            os que você baixou
+            {baixadaEm ? ` em ${new Date(baixadaEm).toLocaleString('pt-BR')}` : ''}. A ficha é só
+            para consulta até a rede voltar; para preencher o questionário, use
+            &quot;Executar&quot;.
+          </div>
+        </div>
+      )}
+
       {/* Top action bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <Button
@@ -1451,7 +1529,18 @@ export default function ServiceDetail() {
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
                   {(Array.isArray(report.photos) ? report.photos : [report.photos]).map(
                     (photoName, idx) => {
-                      const photoUrl = serviceReportsService.getFileUrl(report, photoName)
+                      /**
+                       * FOTO COM RESERVA LOCAL (dono, 18/12/2026).
+                       *
+                       * Com rede, a URL do servidor é a mais fresca. Sem rede ela
+                       * não carrega, e a cópia do aparelho (`data:` URI) entra no
+                       * lugar pelo `onError`. Sem essa reserva, a ficha offline
+                       * mostrava quadrado em branco justamente na prova do serviço.
+                       */
+                      const foto = urlDaFoto(fotosLocais, photoName, () =>
+                        serviceReportsService.getFileUrl(report, photoName),
+                      )
+                      const photoUrl = foto.src
 
                       // Acha se esta foto pertence a alguma seção de equipamento
                       let eqLabel = ''
@@ -1484,6 +1573,12 @@ export default function ServiceDetail() {
                           >
                             <img
                               src={photoUrl}
+                              onError={(ev) => {
+                                const alvo = ev.currentTarget
+                                if (foto.fallback && alvo.src !== foto.fallback) {
+                                  alvo.src = foto.fallback
+                                }
+                              }}
                               alt={`Foto do relatório ${idx + 1}`}
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                             />
