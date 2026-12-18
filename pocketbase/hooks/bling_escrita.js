@@ -870,6 +870,60 @@ routerAdd(
       let idProduto = Number(it.produto_id || 0)
       let nomeProduto = String(it.descricao || '')
       const codigo = String(it.produto_codigo || it.codigo || '').trim()
+      /**
+       * REGRA: PRODUTO_ID NAO ATRAVESSA CONTA (corrigido 18/12/2026).
+       *
+       * O VALDECIR ORCAMENTOS descobriu testando: mandar o id de produto de uma
+       * conta num pedido da outra PASSAVA CALADO — o Bling cria o pedido com
+       * outro produto, e o valor fica errado sem ninguem ver. So o CODIGO
+       * invalido era recusado.
+       *
+       * Agora, quando vem produto_id, eu confiro no Bling da conta certa se
+       * ele existe e qual e o codigo, e comparo com o codigo que o chamador
+       * informou (quando informou). Divergiu, paro.
+       */
+      if (idProduto) {
+        let produtoConfere = null
+        try {
+          const rc = $http.send({
+            url: BASE + '/produtos/' + encodeURIComponent(String(idProduto)),
+            method: 'GET',
+            headers: cab,
+            timeout: 25,
+          })
+          if (rc.statusCode >= 200 && rc.statusCode < 300) {
+            produtoConfere = (rc.json && rc.json.data) || null
+          }
+        } catch (_) {}
+        if (!produtoConfere) {
+          return e.json(400, {
+            error:
+              'O produto_id ' +
+              idProduto +
+              ' nao existe no Bling da ' +
+              nomeEmpresa +
+              '. Cada conta tem os seus produtos: use produto_codigo (ex.: CP1500) para a rota '
+                ' resolver na conta certa.',
+          })
+        }
+        if (codigo && String(produtoConfere.codigo || '') !== codigo) {
+          return e.json(400, {
+            error:
+              'O produto_id ' +
+              idProduto +
+              ' na conta ' +
+              nomeEmpresa +
+              ' e "' +
+              String(produtoConfere.codigo || '') +
+              '" (' +
+              String(produtoConfere.nome || '') +
+              '), nao "' +
+              codigo +
+              '". Id de produto nao vale entre contas: confira antes de criar.',
+          })
+        }
+        if (!nomeProduto) nomeProduto = String(produtoConfere.nome || '')
+      }
       if (!idProduto && codigo) {
         let r = null
         try {
