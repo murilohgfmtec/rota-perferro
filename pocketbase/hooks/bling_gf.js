@@ -975,6 +975,391 @@ routerAdd(
 )
 
 /**
+ * ABRE PEDIDO DE VENDA NO BLING DA GF — `POST /backend/v1/bling/gf/pedido`
+ * (18/12/2026)
+ *
+ * PEDIDO DO DONO:
+ *   1. "Negociação de serviço precisa gerar pedido em aberto no bling ao virar venda."
+ *   2. "Negociação de instalação precisa gerar pedido em aberto no bling e ao virar
+ *      venda e criar OS agendada no rota e OP no rota."
+ *   3. "Para abrir um pedido no bling da gf... preencher o campo Loja como GF
+ *      CLIMATIZAÇÃO, e o campo Unidade de negócio, Matriz se for feito pela GF
+ *      matriz, ou GF CLIMATIZAÇÃO LTDA se for uma negociação da GF filial."
+ *
+ * O QUE FOI MEDIDO (18/12/2026), em vez de suposto:
+ *  a) O pedido tem `loja: { id, unidadeNegocio: { id } }`. NÃO existe campo
+ *     texto "Loja": o Bling grava ID numérico.
+ *  b) A API v3 NÃO expõe `/lojas` nem `/unidades-negocio` — 404 nos dois. Os IDs
+ *     só podem ser descobertos pelos pedidos EXISTENTES.
+ *  c) Varrendo os 61 pedidos de 2026 da conta GF, só DUAS combinações
+ *     aparecem preenchidas:
+ *       loja 204479969 · unidade 1403903 → 10 pedidos, TODOS de cliente do Mato
+ *           Grosso (Brito Pneus/Guarantã do Norte, Studio Taurus, Rosana/
+ *           Marcelândia, Vilson/MT...) ⇒ FILIAL (CNPJ 0002-08)
+ *       loja 204479969 · unidade 1403881 → 3 pedidos com o contato "GF
+ *           CLIMATIZACAO LTDA" de CNPJ 48.059.076/0001-19 (matriz, Peabiru/PR)
+ *           ⇒ MATRIZ (CNPJ 0001-19)
+ *     A LOJA é a mesma nas duas (é sempre "GF CLIMATIZAÇÃO"). Quem separa
+ *     matriz de filial é a UNIDADE DE NEGÓCIO.
+ *  d) 46 dos 61 pedidos estão com loja 0 / unidade 0 — é o defeito a corrigir.
+ *
+ * TRAVAS: só admin; simulação por padrão; registro em `bling_escritas`; não
+ * cria contato. JSVM: nada de função no topo; rota com 3º parâmetro.
+ */
+routerAdd(
+  'POST',
+  '/backend/v1/bling/gf/pedido',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    if (e.auth.getString('role') !== 'admin') {
+      return e.forbiddenError('Apenas o administrador abre pedido no Bling da GF.')
+    }
+
+    const BASE = 'https://api.bling.com.br/Api/v3'
+    const LOJA_GF = 204479969
+    const UNIDADE_MATRIZ = 1403881
+    const UNIDADE_FILIAL = 1403903
+
+    const chave = $security.sha256($secrets.get('BLING_GF_CLIENT_SECRET') || '').slice(0, 32)
+    let token = ''
+    try {
+      const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling_gf' })
+      const bruto = cfg.getString('access_token_cifrado') || ''
+      if (bruto) token = $security.decrypt(bruto, chave)
+    } catch (_) {}
+    if (!token) {
+      return e.json(400, {
+        error: 'Bling da GF sem token. Reautorize a conta da GF antes de abrir pedido.',
+      })
+    }
+    const cab = { Authorization: 'Bearer ' + token, Accept: 'application/json' }
+
+    const body = e.requestInfo().body || {}
+    const confirmar = !!body.confirmar
+
+    const empresaId = String(body.empresa_id || '')
+    const unidadePedida = String(body.unidade || '').toLowerCase()
+    let unidade = 0
+    let qualUnidade = ''
+
+    if (empresaId) {
+      let empresa = null
+      try {
+        empresa = $app.findRecordById('empresa', empresaId)
+      } catch (_) {}
+      if (!empresa) return e.json(400, { error: 'Empresa ' + empresaId + ' nao encontrada.' })
+      const cnpj = String(empresa.getString('cnpj') || '').replace(/\D/g, '')
+      if (cnpj === '48059076000208') {
+        unidade = UNIDADE_FILIAL
+        qualUnidade = 'GF CLIMATIZACAO LTDA (filial MT)'
+      } else if (cnpj === '48059076000119') {
+        unidade = UNIDADE_MATRIZ
+        qualUnidade = 'GF CLIMATIZACAO LTDA (matriz PR)'
+      } else {
+        return e.json(400, {
+          error:
+            'A empresa ' +
+            (empresa.getString('apelido') || empresa.getString('razao_social') || empresaId) +
+            ' nao e da GF (CNPJ ' +
+            cnpj +
+            '). Pedido da conta GF so sai pela matriz (48.059.076/0001-19) ou pela filial ' +
+            '(48.059.076/0002-08).',
+        })
+      }
+    } else if (unidadePedida === 'matriz') {
+      unidade = UNIDADE_MATRIZ
+      qualUnidade = 'GF CLIMATIZACAO LTDA (matriz PR)'
+    } else if (unidadePedida === 'filial') {
+      unidade = UNIDADE_FILIAL
+      qualUnidade = 'GF CLIMATIZACAO LTDA (filial MT)'
+    } else {
+      return e.json(400, {
+        error:
+          'Informe a empresa (empresa_id) ou a unidade ("matriz"/"filial"). Sem isso o pedido ' +
+          'sairia sem loja definida — que e o defeito que estamos corrigindo.',
+      })
+    }
+
+    const itens = body.itens || []
+    if (!itens.length) {
+      return e.json(400, { error: 'Informe ao menos um item (produto_codigo e quantidade).' })
+    }
+
+    let contato = null
+    const documento = String(body.numero_documento || '').replace(/\D/g, '')
+    if (body.contato_id) {
+      try {
+        const r = $http.send({
+          url: BASE + '/contatos/' + encodeURIComponent(String(body.contato_id)),
+          method: 'GET',
+          headers: cab,
+          timeout: 25,
+        })
+        if (r.statusCode === 401) {
+          return e.json(401, { error: 'Bling da GF recusou o token (401). Reautorize.' })
+        }
+        if (r.statusCode >= 200 && r.statusCode < 300 && r.json) {
+          const c = (r.json.data || {})[0] || r.json.data || {}
+          contato = {
+            id: Number(c.id || body.contato_id),
+            nome: String(c.nome || ''),
+            tipoPessoa: String(c.tipo || 'J'),
+            numeroDocumento: String(c.numeroDocumento || ''),
+          }
+        }
+      } catch (_) {}
+    } else if (documento) {
+      try {
+        const r = $http.send({
+          url: BASE + '/contatos?numeroDocumento=' + encodeURIComponent(documento) + '&limite=5',
+          method: 'GET',
+          headers: cab,
+          timeout: 25,
+        })
+        if (r.statusCode === 401) {
+          return e.json(401, { error: 'Bling da GF recusou o token (401). Reautorize.' })
+        }
+        if (r.statusCode >= 200 && r.statusCode < 300 && r.json) {
+          const lista = r.json.data || []
+          for (let i = 0; i < lista.length; i++) {
+            const c = lista[i] || {}
+            if (String(c.numeroDocumento || '').replace(/\D/g, '') === documento) {
+              contato = {
+                id: Number(c.id),
+                nome: String(c.nome || ''),
+                tipoPessoa: String(c.tipo || 'J'),
+                numeroDocumento: documento,
+              }
+              break
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (!contato || !contato.id) {
+      return e.json(400, {
+        error:
+          'Contato nao encontrado no Bling da GF pelo documento informado. Cadastre o cliente la ' +
+          'antes: contato novo nao e criado sozinho, para nao duplicar cadastro.',
+        documento: documento,
+      })
+    }
+
+    const itensFinal = []
+    for (let i = 0; i < itens.length; i++) {
+      const it = itens[i] || {}
+      const qtd = Number(it.quantidade || 0)
+      const valor = Number(it.valor || 0)
+      if (!(qtd > 0)) {
+        return e.json(400, {
+          error: 'Quantidade precisa ser maior que zero (item ' + (i + 1) + ').',
+        })
+      }
+      let idProduto = Number(it.produto_id || 0)
+      let nomeProduto = String(it.descricao || '')
+      const codigo = String(it.produto_codigo || it.codigo || '').trim()
+      if (!idProduto && codigo) {
+        let r = null
+        try {
+          r = $http.send({
+            url: BASE + '/produtos?codigo=' + encodeURIComponent(codigo) + '&limite=5',
+            method: 'GET',
+            headers: cab,
+            timeout: 25,
+          })
+        } catch (_) {}
+        if (r && r.statusCode === 429) {
+          return e.json(429, {
+            error: 'Limite do Bling (3 req/s) atingido ao buscar o produto. Tente em segundos.',
+          })
+        }
+        const arr = r && r.json && Array.isArray(r.json.data) ? r.json.data : []
+        for (let k = 0; k < arr.length; k++) {
+          if (String(arr[k].codigo) === codigo && arr[k].id) {
+            idProduto = Number(arr[k].id)
+            if (!nomeProduto) nomeProduto = String(arr[k].nome || '')
+            break
+          }
+        }
+        if (!idProduto) {
+          return e.json(400, {
+            error:
+              'Produto "' +
+              codigo +
+              '" nao existe no Bling da GF. Cadastre o produto na conta da GF: o cadastro da ' +
+              'Perferro e outra conta e tem outros IDs.',
+          })
+        }
+      }
+      if (!idProduto) {
+        return e.json(400, {
+          error: 'Cada item precisa de produto_id ou produto_codigo (ex.: CP840).',
+        })
+      }
+      itensFinal.push({
+        produto: { id: idProduto },
+        quantidade: qtd,
+        valor: valor,
+        descricao: String(it.descricao || nomeProduto || ''),
+        unidade: String(it.unidade || 'UN'),
+      })
+    }
+
+    const hoje = new Date().toISOString().slice(0, 10)
+    const payload = {
+      data: String(body.data || hoje),
+      dataSaida: String(body.data_saida || body.data || hoje),
+      dataPrevista: String(body.data_prevista || body.data || hoje),
+      contato: {
+        id: contato.id,
+        nome: contato.nome,
+        tipoPessoa: contato.tipoPessoa,
+        numeroDocumento: contato.numeroDocumento,
+      },
+      itens: itensFinal,
+      /**
+       * O PONTO DESTA ENTREGA: `loja` com `id` e `unidadeNegocio.id`.
+       * Sem estes dois, o pedido nasce com loja 0 / unidade 0 — como estão 46
+       * dos 61 pedidos de 2026. Com eles, sai no CNPJ certo.
+       */
+      loja: {
+        id: LOJA_GF,
+        unidadeNegocio: { id: unidade },
+      },
+      observacoes: String(body.observacoes || ''),
+      observacoesInternas: String(body.observacoes_internas || ''),
+    }
+    if (body.situacao_id) payload.situacao = { id: Number(body.situacao_id) }
+    if (body.vendedor_id) payload.vendedor = { id: Number(body.vendedor_id) }
+
+    const registrar = function (dados) {
+      try {
+        const col = $app.findCollectionByNameOrId('bling_escritas')
+        const reg = new Record(col)
+        reg.set('tipo', dados.tipo || 'pedido')
+        reg.set('referencia', String(dados.referencia || '').slice(0, 120))
+        reg.set('status', dados.status || 'erro')
+        reg.set('bling_id', String(dados.bling_id || ''))
+        reg.set('bling_numero', String(dados.bling_numero || ''))
+        reg.set('bling_situacao', String(dados.bling_situacao || ''))
+        reg.set('erro', String(dados.erro || '').slice(0, 1000))
+        reg.set('criado_em', new Date().toISOString())
+        reg.set('usuario_id', e.auth.id)
+        reg.set('usuario_nome', e.auth.getString('name') || '')
+        reg.set('confirmado_pelo_usuario', !!dados.confirmado)
+        try {
+          reg.set('payload', dados.payload || {})
+        } catch (_) {}
+        try {
+          reg.set('resposta', dados.resposta || {})
+        } catch (_) {}
+        $app.save(reg)
+      } catch (erro) {
+        $app.logger().error('bling GF escrita: falha ao registrar', 'erro', String(erro))
+      }
+    }
+
+    if (!confirmar) {
+      let soma = 0
+      for (let i = 0; i < itensFinal.length; i++) {
+        soma += itensFinal[i].quantidade * itensFinal[i].valor
+      }
+      registrar({
+        tipo: 'pedido_gf',
+        referencia: 'simulacao',
+        status: 'simulado',
+        confirmado: false,
+        payload: payload,
+      })
+      return e.json(200, {
+        modo: 'simulacao',
+        nada_foi_criado: true,
+        conta: 'GF',
+        loja: { id: LOJA_GF, nome: 'GF CLIMATIZACAO LTDA' },
+        unidade_negocio: { id: unidade, nome: qualUnidade },
+        contato: contato,
+        total: soma,
+        corpo_que_seria_enviado: payload,
+        proximo_passo: 'Chame de novo com confirmar: true para abrir o pedido de verdade.',
+      })
+    }
+
+    let resposta = null
+    try {
+      resposta = $http.send({
+        url: BASE + '/pedidos/vendas',
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+        timeout: 40,
+      })
+    } catch (erro) {
+      registrar({
+        tipo: 'pedido_gf',
+        referencia: 'erro-rede',
+        status: 'erro',
+        erro: String(erro),
+        payload: payload,
+        confirmado: true,
+      })
+      return e.json(502, {
+        error: 'Falha ao falar com o Bling da GF: ' + String(erro).slice(0, 300),
+      })
+    }
+
+    const ok = resposta && resposta.statusCode >= 200 && resposta.statusCode < 300
+    const corpo = (resposta && resposta.json) || {}
+
+    if (!ok) {
+      let msg = 'Bling da GF recusou (' + (resposta ? resposta.statusCode : '?') + ')'
+      try {
+        const err = corpo.error || {}
+        msg += ': ' + (err.message || '') + ' ' + (err.description || '')
+      } catch (_) {}
+      registrar({
+        tipo: 'pedido_gf',
+        referencia: String(body.referencia || 'venda'),
+        status: 'erro',
+        erro: msg,
+        payload: payload,
+        resposta: corpo,
+        confirmado: true,
+      })
+      return e.json(400, { error: msg, corpo_enviado: payload, resposta_bling: corpo })
+    }
+
+    const criado = corpo.data || {}
+    registrar({
+      tipo: 'pedido_gf',
+      referencia: String(body.referencia || 'venda'),
+      status: 'criado',
+      bling_id: criado.id,
+      bling_numero: criado.numero,
+      bling_situacao: 'Em aberto',
+      payload: payload,
+      resposta: corpo,
+      confirmado: true,
+    })
+
+    return e.json(200, {
+      ok: true,
+      conta: 'GF',
+      id: criado.id,
+      numero: criado.numero,
+      loja: { id: LOJA_GF, nome: 'GF CLIMATIZACAO LTDA' },
+      unidade_negocio: { id: unidade, nome: qualUnidade },
+      total: Number(criado.total || 0),
+    })
+  },
+  $apis.requireAuth(),
+)
+
+/**
  * PRODUTOS DO BLING DA GF — `GET /backend/v1/bling/gf/produtos?codigo=CP840`
  *
  * O pedido de venda exige o ID NUMÉRICO do produto. O catálogo do Rota guarda
