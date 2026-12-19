@@ -325,7 +325,7 @@ export default function Stock() {
             placeholder="Filtrar peça, técnico ou equipe..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 bg-slate-900 border-slate-700 text-xs text-white h-9"
+            className="pl-9 bg-slate-900 border-slate-700 text-xs text-white h-11"
           />
         </div>
       </div>

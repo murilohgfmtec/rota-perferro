@@ -307,7 +307,7 @@ export default function Catalog() {
             placeholder="Buscar item por nome ou código..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 bg-slate-900 border-slate-700 text-xs text-slate-200 placeholder:text-slate-500 h-9"
+            className="pl-9 bg-slate-900 border-slate-700 text-xs text-slate-200 placeholder:text-slate-500 h-11"
           />
         </div>
 

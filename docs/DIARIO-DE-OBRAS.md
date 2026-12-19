@@ -18,6 +18,35 @@
 
 ---
 
+## 2026-12-19 · v0.0.638 (0987d77) — correções da consolidação: venda GF, seletor de empresa, 404 e toque
+
+- **O que mudou:**
+  1. **`crm_venda_gf.js` — `criado` declarada.** A variável era usada em 5 pontos e nunca declarada (a do log de auditoria se chama `criadoAudit`). Agora `const criado = (corpo && corpo.data) || {}` fica logo depois do POST do pedido.
+  2. **`EmpresaContext.tsx` — a lista de empresas recarrega a cada mudança de sessão** (`pb.authStore.onChange`), não só na montagem.
+  3. **`clients.ts` — create busca a empresa no servidor quando o seletor está vazio** (`empresaAtivaId()`), como `equipments.ts` já fazia.
+  4. **`NotFound.tsx` — 404 em português** ("Página não encontrada" / "Voltar ao início"), com link de 44 px no lugar dos 118x21.
+  5. **`ui/input.tsx` e `ui/select.tsx` — `h-10` virou `h-11`** (40 → 44 px).
+- **Por quê:** os cinco achados vieram das auditorias de 19/12 (TELAS e PROCESSOS) e foram confirmados por mim no código antes de aceitar. O primeiro é o mais grave e o mais antigo: **o pedido já era criado no Bling e a execução morria na linha seguinte**, então `pedido_bling` não era gravado, a OS não nascia e a OP de instalação não nascia.
+- **Regras tocadas:** R-03, R-04, R-11, R-12, R-21, R-33, R-32 (limpeza pendente).
+- **Verificado como:**
+  - **Venda GF, com bancada local** (`work/audit20/harness/`, roda o arquivo do hook sem rede nem banco): com o arquivo ANTERIOR, o trace mostra `POST /pedidos/vendas` respondido e em seguida `ReferenceError: criado is not defined`, `pedido_bling` = `""`, 0 OS, 0 OP. Com o arquivo CORRIGIDO, o mesmo trace grava `pedido_bling` = `"300"`, cria a OS e cria a `OP-0001`.
+  - **Seletor de empresa, na tela** (preview, Chrome, login real): antes, o `aria-label` logo após entrar era "Empresa ativa: nenhuma", com `disabled=true` e `localStorage` sem `rota.empresa_ativa`; agora é "Empresa ativa: Perferro. Toque para trocar.", habilitado, e a chave é gravada.
+  - **404, na tela:** `/rota-que-nao-existe` mostra "404 · Página não encontrada · Voltar ao início", e o alvo mede 141x**44** px (era 118x21).
+  - **Login, na tela:** os dois campos medem **44** px de altura (eram 40).
+- **Fora do escopo:** (a) os campos de busca de `/servicos`, `/clientes`, `/catalogo` e `/estoques` **continuam com 36 px**, porque essas telas fixam `h-9` no próprio `Input` e o `className` da tela vence o do componente — precisa de ajuste tela por tela, não entrou nesta rodada; (b) os nomes de equipamento `1036AB · Climatizador SE NOME DA MARCA` e o nome cortado do equipamento 1 continuam como estão (é dado, não código); (c) limpeza dos dois registros de teste — **não executada**, ver abaixo.
+- **Risco conhecido:** a correção da venda GF só vale depois de o preview/produção receberem esta versão. No código anterior, toda venda de empresa GF com pedido aceito pelo Bling ficou **sem número gravado, sem OS e sem OP** — os registros afetados estão listados na pendência de limpeza. Não consultei o Bling para saber quantos pedidos isso gerou.
+
+### Pendência de limpeza — precisa de admin (não executada em 19/12)
+
+Apaguei **nada**, porque a limpeza exige `role='admin'` e eu não tenho a senha do admin (medido: `perf...@gmail.com` com o valor antigo devolve 400). Os dois registros estão medidos e **sem vínculo** — nenhuma OS, relatório, equipamento, negociação, conserto, OP ou proposta aponta para eles:
+
+| Coleção          | id                | O que é                                                                               |
+| ---------------- | ----------------- | ------------------------------------------------------------------------------------- |
+| `service_orders` | `etoxunawjek8b52` | OS-2026-1213 "Instalação — QA11 INSTALACAO GF MT", `open`, empresa GF MT, 0 relatório |
+| `clients`        | `pzgbi0vse7tfjha` | "gabrielly teste", `notes` = "excluir após o termino", criado 18/11/2026              |
+
+**Como fechar:** apagar os dois em Skip › Collections (ou me passar uma credencial de admin por variável de ambiente). Contagens de referência antes da limpeza: 222 clientes, 32 OS, 20 negociações, 102 equipamentos, 132 itens de catálogo, 33 de estoque, 19 relatórios, 29 propostas.
+
 ## AUTORIZAÇÃO DE PUBLICAÇÃO — 2026-12-18 20:48 (dono)
 
 **Autorização registrada nesta entrada, para atender à R-31.**

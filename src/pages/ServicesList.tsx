@@ -190,7 +190,7 @@ export default function ServicesList() {
             placeholder="Buscar por número (ex: OS-2025), título, cliente ou equipamento..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 bg-slate-900 border-slate-700 text-xs text-slate-200 placeholder:text-slate-500 h-9"
+            className="pl-9 bg-slate-900 border-slate-700 text-xs text-slate-200 placeholder:text-slate-500 h-11"
           />
         </div>
 
@@ -198,7 +198,7 @@ export default function ServicesList() {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+            className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D] h-11"
           >
             <option value="all">Todos os Estados</option>
             <option value="open">Aberto</option>
@@ -213,7 +213,7 @@ export default function ServicesList() {
             <select
               value={techFilter}
               onChange={(e) => setTechFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D]"
+              className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D] h-11"
             >
               <option value="all">Todos os Técnicos</option>
               {technicians.map((t) => (
