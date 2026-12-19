@@ -509,6 +509,39 @@ routerAdd(
     if (body.previsao_fechamento) {
       reg.set('previsao_fechamento', String(body.previsao_fechamento))
     }
+    /**
+     * R-03 (19/12/2026): EMPRESA DA NEGOCIACAO.
+     *
+     * Este hook montava o registro sem `empresa_id`: a negociação criada pelo
+     * funil nascia órfã e sumia da própria lista, que filtra por `?empresa=`.
+     * O `beforeSend` do SDK não salva, porque ele só age em URL `/api/` e esta
+     * rota é `/backend/v1/`.
+     *
+     * Ordem: `empresa_id` do corpo (a tela manda a empresa ativa); a empresa da
+     * sessão quando o usuário só tem uma; e, sem nenhuma das duas, RECUSA —
+     * gravar órfão é pior que pedir para escolher a empresa no seletor.
+     */
+    let empresaDaNeg = String(body.empresa_id || body.empresa || '').trim()
+    if (!empresaDaNeg) {
+      try {
+        const quemCria = $app.findRecordById('users', userId)
+        const listaEmp = quemCria.getStringSlice('empresas')
+        if (listaEmp && listaEmp.length === 1) empresaDaNeg = String(listaEmp[0])
+      } catch (_) {}
+    }
+    if (!empresaDaNeg) {
+      return e.json(400, {
+        error:
+          'Escolha a empresa no seletor do topo antes de criar a negociação: sem empresa ela não aparece no funil.',
+      })
+    }
+    try {
+      $app.findRecordById('empresa', empresaDaNeg)
+    } catch (_) {
+      return e.json(400, { error: 'Empresa ' + empresaDaNeg + ' não encontrada.' })
+    }
+    reg.set('empresa_id', empresaDaNeg)
+
     const nomeCriador = e.auth.getString('name') || e.auth.email()
     reg.set('criado_por', userId)
     reg.set('criado_por_nome', nomeCriador)

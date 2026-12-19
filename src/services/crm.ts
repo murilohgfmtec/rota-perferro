@@ -1,4 +1,5 @@
 import pb from '@/lib/pocketbase/client'
+import { empresaAtivaIdSincrono } from '@/lib/empresaAtiva'
 
 /**
  * Serviço do módulo comercial (CRM).
@@ -650,11 +651,17 @@ export const crmService = {
     responsavel_id?: string
     /** Revendedor/parceiro do negócio (07/12/2026). Vazio = venda direta. */
     revendedor_id?: string
+    /**
+     * Empresa dona da negociação (R-03, 19/12/2026). Sem ela a negociação nasce
+     * órfã e some do funil, que lista por `?empresa=`. A tela manda a empresa
+     * ativa; o servidor recusa (400) se não vier e não conseguir deduzir.
+     */
+    empresa_id?: string
   }): Promise<{ ok: boolean; erro?: string; id?: string }> {
     const res = await fetch(`${baseUrl}/backend/v1/crm/negociacoes`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
-      body: JSON.stringify(dados),
+      body: JSON.stringify({ ...dados, empresa_id: dados.empresa_id || empresaAtivaIdSincrono() }),
     })
     const corpo = await res.json().catch(() => ({}))
     if (!res.ok) return { ok: false, erro: corpo.error || 'Não foi possível criar.' }

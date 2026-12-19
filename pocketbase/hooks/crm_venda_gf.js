@@ -524,6 +524,13 @@ onRecordAfterUpdateSuccess((e) => {
          * simplesmente não nascia, sem erro visível.
          */
         ordem.set('status', 'aberta')
+        /**
+         * R-21 (19/12/2026): a OP da venda GF nascia com `qtd` nulo — o gatilho
+         * da Perferro grava `qtd` e esta OP não gravava. No painel de produção
+         * (`producao.js`, `qtd_itens: r.get('qtd')`) a instalação aparecia com
+         * 0 peças. Grava 1, que é a instalação inteira como uma unidade.
+         */
+        ordem.set('qtd', 1)
         ordem.set('prev_inicio', somarDias(hoje, 1))
         ordem.set('prev_fim', dataOs)
         ordem.set(

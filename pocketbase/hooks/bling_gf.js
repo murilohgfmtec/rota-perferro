@@ -771,6 +771,13 @@ routerAdd(
         headers: cab,
         timeout: 30,
       })
+      if (r.statusCode === 429) {
+        falha =
+          'O Bling limitou as chamadas (429) na pagina ' +
+          pagina +
+          '. Tente de novo em alguns segundos; nada foi gravado.'
+        break
+      }
       if (r.statusCode < 200 || r.statusCode >= 300) {
         falha = 'Bling respondeu ' + r.statusCode + ' na pagina ' + pagina
         break
@@ -780,10 +787,13 @@ routerAdd(
       if (!arr.length) break
       for (let i = 0; i < arr.length; i++) lista.push(arr[i])
       if (arr.length < 100) break
-      const alvo = Date.now() + 400
-      while (Date.now() < alvo) {
-        /* 3 req/s */
-      }
+      /**
+       * R-22 (19/12/2026): aqui havia `while (Date.now() < alvo) {}` para
+       * respeitar os 3 req/s do Bling. O JSVM roda os hooks numa thread unica:
+       * essa espera BLOQUEIA o servidor inteiro e, com varias paginas, trava
+       * login e OS de todo mundo. Nao existe espera segura no hook — o ritmo
+       * tem que vir do cliente. Um 429 e tratado acima, sem esperar.
+       */
     }
 
     const filtrados = []
@@ -808,13 +818,13 @@ routerAdd(
         situacao_id: p.situacao ? Number(p.situacao.id || 0) : 0,
       }
       if (comItens) {
-        if (i > 0) {
-          const t = Date.now() + 400
-          while (Date.now() < t) {
-            /* 3 req/s */
-          }
-        }
+        /**
+         * R-22 (19/12/2026): a espera ativa de 400 ms entre um pedido e outro
+         * foi removida — bloqueava a thread unica do JSVM. Se o Bling limitar
+         * (429), o item sai com o aviso `limite_bling` em vez de travar o app.
+         */
         let det = null
+        let limiteBling = false
         try {
           const rd = $http.send({
             url: BASE + '/pedidos/vendas/' + p.id,
@@ -822,6 +832,7 @@ routerAdd(
             headers: cab,
             timeout: 30,
           })
+          if (rd.statusCode === 429) limiteBling = true
           if (rd.statusCode >= 200 && rd.statusCode < 300) det = (rd.json && rd.json.data) || null
         } catch (_) {}
         const itens = []
@@ -837,6 +848,7 @@ routerAdd(
           }
         }
         item.itens = itens
+        if (limiteBling) item.limite_bling = true
       }
       saida.push(item)
     }
@@ -1097,6 +1109,18 @@ routerAdd(
         if (r.statusCode === 401) {
           return e.json(401, { error: 'Bling da GF recusou o token (401). Reautorize.' })
         }
+        /**
+         * R-13 (19/12/2026): 429 tratado ANTES do ramo generico. Sem isto, um
+         * limite do Bling caia em "contato nao encontrado" e mandava o usuario
+         * cadastrar um cliente que ja existe.
+         */
+        if (r.statusCode === 429) {
+          return e.json(429, {
+            error:
+              'O Bling da GF limitou as chamadas (429) ao procurar o contato. ' +
+              'Tente de novo em alguns segundos; nada foi criado.',
+          })
+        }
         if (r.statusCode >= 200 && r.statusCode < 300 && r.json) {
           const c = (r.json.data || {})[0] || r.json.data || {}
           contato = {
@@ -1117,6 +1141,14 @@ routerAdd(
         })
         if (r.statusCode === 401) {
           return e.json(401, { error: 'Bling da GF recusou o token (401). Reautorize.' })
+        }
+        /* R-13 (19/12/2026): mesmo tratamento do 429 do bloco por contato_id. */
+        if (r.statusCode === 429) {
+          return e.json(429, {
+            error:
+              'O Bling da GF limitou as chamadas (429) ao procurar o contato. ' +
+              'Tente de novo em alguns segundos; nada foi criado.',
+          })
         }
         if (r.statusCode >= 200 && r.statusCode < 300 && r.json) {
           const lista = r.json.data || []
@@ -1191,6 +1223,67 @@ routerAdd(
           })
         }
       }
+      /**
+       * R-07 (19/12/2026): TRAVA PRODUTO x CONTA.
+       *
+       * Antes desta trava, `produto_id` vindo do corpo passava direto para o
+       * Bling da GF sem nenhuma conferida. Id de produto da Perferro existe
+       * como numero na conta da GF, mas aponta para OUTRO produto: o pedido
+       * saia com o item errado e ninguem percebia.
+       *
+       * A rota nova `pedido-empresa` ja fazia esta conferida; agora a legada
+       * faz igual: le o produto no Bling DA GF e, se veio um codigo, exige que
+       * o codigo bata. Sem isso, recusa.
+       */
+      if (!idProduto) {
+        return e.json(400, {
+          error: 'Cada item precisa de produto_id ou produto_codigo (ex.: CP840).',
+        })
+      }
+      try {
+        const rc = $http.send({
+          url: BASE + '/produtos/' + encodeURIComponent(String(idProduto)),
+          method: 'GET',
+          headers: cab,
+          timeout: 25,
+        })
+        if (rc.statusCode === 429) {
+          return e.json(429, {
+            error: 'Limite do Bling (3 req/s) ao conferir o produto. Tente em segundos.',
+          })
+        }
+        if (rc.statusCode === 404) {
+          return e.json(400, {
+            error:
+              'O produto_id ' +
+              idProduto +
+              ' nao existe no Bling da GF. Id de produto vale so dentro da conta que o criou: ' +
+              'use produto_codigo (ex.: CP840) para a busca ser feita na conta certa.',
+          })
+        }
+        if (rc.statusCode >= 200 && rc.statusCode < 300) {
+          const prod = (rc.json && rc.json.data) || {}
+          const codigoBling = String(prod.codigo || '')
+          if (codigo && codigoBling && codigo !== codigoBling) {
+            return e.json(400, {
+              error:
+                'Divergencia de produto: o id ' +
+                idProduto +
+                ' no Bling da GF e o codigo "' +
+                codigoBling +
+                '", nao "' +
+                codigo +
+                '". Nada foi criado.',
+            })
+          }
+          if (!nomeProduto) nomeProduto = String(prod.nome || '')
+        }
+      } catch (err) {
+        return e.json(400, {
+          error: 'Nao consegui conferir o produto no Bling da GF: ' + String(err),
+        })
+      }
+
       if (!idProduto) {
         return e.json(400, {
           error: 'Cada item precisa de produto_id ou produto_codigo (ex.: CP840).',
@@ -1229,7 +1322,11 @@ routerAdd(
       observacoes: String(body.observacoes || ''),
       observacoesInternas: String(body.observacoes_internas || ''),
     }
-    if (body.situacao_id) payload.situacao = { id: Number(body.situacao_id) }
+    /**
+     * R-09 (19/12/2026): terceiro ponto. `situacao` na criacao faz o Bling
+     * recusar com VALIDATION_ERROR 50. Quem muda situacao usa a rota de PATCH.
+     */
+    if (false && body.situacao_id) payload.situacao = { id: Number(body.situacao_id) }
     if (body.vendedor_id) payload.vendedor = { id: Number(body.vendedor_id) }
 
     const registrar = function (dados) {
@@ -1463,10 +1560,11 @@ routerAdd(
       } catch (err) {
         saida[c] = { status: 0, erro: String(err) }
       }
-      if (i < caminhos.length - 1) {
-        const alvo = Date.now() + 400
-        while (Date.now() < alvo) {}
-      }
+      /**
+       * R-22 (19/12/2026): removida a espera ativa de 400 ms entre as tres
+       * chamadas desta rota de diagnostico. Ela travava a thread unica do JSVM
+       * — requisicao mais cara do sistema por causa de uma rota de teste.
+       */
     }
     return e.json(200, { conta: 'GF', respostas: saida })
   },

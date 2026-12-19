@@ -431,7 +431,13 @@ routerAdd(
     if (marcaCriacao) {
       payload.observacoesInternas = (payload.observacoesInternas + ' ' + marcaCriacao).trim()
     }
-    if (body.situacao_id) {
+    /**
+     * R-09 (19/12/2026): `situacao_id` deixou de ser enviado tambem aqui.
+     * Mandar `situacao: {id: N}` na criacao faz o Bling recusar o pedido com
+     * VALIDATION_ERROR 50 (o proprio crm_venda_pedido_bling.js documenta).
+     * Quem muda situacao usa PATCH /pedido/{id}/situacao/{situacao}.
+     */
+    if (false && body.situacao_id) {
       payload.situacao = { id: Number(body.situacao_id) }
     }
 
@@ -3161,6 +3167,7 @@ routerAdd(
 
     const id = e.request.pathValue('id')
     if (!id) return e.json(400, { error: 'Informe o id da ordem de produção.' })
+    const confirmar = e.requestInfo().body && e.requestInfo().body.confirmar === true
 
     const chave = $security.sha256($secrets.get('BLING_CLIENT_SECRET') || '').slice(0, 32)
     const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
@@ -3172,6 +3179,60 @@ routerAdd(
     } catch (_) {}
     if (!token) token = $secrets.get('BLING_ACCESS_TOKEN') || ''
     if (!token) return e.json(400, { error: 'Bling sem token. Autorize o Bling antes.' })
+
+    /**
+     * R-10 (19/12/2026): SIMULACAO OBRIGATORIA.
+     *
+     * Esta era a unica rota de escrita do arquivo sem `confirmar`: um DELETE
+     * vindo do chat apagava a OP no Bling direto, sem previa e sem volta
+     * (apagar OP no Bling nao tem desfazer; o caminho e cancelar).
+     *
+     * Agora lê a OP, devolve o que seria apagado e so apaga com
+     * `confirmar: true`. O padrao e sempre simular.
+     */
+    if (!confirmar) {
+      let numeroOp = ''
+      let situacaoOp = ''
+      let totalOp = 0
+      let aviso = ''
+      try {
+        const ro = $http.send({
+          url: 'https://api.bling.com.br/Api/v3/ordens-producao/' + encodeURIComponent(String(id)),
+          method: 'GET',
+          headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+          timeout: 30,
+        })
+        if (ro.statusCode === 404) {
+          return e.json(404, { error: 'Ordem de produção ' + String(id) + ' não existe no Bling.' })
+        }
+        if (ro.statusCode >= 200 && ro.statusCode < 300) {
+          const o = (ro.json && ro.json.data) || {}
+          numeroOp = o.numero || ''
+          situacaoOp = (o.situacao && o.situacao.descricao) || ''
+          totalOp = Number(o.total || 0)
+        } else {
+          aviso = 'Não consegui ler a OP antes (Bling respondeu ' + ro.statusCode + ').'
+        }
+      } catch (err) {
+        aviso = 'Não consegui ler a OP antes: ' + String(err)
+      }
+      try {
+        $app
+          .logger()
+          .info('OP simulacao de exclusao no Bling', 'ordens-producao', String(id), numeroOp)
+      } catch (_) {}
+      return e.json(200, {
+        modo: 'simulacao',
+        nada_foi_apagado: true,
+        id: String(id),
+        numero: numeroOp,
+        situacao: situacaoOp,
+        total: totalOp,
+        aviso: aviso,
+        como_confirmar:
+          'Repita a chamada com {"confirmar": true} para apagar no Bling. A exclusão não tem desfazer.',
+      })
+    }
 
     const r = $http.send({
       url: 'https://api.bling.com.br/Api/v3/ordens-producao/' + encodeURIComponent(String(id)),
@@ -3393,7 +3454,11 @@ routerAdd(
         idDestino: Number(depositoDestino),
       }
     }
-    if (body.situacao_id) {
+    /**
+     * R-09 (19/12/2026): removido daqui tambem — ver o comentario no pedido de
+     * venda. `situacao` na criacao da OP era recusado pelo Bling.
+     */
+    if (false && body.situacao_id) {
       payload.situacao = { id: Number(body.situacao_id) }
     }
 
