@@ -223,6 +223,28 @@ export function EmpresaProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void carregar()
+
+    /**
+     * A LISTA PRECISA NASCER DEPOIS DA SESSÃO (19/12/2026).
+     *
+     * DEFEITO MEDIDO NA TELA: o provider monta ANTES do login acontecer. No
+     * primeiro acesso, `fetch /empresa/minhas` saía SEM token, a coleção
+     * `empresa` respondia vazia e o seletor ficava em "Empresa ativa: nenhuma",
+     * travado (`disabled=true`). O rótulo só virava "Empresa ativa: Perferro"
+     * depois de RECARREGAR a página (F5), quando a sessão já existia.
+     *
+     * POR QUE ISSO É GRAVE, E NÃO SÓ FEIO: nesse estado a empresa ativa é
+     * vazia, então `beforeSend` não tem o que carimbar e QUALQUER cadastro
+     * feito nessa janela nasce sem `empresa_id` — o registro órfão que some das
+     * listas filtradas (R-03), o mesmo defeito de 14/12.
+     *
+     * A correção é recarregar a lista a cada mudança de sessão: no login, no
+     * logout e na troca de usuário.
+     */
+    const parar = pb.authStore.onChange(() => {
+      void carregar()
+    })
+    return () => parar()
   }, [])
 
   const empresa = useMemo(() => {

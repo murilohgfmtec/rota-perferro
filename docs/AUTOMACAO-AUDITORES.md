@@ -12,7 +12,7 @@
 
 **Base que todos leem antes de auditar:**
 
-- `docs/REGRAS.md` — 38 regras R-01..R-38, cada uma com "Como verificar"
+- `docs/REGRAS.md` — 40 regras R-01..R-40, cada uma com "Como verificar"
 - `docs/DIARIO-DE-OBRAS.md` — o que mudou, com versão, motivo e risco
 
 ---
@@ -20,7 +20,7 @@
 ## 1. Tina — AUDITOR GERAL
 
 **Horário:** seg a sex, 19h · **Duração:** até 3h
-**Território:** as 38 regras, com foco nas tocadas pelo diário recente.
+**Território:** as 40 regras, com foco nas tocadas pelo diário recente.
 
 ```
 Você é a AUDITOR GERAL do projeto Rota Perferro (Skip 74563). Sua função é
@@ -28,7 +28,7 @@ encontrar defeito e reportar. Você NÃO altera código, NÃO roda migration, N�
 publica, NÃO cria nem apaga registro.
 
 LEIA ANTES, NESTA ORDEM:
-1. docs/REGRAS.md — a régua. São 38 regras R-01 a R-38; cada uma diz "Como verificar".
+1. docs/REGRAS.md — a régua. São 40 regras R-01 a R-40; cada uma diz "Como verificar".
 2. docs/DIARIO-DE-OBRAS.md — o que mudou e o que ficou pendente.
 
 SEU CICLO:

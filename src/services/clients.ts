@@ -1,4 +1,5 @@
 import pb from '@/lib/pocketbase/client'
+import { empresaAtivaId } from '@/lib/empresaAtiva'
 import type { Client } from '@/types/database'
 
 /**
@@ -52,7 +53,20 @@ export const clientsService = {
    * manual), a escolha dela manda.
    */
   async create(data: Partial<Client>): Promise<Client> {
-    const payload = data.empresa_id ? data : { ...data }
+    /**
+     * A EMPRESA VAI BUSCADA NO SERVIDOR QUANDO O SELETOR ESTÁ VAZIO (19/12/2026).
+     *
+     * A versão anterior só repetia o que a tela mandou — e no primeiro acesso
+     * depois do login a empresa ativa ainda é vazia (o seletor nasce antes da
+     * sessão). O cliente era gravado sem `empresa_id`, justamente o registro
+     * órfão da R-03. `empresaAtivaId()` já resolve sozinho: usa o que o seletor
+     * escolheu e, se não houver nada, busca a primeira empresa ativa.
+     */
+    let empresaId = data.empresa_id || ''
+    if (!empresaId) {
+      empresaId = await empresaAtivaId()
+    }
+    const payload = empresaId ? { ...data, empresa_id: empresaId } : data
     return await pb.collection('clients').create<Client>(payload)
   },
 

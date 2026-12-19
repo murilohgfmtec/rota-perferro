@@ -157,7 +157,9 @@ POST /backend/v1/bling/cancelar-pedido
 
 ## 8. Loja e unidade de negócio — como foram descobertas
 
-A API v3 **não expõe** `/lojas` nem `/unidades-negocio` (404 nos dois). Os IDs só aparecem nos pedidos existentes. Varrendo os **61 pedidos de 2026** da conta GF:
+A API v3 **não expõe** `/lojas` nem `/unidades-negocio` (404 nos dois). Os IDs só aparecem nos pedidos existentes. Varrendo os pedidos de 2026 da conta GF — **59** deles entram na tabela abaixo:
+
+> **Correção de 19/12/2026 (achado do AUDITOR PROCESSOS):** este parágrafo dizia "61 pedidos" e a tabela soma **59** (10 + 3 + 46). Os dois números são de medições diferentes e eu não registrei quais 2 pedidos ficaram de fora, então não atribuo causa: fica registrado que **59** é o número que a tabela fecha e **61** é o que a leitura original contou. Quem for conferir deve reler o Bling, não esta tabela.
 
 | Loja      | Unidade     | Quantos | Quem                                                                       | Conclusão     |
 | --------- | ----------- | ------- | -------------------------------------------------------------------------- | ------------- |

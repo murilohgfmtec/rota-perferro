@@ -336,6 +336,21 @@ onRecordAfterUpdateSuccess((e) => {
 
     const ok = resposta && resposta.statusCode >= 200 && resposta.statusCode < 300
     const corpo = (resposta && resposta.json) || {}
+    /**
+     * O PEDIDO QUE O BLING ACABOU DE CRIAR (19/12/2026).
+     *
+     * DEFEITO MEDIDO: o resto do hook usava `criado.numero` e `criado` NUNCA
+     * foi declarada neste arquivo (a variável do log de auditoria se chama
+     * `criadoAudit`). Resultado: ReferenceError na PRIMEIRA linha depois do
+     * POST — o pedido já existia no Bling e a execução morria ali. Consequência
+     * medida em três lugares: `pedido_bling` da negociação não era gravado, a
+     * OS não nascia e a OP de instalação não nascia. O erro caía no catch do
+     * topo e só virava linha de log ('venda GF -> pedido falhou').
+     *
+     * Sem id/numero na resposta o objeto fica vazio DE PROPÓSITO: o campo
+     * `pedido_bling` tem de ficar vazio a gravar um id interno (R-12).
+     */
+    const criado = (corpo && corpo.data) || {}
 
     try {
       const col = $app.findCollectionByNameOrId('bling_escritas')
