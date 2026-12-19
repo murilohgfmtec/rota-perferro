@@ -1,57 +1,41 @@
 # Rotinas da equipe — estado e como mudar
 
-**Atualizado:** 18/12/2026 21:15
+**Atualizado:** 18/12/2026 21:25
 
 ## Estado das automações
 
-| Bot                | Automação                                      | Cron atual     | Todo dia?  | Ação                                 |
-| ------------------ | ---------------------------------------------- | -------------- | ---------- | ------------------------------------ |
-| SISTEMAS (gerente) | Consolidação da auditoria · `ac84c0a2238dc018` | `0 5 * * *`    | ✅ sim     | nada                                 |
-| Tina               | Auditoria geral (diária) · `1a5463f67f9e8655`  | `0 19 * * *`   | ✅ sim     | desligar a antiga `3c0d874377b74ea4` |
-| AUDITOR BLING      | `5b926f59d43a1943`                             | `0 21 * * 1-5` | ❌ seg–sex | **bloqueado** — ver abaixo           |
-| AUDITOR DADOS      | `564fe43811bee0af`                             | `0 22 * * 1-5` | ❌ seg–sex | pendente                             |
-| ADUITOR TELAS      | (a confirmar id)                               | `0 0 * * 1-5`  | ❌ seg–sex | pendente                             |
-| AUDITOR PROCESSOS  | (a confirmar id)                               | `0 2 * * 1-5`  | ❌ seg–sex | pendente                             |
+| Bot                | Automação nova                                | Cron         | Todo dia? | Estado                         |
+| ------------------ | --------------------------------------------- | ------------ | --------- | ------------------------------ |
+| SISTEMAS (gerente) | Consolidação · `ac84c0a2238dc018`             | `0 5 * * *`  | ✅        | ativa                          |
+| Tina               | Auditoria geral (diária) · `1a5463f67f9e8655` | `0 19 * * *` | ✅        | ativa                          |
+| AUDITOR BLING      | (criando)                                     | `0 21 * * *` | ✅        | ⏳ pedido enviado              |
+| AUDITOR DADOS      | Auditoria Dados (diária) · `36cc1cb743c0e124` | `0 22 * * *` | ✅        | **ativa** — 1ª rodada hoje 22h |
+| ADUITOR TELAS      | (criando)                                     | `0 0 * * *`  | ✅        | ⏳ pedido enviado              |
+| AUDITOR PROCESSOS  | (na fila)                                     | `0 2 * * *`  | ✅        | 🔒 limite de tarefas abertas   |
 
-## Chats de origem (onde o `update` passaria, se o dono preferir esse caminho)
+**Rotinas antigas (seg–sex):** desligadas pelo dono em 18/12, exceto a da Tina — que ele manteve de propósito. Se a antiga da Tina rodar junto com a nova, o relatório avisa no cabeçalho.
 
-| Bot                     | Chat                                     |
-| ----------------------- | ---------------------------------------- |
-| Tina (automação antiga) | `b58a7935-35c5-4ef1-88b3-e309ab1879da`   |
-| AUDITOR BLING           | (job `5b926f59d43a1943` — não informado) |
-| AUDITOR DADOS           | `20db0e2e-bc55-4696-840d-7b0dd8233d6f`   |
+## O bloqueio que exigiu criar tudo de novo (medido por BLING e DADOS, 18/12)
 
-## O bloqueio real (medido pelo AUDITOR BLING e confirmado pelo AUDITOR DADOS, 18/12)
-
-**O agendador de cada bot só edita jobs do chat onde o job nasceu.** As automações dos auditores foram criadas no **chat direto do dono** com cada bot. Quando outro chat (a sessão de tarefa) tenta alterar, a resposta é:
+O agendador de cada bot só edita jobs do chat onde o job nasceu. As automações antigas nasceram no chat direto do dono com cada bot; a sessão de tarefa não as alcança:
 
 > _"Job <id> is not accessible from this channel. Do not add a replacement: if the original is enabled, it keeps running."_
 
-**Duas coisas que NÃO funcionam** (testadas pelo BLING):
+Duas coisas NÃO funcionam (testadas):
 
-1. Editar `cron/jobs.json` por fora — o gateway mantém os jobs em memória e reescreve o arquivo no evento seguinte. Testou com job de teste: a alteração foi revertida.
-2. Criar um substituto pelo próprio bot — a ferramenta proíbe explicitamente enquanto o original estiver ativo, para não duplicar.
+1. Editar `cron/jobs.json` por fora — o gateway mantém os jobs em memória e reescreve o arquivo.
+2. Criar substituto com o original ativo — a ferramenta proíbe.
 
-**O que funcionou:** a Tina conseguiu criar uma automação **nova, com nome diferente** ("... (diária)"), e o dono desliga a antiga no painel. Isso só passou porque a nova nasceu com nome próprio, não como substituta declarada.
+**O que funciona:** desligar a antiga no painel e criar uma **nova com nome próprio** ("... diária"), em vez de tentar substituir.
 
-## Os dois caminhos
+## Chats de origem (registro histórico)
 
-### Caminho A — o dono desliga a antiga e o bot cria a nova
+| Bot           | Chat                                   | Job antigo         |
+| ------------- | -------------------------------------- | ------------------ |
+| Tina          | `b58a7935-35c5-4ef1-88b3-e309ab1879da` | `3c0d874377b74ea4` |
+| AUDITOR DADOS | `20db0e2e-bc55-4696-840d-7b0dd8233d6f` | `564fe43811bee0af` |
+| AUDITOR BLING | não informado                          | `5b926f59d43a1943` |
 
-1. Dono desativa a automação antiga no painel.
-2. Com a antiga desligada, o bot aceita criar a nova (sem o guard de duplicidade).
-3. Bot cria com cron `* * * * *` diário no horário dele.
+## Regra para qualquer automação nova
 
-### Caminho B — o dono altera direto no chat onde ela vive
-
-Abrir o chat em que a automação foi criada e pedir a troca ali. É o único lugar onde o `update` passa.
-
-**Recomendação:** Caminho A, porque o dono não quer mais falar com os outros bots — e desativar no painel não exige conversa.
-
-## Texto para o dono colar no chat de cada bot (se escolher o Caminho B)
-
-> Altere a automação de auditoria para rodar TODOS OS DIAS, inclusive sábado e domingo, mantendo o mesmo horário e a entrega neste chat. Confirme o id e o cron gravado.
-
-## Regra para a próxima automação criada
-
-**Criar a automação já com frequência diária.** Mudar depois esbarra nesse bloqueio de chat. Vale para qualquer bot novo da equipe.
+**Criar já com a frequência final.** Mudar depois esbarra no bloqueio de chat: a automação nasce amarrada a um chat e só ali pode ser editada.
