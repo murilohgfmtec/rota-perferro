@@ -1,6 +1,6 @@
 # Rotinas da equipe — estado
 
-**Atualizado:** 18/12/2026 21:40
+**Atualizado:** 18/12/2026 21:45
 
 ## Automações diárias
 
@@ -38,12 +38,31 @@ Duas coisas NÃO funcionam (testadas):
 
 Não são auditores e não têm rotina diária: cada teste cria e apaga dado real, então o valor está na qualidade, não na frequência.
 
-| Bot                 | Papel                                                            | Conector Skip    | Plano de teste                                                                                                                                                                                                                      |
-| ------------------- | ---------------------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| VALDECIR            | usuário de teste — fluxo geral (cliente, OS, negociação, agenda) | a confirmar      | aguardando resposta                                                                                                                                                                                                                 |
-| VALDECIR ORÇAMENTOS | usuário de teste — catálogo, orçamento, desconto, condição       | ❌ **NÃO ATIVO** | 1) orçamento do jeito do dono (2 CP1400, 30% + 5x); 2) mesmo modelo na Perferro e na GF MT + produto sem `bling_produto_id` + `produto_id` de outra conta; 3) desconto e condição fora do padrão, comparando proposta × OS × pedido |
+### VALDECIR — fluxo geral (cliente, OS, negociação, agenda)
+
+**Conector Skip:** ❌ NÃO ATIVO — mas a **API do Rota responde** a ele (token válido, `/backend/v1/crm/etapas` 200). Ou seja: ele consegue chamar rota, só não consegue ler arquivo do projeto nem gravar o relatório em `docs/auditoria/`.
+
+**Entendimento (18/12):** correto nas três regras duras.
+
+**Tarefas que propôs testar primeiro:**
+
+1. _"Cadastra o cliente tal, CNPJ 12.345.678/0001-99"_ — CNPJ com pontuação, cliente que já existe e cliente novo; quer ver se duplica ou casa errado.
+2. _"Abre orçamento do CP1500 pra ele, 12x"_ — negociação sem item, condição de pagamento faltando, modo revendedor (caso ORC-2026-1587).
+3. _"Agenda a instalação pra terça de manhã"_ — OS sem técnico, dois serviços no mesmo meio-dia, reserva do dia seguinte.
+
+### VALDECIR ORÇAMENTOS — catálogo, orçamento, desconto, condição
+
+**Conector Skip:** ❌ NÃO ATIVO
+
+**Entendimento (18/12):** correto nas três regras duras.
+
+**Tarefas que propôs testar primeiro:**
+
+1. Orçamento do jeito do dono (2 CP1400, 30% na entrega + 5x) — item como SERVIÇO, preço de catálogo, condição gravada, total no detalhe.
+2. Mesmo modelo na Perferro e na GF MT + produto sem `bling_produto_id` + `produto_id` de outra conta.
+3. Desconto e condição fora do padrão, comparando proposta × OS × pedido.
 
 **Especificação:** `docs/TESTE-DE-USUARIO-VALDECIR.md`
 **Acesso de tela:** `docs/ACESSO-DE-TESTE.md` (usuário só-leitura para os auditores logarem)
 
-**Pendência:** ativar o conector Skip nos dois VALDECIR. Sem ele o relatório fica no chat, não em `docs/auditoria/`. O ORÇAMENTOS reportou que o Maestro pede ativação na conta "AUDITOR PROCESSOS" — conferir se os botões de conector apontam para a conta certa no painel.
+**Pendência:** ativar o conector Skip nos dois VALDECIR. Os dois reportaram que o Maestro pede ativação na conta **"AUDITOR PROCESSOS"** — sinal de que os botões de conector no painel apontam para a conta errada. Conferir.
