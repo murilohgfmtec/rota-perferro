@@ -13,7 +13,15 @@
 | ADUITOR TELAS      | (a confirmar id)                               | `0 0 * * 1-5`  | ❌ seg–sex | pendente                             |
 | AUDITOR PROCESSOS  | (a confirmar id)                               | `0 2 * * 1-5`  | ❌ seg–sex | pendente                             |
 
-## O bloqueio real (medido pelo AUDITOR BLING, 18/12)
+## Chats de origem (onde o `update` passaria, se o dono preferir esse caminho)
+
+| Bot                     | Chat                                     |
+| ----------------------- | ---------------------------------------- |
+| Tina (automação antiga) | `b58a7935-35c5-4ef1-88b3-e309ab1879da`   |
+| AUDITOR BLING           | (job `5b926f59d43a1943` — não informado) |
+| AUDITOR DADOS           | `20db0e2e-bc55-4696-840d-7b0dd8233d6f`   |
+
+## O bloqueio real (medido pelo AUDITOR BLING e confirmado pelo AUDITOR DADOS, 18/12)
 
 **O agendador de cada bot só edita jobs do chat onde o job nasceu.** As automações dos auditores foram criadas no **chat direto do dono** com cada bot. Quando outro chat (a sessão de tarefa) tenta alterar, a resposta é:
 
