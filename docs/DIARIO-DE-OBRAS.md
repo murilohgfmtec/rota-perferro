@@ -18,6 +18,31 @@
 
 ---
 
+---
+
+## 2026-12-19 · v0.0.641 (47d4f5b) — achados do AUDITOR BLING e do AUDITOR DADOS de 18/12 (noite)
+
+- **O que mudou:**
+  1. **`bling_gf.js` — três esperas ativas removidas (R-22).** `while (Date.now() < alvo)` em `/bling/gf/pedidos-situacao` (duas: paginação e itens) e em `/bling/gf/teste` (uma). A da paginação virou tratamento de 429 imediato; a dos itens marca `limite_bling: true` no item; a do teste saiu sem substituto (é rota de diagnóstico).
+  2. **`bling_escrita.js` — `DELETE /bling/ordem-producao/{id}` agora SIMULA (R-10).** Leu a OP antes e devolve `{modo:'simulacao', nada_foi_apagado:true, numero, situacao, total}`; só apaga com `{"confirmar": true}`. Era a única rota de escrita do arquivo sem prévia.
+  3. **`situacao_id` fora da criação nos três pontos que faltavam (R-09):** `/bling/pedido`, `/bling/ordem-producao` e a legada `/bling/gf/pedido`.
+  4. **`bling_gf.js` — ramo 429 no contato da rota legada (R-13).** Antes, um limite do Bling caía em "contato não encontrado" e mandava cadastrar cliente que já existe. Aplicado nos dois blocos (`contato_id` e `documento`).
+  5. **`bling_gf.js` — trava produto × conta na rota legada (R-07).** `produto_id` agora é conferido no Bling DA GF; se veio `produto_codigo` junto, o código tem de bater; 404 vira mensagem explicando que id de produto vale só dentro da conta.
+  6. **`crm_negociacoes.js` + `src/services/crm.ts` — `empresa_id` na negociação (R-03).** O hook montava o registro sem empresa: negociação criada pelo funil nascia órfã e sumia do próprio funil. A tela passou a mandar `empresa_id`; o hook resolve na ordem corpo → empresa única do usuário → **recusa 400**.
+  7. **`crm_venda_gf.js` — `qtd` na OP da venda GF (R-21).** A OP nascia com `qtd` nulo e o painel de produção mostrava 0 peças.
+- **Por quê:** os sete vieram dos relatórios de 18/12 **da noite** (`auditor-bling-2026-12-18-21h.md`, `auditor-dados-2026-12-18-22h.md`). **Eu não os tinha lido:** na consolidação das 05:10 filtrei arquivos por `2026-12-19` no nome e descartei os de 18/12 como "de ontem", quando eram a rodada da noite anterior. O dono cobrou a autoria do achado do `criado` — é do AUDITOR BLING, não minha.
+- **Regras tocadas:** R-03, R-07, R-09, R-10, R-13, R-21, R-22.
+- **Verificado como (chamada real, token de admin):**
+  - **R-10:** `DELETE /bling/ordem-producao/27392423962` sem `confirmar` → **200** `{"modo":"simulacao","nada_foi_apagado":true,"numero":1499}`. A OP 1499 continua no Bling.
+  - **R-03:** `POST /crm/negociacoes` sem `empresa_id` → **400** "Escolha a empresa no seletor do topo". Com `empresa_id` → 200 e, relido por `GET`, `empresa_id = '7jpc01khta0rxxk'`. Registro de teste apagado em seguida.
+  - **R-09:** `POST /bling/pedido` simulado com `situacao_id: 6` → `corpo_que_seria_enviado` **sem** a chave `situacao`.
+  - **R-07:** id de produto da Perferro (`16112735813`) na rota da GF → **400** explicando que id vale só na conta que o criou. Com `produto_codigo: CP1400` e GF Matriz → 200, unidade 1403881.
+  - **R-22:** a mesma chamada respondeu **429 imediato** quando o Bling limitou e entrou normalmente na tentativa seguinte — antes travava a thread.
+- **Fora do escopo:** R-06 — a rota legada `/bling/gf/pedido` continua registrada (o achado pedia responder 410); **não desativei** porque ainda não medi quem a chama. Também fora: R-26 (`bling_vendedores` só com `id`), R-20 (número aleatório em `crm_agendar.js`), os 4 `pedido_bling` com id interno (R-12) e os nomes de equipamento.
+- **Risco conhecido:** a trava R-07 faz **uma chamada a mais ao Bling por item** na rota legada e aumenta a chance de 429 em pedido com muitos itens. É o preço de não deixar produto de outra conta passar calado; quem puder deve usar `pedido-empresa`, que já validava.
+
+---
+
 ## 2026-12-19 · v0.0.638 (0987d77) — correções da consolidação: venda GF, seletor de empresa, 404 e toque
 
 - **O que mudou:**
