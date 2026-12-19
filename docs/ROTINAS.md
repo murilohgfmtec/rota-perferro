@@ -1,19 +1,17 @@
 # Rotinas da equipe — estado
 
-**Atualizado:** 18/12/2026 21:45
+**Atualizado:** 18/12/2026 21:50
 
-## Automações diárias
+## Automações diárias — 6 de 6 criadas
 
-| Bot                | Automação                                     | Cron         | Estado                     |
-| ------------------ | --------------------------------------------- | ------------ | -------------------------- |
-| SISTEMAS (gerente) | Consolidação · `ac84c0a2238dc018`             | `0 5 * * *`  | ✅ ativa                   |
-| Tina               | Auditoria geral (diária) · `1a5463f67f9e8655` | `0 19 * * *` | ✅ ativa                   |
-| AUDITOR BLING      | Auditoria Bling diária · `46261d0b53433a27`   | `0 21 * * *` | ✅ ativa — 1ª rodada 19/12 |
-| AUDITOR DADOS      | Auditoria Dados (diária) · `36cc1cb743c0e124` | `0 22 * * *` | ✅ ativa — 1ª rodada 18/12 |
-| ADUITOR TELAS      | Auditoria Telas diária · `074d8cc011173e3e`   | `0 0 * * *`  | ✅ ativa — 1ª rodada 19/12 |
-| AUDITOR PROCESSOS  | (não criada)                                  | `0 2 * * *`  | 🔒 falta criar             |
-
-**5 de 6 criadas.** Falta o AUDITOR PROCESSOS.
+| Bot                | Automação                                       | Cron         | Estado                     |
+| ------------------ | ----------------------------------------------- | ------------ | -------------------------- |
+| SISTEMAS (gerente) | Consolidação · `ac84c0a2238dc018`               | `0 5 * * *`  | ✅ ativa                   |
+| Tina               | Auditoria geral (diária) · `1a5463f67f9e8655`   | `0 19 * * *` | ✅ ativa                   |
+| AUDITOR BLING      | Auditoria Bling diária · `46261d0b53433a27`     | `0 21 * * *` | ✅ ativa — 1ª rodada 19/12 |
+| AUDITOR DADOS      | Auditoria Dados (diária) · `36cc1cb743c0e124`   | `0 22 * * *` | ✅ ativa — 1ª rodada 18/12 |
+| ADUITOR TELAS      | Auditoria Telas diária · `074d8cc011173e3e`     | `0 0 * * *`  | ✅ ativa — 1ª rodada 19/12 |
+| AUDITOR PROCESSOS  | Auditoria Processos diária · `d372d716bdbd032b` | `0 2 * * *`  | ✅ ativa — 1ª rodada 19/12 |
 
 **Rotinas antigas (seg–sex):** desligadas pelo dono em 18/12, exceto a da Tina — mantida de propósito. Se a antiga dela rodar junto com a nova, o relatório avisa no cabeçalho.
 
@@ -40,13 +38,13 @@ Não são auditores e não têm rotina diária: cada teste cria e apaga dado rea
 
 ### VALDECIR — fluxo geral (cliente, OS, negociação, agenda)
 
-**Conector Skip:** ❌ NÃO ATIVO — mas a **API do Rota responde** a ele (token válido, `/backend/v1/crm/etapas` 200). Ou seja: ele consegue chamar rota, só não consegue ler arquivo do projeto nem gravar o relatório em `docs/auditoria/`.
+**Conector Skip:** ❌ NÃO ATIVO — mas a **API do Rota responde** a ele (token válido, `/backend/v1/crm/etapas` 200). Ele consegue chamar rota; não consegue ler arquivo do projeto nem gravar o relatório em `docs/auditoria/`.
 
 **Entendimento (18/12):** correto nas três regras duras.
 
 **Tarefas que propôs testar primeiro:**
 
-1. _"Cadastra o cliente tal, CNPJ 12.345.678/0001-99"_ — CNPJ com pontuação, cliente que já existe e cliente novo; quer ver se duplica ou casa errado.
+1. _"Cadastra o cliente tal, CNPJ 12.345.678/0001-99"_ — CNPJ com pontuação, cliente que já existe e cliente novo; ver se duplica ou casa errado.
 2. _"Abre orçamento do CP1500 pra ele, 12x"_ — negociação sem item, condição de pagamento faltando, modo revendedor (caso ORC-2026-1587).
 3. _"Agenda a instalação pra terça de manhã"_ — OS sem técnico, dois serviços no mesmo meio-dia, reserva do dia seguinte.
 
@@ -65,4 +63,16 @@ Não são auditores e não têm rotina diária: cada teste cria e apaga dado rea
 **Especificação:** `docs/TESTE-DE-USUARIO-VALDECIR.md`
 **Acesso de tela:** `docs/ACESSO-DE-TESTE.md` (usuário só-leitura para os auditores logarem)
 
-**Pendência:** ativar o conector Skip nos dois VALDECIR. Os dois reportaram que o Maestro pede ativação na conta **"AUDITOR PROCESSOS"** — sinal de que os botões de conector no painel apontam para a conta errada. Conferir.
+**Pendência única:** ativar o conector Skip nos dois VALDECIR. Os dois reportaram que o Maestro pede ativação na conta **"AUDITOR PROCESSOS"** — sinal de que os botões de conector no painel apontam para a conta errada. Conferir no painel.
+
+## A ordem da madrugada
+
+| Hora | Quem                              |
+| ---- | --------------------------------- |
+| 19h  | Tina                              |
+| 21h  | AUDITOR BLING                     |
+| 22h  | AUDITOR DADOS                     |
+| 00h  | ADUITOR TELAS                     |
+| 02h  | AUDITOR PROCESSOS                 |
+| 05h  | SISTEMAS (consolidação)           |
+| 08h  | dono recebe o relatório e publica |
