@@ -33,8 +33,9 @@
   - **Seletor de empresa, na tela** (preview, Chrome, login real): antes, o `aria-label` logo após entrar era "Empresa ativa: nenhuma", com `disabled=true` e `localStorage` sem `rota.empresa_ativa`; agora é "Empresa ativa: Perferro. Toque para trocar.", habilitado, e a chave é gravada.
   - **404, na tela:** `/rota-que-nao-existe` mostra "404 · Página não encontrada · Voltar ao início", e o alvo mede 141x**44** px (era 118x21).
   - **Login, na tela:** os dois campos medem **44** px de altura (eram 40).
-- **Fora do escopo:** (a) os campos de busca de `/servicos`, `/clientes`, `/catalogo` e `/estoques` **continuam com 36 px**, porque essas telas fixam `h-9` no próprio `Input` e o `className` da tela vence o do componente — precisa de ajuste tela por tela, não entrou nesta rodada; (b) os nomes de equipamento `1036AB · Climatizador SE NOME DA MARCA` e o nome cortado do equipamento 1 continuam como estão (é dado, não código); (c) limpeza dos dois registros de teste — **não executada**, ver abaixo.
+- **Fora do escopo:** (a) os nomes de equipamento `1036AB · Climatizador SE NOME DA MARCA` e o nome cortado do equipamento 1 continuam como estão (é dado, não código, e corrigir nome de equipamento do cliente não é decisão minha); (b) limpeza dos dois registros de teste — **não executada**, ver abaixo.
 - **Risco conhecido:** a correção da venda GF só vale depois de o preview/produção receberem esta versão. No código anterior, toda venda de empresa GF com pedido aceito pelo Bling ficou **sem número gravado, sem OS e sem OP** — os registros afetados estão listados na pendência de limpeza. Não consultei o Bling para saber quantos pedidos isso gerou.
+- **Complemento (v0.0.639, f33c896):** os campos de busca de `/clientes`, `/servicos`, `/catalogo` e `/estoques` fixavam `h-9` na própria tela, e o `className` da tela vence o do componente — por isso só trocar o `ui/input.tsx` não tinha efeito neles. Ajustados um por um para `h-11`. Medido na tela depois do build: `/clientes` 44 px no campo de busca; `/servicos` 44 px na busca e 44 px no seletor de status (eram 36 e 41).
 
 ### Pendência de limpeza — precisa de admin (não executada em 19/12)
 
