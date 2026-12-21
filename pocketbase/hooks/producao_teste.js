@@ -28,16 +28,20 @@ routerAdd(
       return e.forbiddenError('Apenas o administrador verifica a produção.')
     }
 
+    const configs = $app.findRecordsByFilter(
+      'bling_config', 'chave = {:c}', '', 1, 0, { c: 'bling' },
+    )
+    if (!configs[0]?.getBool('importar_ops')) {
+      return e.json(409, { error: 'A importação de OPs do Bling está desativada.' })
+    }
+
     const BASE = 'https://api.bling.com.br/Api/v3'
     const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
     const clientId = $secrets.get('BLING_CLIENT_ID') || ''
     if (!segredo) return e.json(400, { error: 'Sem BLING_CLIENT_SECRET configurado.' })
 
     const chave = $security.sha256(segredo).slice(0, 32)
-    let cfg = null
-    try {
-      cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
-    } catch (_) {}
+    const cfg = configs[0]
 
     let accessToken = ''
     try {

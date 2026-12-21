@@ -36,13 +36,15 @@
  */
 cronAdd('producao_sync', '0 7,11,15,19 * * *', () => {
   try {
+    const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+    if (!cfg.getBool('importar_ops')) return
+
     const BASE = 'https://api.bling.com.br/Api/v3'
     const segredo = $secrets.get('BLING_CLIENT_SECRET') || ''
     const clientId = $secrets.get('BLING_CLIENT_ID') || ''
     if (!segredo) return
 
     const chave = $security.sha256(segredo).slice(0, 32)
-    const cfg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
 
     // ---------- token ----------
     let accessToken = ''
