@@ -3,9 +3,10 @@
 migrate((app) => {
   const matriz = '08grye8guls62sa'
   const filial = 'si1dityvn35fz2i'
-  const empresas = app.findRecordsByFilter(
-    'empresa', 'id = {:pr} || id = {:mt}', '', 2, 0, { pr: matriz, mt: filial },
-  )
+  const empresas = app.findRecordsByFilter('empresa', 'id = {:pr} || id = {:mt}', '', 2, 0, {
+    pr: matriz,
+    mt: filial,
+  })
   if (!empresas.length) return // Instância nova sem estes dados históricos.
   if (empresas.length !== 2) throw new Error('Não consegui identificar a matriz e a filial da GF.')
   const documento = (registro) => registro.getString('cnpj').replace(/\D/g, '')
@@ -21,7 +22,9 @@ migrate((app) => {
     if (direto) return direto
     let cliente = op.getString('client_id')
     if (!cliente && op.getString('negociacao_id')) {
-      cliente = app.findRecordById('crm_negociacoes', op.getString('negociacao_id')).getString('client_id')
+      cliente = app
+        .findRecordById('crm_negociacoes', op.getString('negociacao_id'))
+        .getString('client_id')
     }
     return cliente ? app.findRecordById('clients', cliente).getString('name') : ''
   }
@@ -32,9 +35,9 @@ migrate((app) => {
     ['OP-0010', 'VILSON EMILIANO TOSETTO'],
   ]
   for (const [numero, cliente] of transferencias) {
-    const candidatas = app.findRecordsByFilter(
-      'producao_ordens', 'numero = {:numero}', '', 2, 0, { numero },
-    )
+    const candidatas = app.findRecordsByFilter('producao_ordens', 'numero = {:numero}', '', 2, 0, {
+      numero,
+    })
     const op = candidatas[0]
     if (
       candidatas.length !== 1 ||
@@ -89,7 +92,10 @@ migrate((app) => {
   nova.set('origem_ref', 'negociacao:' + canaa.id)
   nova.set('modelo', 'CP1500')
   nova.set('descricao', 'Climatizador evaporativo CP1500 — Canaã / Buritis Centro Automotivo')
-  nova.set('observacoes', 'A venda prevê instalação por conta do parceiro Proseg e frete CIF. Datas de produção a confirmar.')
+  nova.set(
+    'observacoes',
+    'A venda prevê instalação por conta do parceiro Proseg e frete CIF. Datas de produção a confirmar.',
+  )
   nova.set('qtd', 1)
   // A OP aponta para a negociação. Não salvar a negociação ganha aqui:
   // seus gatilhos de venda podem emitir um pedido no Bling.

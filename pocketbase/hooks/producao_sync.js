@@ -47,11 +47,13 @@ routerAdd(
       return e.forbiddenError('Apenas o administrador sincroniza as ordens de produção.')
     }
 
-    const configs = $app.findRecordsByFilter(
-      'bling_config', 'chave = {:c}', '', 1, 0, { c: 'bling' },
-    )
+    const configs = $app.findRecordsByFilter('bling_config', 'chave = {:c}', '', 1, 0, {
+      c: 'bling',
+    })
     if (!configs[0]?.getBool('importar_ops')) {
-      return e.json(409, { error: 'A importação de OPs do Bling está desativada. O painel usa as OPs criadas no Rota.' })
+      return e.json(409, {
+        error: 'A importação de OPs do Bling está desativada. O painel usa as OPs criadas no Rota.',
+      })
     }
 
     const q = e.request.url.query()

@@ -55,7 +55,9 @@ function ReautorizacaoBling() {
       }
       window.location.assign(destino.href)
     } catch {
-      toast.error(`Não foi possível abrir a autorização do Bling ${conta.nome}. Entre como administrador e tente novamente.`)
+      toast.error(
+        `Não foi possível abrir a autorização do Bling ${conta.nome}. Entre como administrador e tente novamente.`,
+      )
       setContaEmAutorizacao(null)
     }
   }

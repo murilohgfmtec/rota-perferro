@@ -47,9 +47,9 @@ routerAdd(
       return e.forbiddenError('Apenas o administrador busca detalhes da produção.')
     }
 
-    const configs = $app.findRecordsByFilter(
-      'bling_config', 'chave = {:c}', '', 1, 0, { c: 'bling' },
-    )
+    const configs = $app.findRecordsByFilter('bling_config', 'chave = {:c}', '', 1, 0, {
+      c: 'bling',
+    })
     if (!configs[0]?.getBool('importar_ops')) {
       return e.json(409, { error: 'A importação de detalhes de OPs do Bling está desativada.' })
     }
