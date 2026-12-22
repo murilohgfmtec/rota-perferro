@@ -616,9 +616,12 @@ onRecordUpdate((e) => {
   const neg = e.record
   const anterior = neg.original()
   const etapaId = neg.getString('etapa_id')
-  const entrouNaEtapaDeVenda = etapaId && etapaId !== anterior.getString('etapa_id') &&
+  const entrouNaEtapaDeVenda =
+    etapaId &&
+    etapaId !== anterior.getString('etapa_id') &&
     e.app.findRecordById('crm_etapas', etapaId).getBool('eh_ganho')
-  const virouVenda = anterior.getString('status') !== 'ganha' &&
+  const virouVenda =
+    anterior.getString('status') !== 'ganha' &&
     (neg.getString('status') === 'ganha' || entrouNaEtapaDeVenda)
   if (virouVenda) {
     require(__hooks + '/lib/crm_venda.js').validarVenda(e.app, neg)
@@ -629,9 +632,13 @@ onRecordUpdate((e) => {
 
 onRecordCreate((e) => {
   const etapaId = e.record.getString('etapa_id')
-  if (e.record.getString('status') === 'ganha' ||
-    (etapaId && e.app.findRecordById('crm_etapas', etapaId).getBool('eh_ganho'))) {
-    throw new BadRequestError('Crie a negociação em aberto e conclua a venda depois de cadastrar o orçamento.')
+  if (
+    e.record.getString('status') === 'ganha' ||
+    (etapaId && e.app.findRecordById('crm_etapas', etapaId).getBool('eh_ganho'))
+  ) {
+    throw new BadRequestError(
+      'Crie a negociação em aberto e conclua a venda depois de cadastrar o orçamento.',
+    )
   }
   e.next()
 }, 'crm_negociacoes')

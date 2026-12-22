@@ -11,7 +11,11 @@ function classificarPorTexto(item) {
   if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack/.test(texto)) {
     return 'product'
   }
-  if (/bomba|inversor|correia|rolamento|placa evaporativa|motor|helice|cubo|eixo|cabo|polia|swing/.test(texto)) {
+  if (
+    /bomba|inversor|correia|rolamento|placa evaporativa|motor|helice|cubo|eixo|cabo|polia|swing/.test(
+      texto,
+    )
+  ) {
     return 'part'
   }
   return ''
@@ -52,7 +56,12 @@ function catalogoDoItem(app, item) {
 
 function orcamentoAtual(app, negociacao) {
   const [proposta] = app.findRecordsByFilter(
-    'crm_propostas', 'negociacao_id = {:id}', '-versao,-criado_em', 1, 0, { id: negociacao.id },
+    'crm_propostas',
+    'negociacao_id = {:id}',
+    '-versao,-criado_em',
+    1,
+    0,
+    { id: negociacao.id },
   )
   return proposta
 }
@@ -81,22 +90,33 @@ function validarVenda(app, negociacao) {
     id: negociacao.getString('client_id'),
   })
   if (!cliente || !documentoValido(cliente.getString('document'))) {
-    throw new BadRequestError('Preencha um CPF ou CNPJ válido no cadastro do cliente antes de concluir a venda.')
+    throw new BadRequestError(
+      'Preencha um CPF ou CNPJ válido no cadastro do cliente antes de concluir a venda.',
+    )
   }
 
   const itens = lerOrcamento(app, negociacao)
-  if (!itens.length) throw new BadRequestError('Inclua os itens no orçamento antes de concluir a venda.')
+  if (!itens.length)
+    throw new BadRequestError('Inclua os itens no orçamento antes de concluir a venda.')
   const demanda = new Map()
   for (const item of itens) {
     if (!['part', 'product', 'service'].includes(item.tipo)) {
-      throw new BadRequestError('Vincule o item “' + item.nome + '” ao catálogo para identificar se é produto, peça ou serviço.')
+      throw new BadRequestError(
+        'Vincule o item “' +
+          item.nome +
+          '” ao catálogo para identificar se é produto, peça ou serviço.',
+      )
     }
     if (!(item.quantidade > 0) || !Number.isFinite(item.quantidade)) {
-      throw new BadRequestError('Informe uma quantidade válida no orçamento para “' + item.nome + '”.')
+      throw new BadRequestError(
+        'Informe uma quantidade válida no orçamento para “' + item.nome + '”.',
+      )
     }
     if (item.tipo !== 'part') continue
     if (!item.catalogo) {
-      throw new BadRequestError('Vincule a peça “' + item.nome + '” ao catálogo para conferir o estoque.')
+      throw new BadRequestError(
+        'Vincule a peça “' + item.nome + '” ao catálogo para conferir o estoque.',
+      )
     }
     const atual = demanda.get(item.catalogo)
     if (atual) atual.quantidade += item.quantidade
@@ -106,21 +126,33 @@ function validarVenda(app, negociacao) {
   const faltas = []
   for (const [id, item] of demanda) {
     const estoque = app.findRecordsByFilter(
-      'stock_items', 'catalog_item_id = {:id} && stock_type = "team"', '', 0, 0, { id },
+      'stock_items',
+      'catalog_item_id = {:id} && stock_type = "team"',
+      '',
+      0,
+      0,
+      { id },
     )
-    const saldo = estoque.reduce((total, registro) => total + Number(registro.get('quantity') || 0), 0)
+    const saldo = estoque.reduce(
+      (total, registro) => total + Number(registro.get('quantity') || 0),
+      0,
+    )
     if (saldo + 1e-9 < item.quantidade) {
       faltas.push(item.nome + ' (necessário ' + item.quantidade + ', disponível ' + saldo + ')')
     }
   }
-  if (faltas.length) throw new BadRequestError('Estoque geral insuficiente: ' + faltas.join('; ') + '.')
+  if (faltas.length)
+    throw new BadRequestError('Estoque geral insuficiente: ' + faltas.join('; ') + '.')
 }
 
 function garantirOp(app, negociacao, itens, datas) {
   const [existente] = app.findRecordsByFilter(
     'producao_ordens',
     'origem != "bling" && (negociacao_id = {:neg} || origem_ref = {:ref} || (id = {:id} && negociacao_id = ""))',
-    '', 1, 0, {
+    '',
+    1,
+    0,
+    {
       id: negociacao.getString('producao_ordem_id'),
       neg: negociacao.id,
       ref: 'negociacao:' + negociacao.id,
@@ -143,7 +175,10 @@ function garantirOp(app, negociacao, itens, datas) {
   let numero = ''
   for (let tentativa = 0; tentativa < 20; tentativa++) {
     const candidato = prefixo + String((base + tentativa) % 1000000).padStart(6, '0')
-    if (!app.findRecordsByFilter('producao_ordens', 'numero = {:n}', '', 1, 0, { n: candidato }).length) {
+    if (
+      !app.findRecordsByFilter('producao_ordens', 'numero = {:n}', '', 1, 0, { n: candidato })
+        .length
+    ) {
       numero = candidato
       break
     }
@@ -157,7 +192,10 @@ function garantirOp(app, negociacao, itens, datas) {
   ordem.set('modelo', itens[0].nome)
   ordem.set('descricao', negociacao.getString('titulo'))
   ordem.set('observacoes', itens.map((item) => item.quantidade + ' × ' + item.nome).join('\n'))
-  ordem.set('qtd', itens.reduce((soma, item) => soma + item.quantidade, 0))
+  ordem.set(
+    'qtd',
+    itens.reduce((soma, item) => soma + item.quantidade, 0),
+  )
   ordem.set('empresa_id', negociacao.getString('empresa_id'))
   ordem.set('client_id', negociacao.getString('client_id'))
   ordem.set('negociacao_id', negociacao.id)
@@ -170,4 +208,11 @@ function garantirOp(app, negociacao, itens, datas) {
   return ordem
 }
 
-module.exports = { classificarPorTexto, documentoValido, orcamentoAtual, lerOrcamento, validarVenda, garantirOp }
+module.exports = {
+  classificarPorTexto,
+  documentoValido,
+  orcamentoAtual,
+  lerOrcamento,
+  validarVenda,
+  garantirOp,
+}
