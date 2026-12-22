@@ -456,7 +456,8 @@ export default function ComercialFunil() {
       return
     }
     try {
-      await crmService.moverNegociacao(neg.id, etapaId)
+      const resultado = await crmService.moverNegociacao(neg.id, etapaId)
+      if (!resultado.ok) throw new Error(resultado.erro || 'Não foi possível mover.')
       setNegociacoes((atual) =>
         atual.map((n) => (n.id === neg.id ? { ...n, etapa_id: etapaId, etapa: etapa.nome } : n)),
       )

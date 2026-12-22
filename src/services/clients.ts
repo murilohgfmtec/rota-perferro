@@ -1,5 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import { empresaAtivaId } from '@/lib/empresaAtiva'
+import { validarCpfCnpj } from '@/lib/documento'
 import type { Client } from '@/types/database'
 
 /**
@@ -53,6 +54,8 @@ export const clientsService = {
    * manual), a escolha dela manda.
    */
   async create(data: Partial<Client>): Promise<Client> {
+    const documento = validarCpfCnpj(data.document)
+    if (!documento.valido) throw new Error(documento.mensagem)
     /**
      * A EMPRESA VAI BUSCADA NO SERVIDOR QUANDO O SELETOR ESTÁ VAZIO (19/12/2026).
      *

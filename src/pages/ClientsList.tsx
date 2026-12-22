@@ -25,6 +25,7 @@ import { useNavigate } from 'react-router-dom'
 import { generateQRCodeSvg, getPublicEquipmentUrl } from '@/lib/qrcode'
 import { useAuth } from '@/contexts/AuthContext'
 import { toast } from 'sonner'
+import { validarCpfCnpj } from '@/lib/documento'
 
 export default function ClientsList() {
   const navigate = useNavigate()
@@ -144,6 +145,11 @@ export default function ClientsList() {
       return
     }
     if (!clientName.trim()) return
+    const documentoValidado = validarCpfCnpj(document)
+    if (!documentoValidado.valido) {
+      toast.error(documentoValidado.mensagem)
+      return
+    }
     setSaving(true)
     try {
       await clientsService.create({
@@ -356,9 +362,12 @@ export default function ClientsList() {
                   />
                 </div>
                 <div className="space-y-1">
-                  <Label className="text-xs text-slate-300">CNPJ / CPF</Label>
+                  <Label className="text-xs text-slate-300">
+                    CNPJ / CPF <span className="text-[#81C64D]">*</span>
+                  </Label>
                   <div className="flex gap-2">
                     <Input
+                      required
                       placeholder="Ex: 00.000.000/0001-00"
                       value={document}
                       onChange={(e) => setDocument(e.target.value)}
@@ -379,8 +388,8 @@ export default function ClientsList() {
                     </Button>
                   </div>
                   <p className="text-[10px] text-slate-500">
-                    CNPJ de empresa: preenche razão social, endereço e telefone sozinho ao sair do
-                    campo. CPF é manual.
+                    Obrigatório e validado pelos dígitos verificadores. CNPJ preenche os dados da
+                    Receita ao sair do campo; CPF é manual.
                   </p>
                 </div>
               </div>

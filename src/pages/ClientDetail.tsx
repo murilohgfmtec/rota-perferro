@@ -29,6 +29,7 @@ import { generateQRCodeSvg, getPublicEquipmentUrl, downloadQRCodePng } from '@/l
 import { getServiceStatusLabel } from '@/lib/labels'
 import { useAuth } from '@/contexts/AuthContext'
 import { toast } from 'sonner'
+import { validarCpfCnpj } from '@/lib/documento'
 
 export default function ClientDetail() {
   const { id } = useParams<{ id: string }>()
@@ -218,6 +219,13 @@ export default function ClientDetail() {
   const handleSaveClient = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!client || !clientForm.name?.trim()) return
+    if ((clientForm.document || '').trim() !== (client.document || '').trim()) {
+      const documento = validarCpfCnpj(clientForm.document)
+      if (!documento.valido) {
+        toast.error(documento.mensagem)
+        return
+      }
+    }
     setSavingClient(true)
     try {
       const updated = await clientsService.update(client.id, clientForm)
@@ -294,6 +302,12 @@ export default function ClientDetail() {
             )}
             {client.document && (
               <p className="text-xs text-slate-500 mt-1">CNPJ / CPF: {client.document}</p>
+            )}
+            {!client.document && (
+              <p className="text-xs text-amber-300 mt-1 flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5" />
+                Cadastro legado sem CPF/CNPJ. Complete o documento quando tiver a informação.
+              </p>
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -688,6 +702,12 @@ export default function ClientDetail() {
                     onChange={(e) => setClientForm({ ...clientForm, document: e.target.value })}
                     className="bg-slate-900 border-slate-700 text-xs text-white"
                   />
+                  {!client.document && !clientForm.document?.trim() && (
+                    <p className="text-[10px] text-amber-300">
+                      Este cadastro é legado. Você pode salvar os demais dados e completar o
+                      documento depois.
+                    </p>
+                  )}
                 </div>
               </div>
 
