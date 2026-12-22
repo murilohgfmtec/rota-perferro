@@ -47,6 +47,13 @@ routerAdd(
       return e.forbiddenError('Apenas o administrador busca detalhes da produção.')
     }
 
+    const configs = $app.findRecordsByFilter(
+      'bling_config', 'chave = {:c}', '', 1, 0, { c: 'bling' },
+    )
+    if (!configs[0]?.getBool('importar_ops')) {
+      return e.json(409, { error: 'A importação de detalhes de OPs do Bling está desativada.' })
+    }
+
     const q = e.request.url.query()
     // UMA ordem por chamada. O parâmetro é aceito por compatibilidade, mas o
     // teto é 3 — acima disso o tempo de resposta cresce e a tela fica pior.
@@ -59,7 +66,7 @@ routerAdd(
 
     let token = ''
     try {
-      const reg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+      const reg = configs[0]
       const bruto = reg.getString('access_token_cifrado') || ''
       if (bruto && segredo) token = $security.decrypt(bruto, chave)
     } catch (_) {}

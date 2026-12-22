@@ -47,6 +47,13 @@ routerAdd(
       return e.forbiddenError('Apenas o administrador sincroniza as ordens de produção.')
     }
 
+    const configs = $app.findRecordsByFilter(
+      'bling_config', 'chave = {:c}', '', 1, 0, { c: 'bling' },
+    )
+    if (!configs[0]?.getBool('importar_ops')) {
+      return e.json(409, { error: 'A importação de OPs do Bling está desativada. O painel usa as OPs criadas no Rota.' })
+    }
+
     const q = e.request.url.query()
     const completo = q.get('completo') === '1'
     // Teto de ordens lidas por rodada. O cron usa o padrão; o botão da tela
@@ -59,7 +66,7 @@ routerAdd(
     const chave = $security.sha256(segredo).slice(0, 32)
     let token = ''
     try {
-      const reg = $app.findFirstRecordByFilter('bling_config', 'chave = {:c}', { c: 'bling' })
+      const reg = configs[0]
       const bruto = reg.getString('access_token_cifrado') || ''
       if (bruto && segredo) token = $security.decrypt(bruto, chave)
     } catch (_) {}

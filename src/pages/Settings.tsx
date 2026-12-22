@@ -30,6 +30,62 @@ import {
 import { toast } from 'sonner'
 import UserManagementSection from '@/components/UserManagementSection'
 import { useAuth } from '@/contexts/AuthContext'
+import pb from '@/lib/pocketbase/client'
+
+const CONTAS_BLING = [
+  { nome: 'Perferro', rota: '/backend/v1/bling/autorizar' },
+  { nome: 'GF', rota: '/backend/v1/bling/gf/autorizar' },
+] as const
+
+function ReautorizacaoBling() {
+  const [contaEmAutorizacao, setContaEmAutorizacao] = useState<string | null>(null)
+
+  async function autorizar(conta: (typeof CONTAS_BLING)[number]) {
+    setContaEmAutorizacao(conta.nome)
+    try {
+      const resposta = await pb.send<{ url_autorizacao?: string }>(conta.rota, { method: 'GET' })
+      const destino = new URL(resposta.url_autorizacao ?? '')
+      if (
+        destino.origin !== 'https://www.bling.com.br' ||
+        destino.pathname !== '/Api/v3/oauth/authorize'
+      ) {
+        toast.error('O endereço de autorização do Bling é inválido.')
+        setContaEmAutorizacao(null)
+        return
+      }
+      window.location.assign(destino.href)
+    } catch {
+      toast.error(`Não foi possível abrir a autorização do Bling ${conta.nome}. Entre como administrador e tente novamente.`)
+      setContaEmAutorizacao(null)
+    }
+  }
+
+  return (
+    <section className="rounded-2xl border border-slate-800 bg-[#121926] p-4 space-y-3">
+      <div>
+        <h2 className="text-sm font-semibold text-white">Integração com o Bling</h2>
+        <p className="mt-1 text-xs text-slate-400">
+          Abra a autorização e confira a conta conectada no Bling antes de confirmar.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {CONTAS_BLING.map((conta) => (
+          <Button
+            key={conta.nome}
+            type="button"
+            variant="outline"
+            className="bg-slate-900 border-slate-700 text-slate-100"
+            disabled={contaEmAutorizacao !== null}
+            onClick={() => void autorizar(conta)}
+          >
+            {contaEmAutorizacao === conta.nome && <Loader2 className="animate-spin" />}
+            Reautorizar Bling {conta.nome}
+          </Button>
+        ))}
+      </div>
+    </section>
+  )
+}
 
 const EMPTY_FORM = {
   id: '',
@@ -240,7 +296,12 @@ export default function Settings() {
       </div>
 
       {/* Users Tab Content */}
-      {activeTab === 'users' && podeAcesso && <UserManagementSection />}
+      {activeTab === 'users' && podeAcesso && (
+        <>
+          <ReautorizacaoBling />
+          <UserManagementSection />
+        </>
+      )}
 
       {/* Questionnaires Tab Content */}
       {activeTab === 'questionnaires' && (
