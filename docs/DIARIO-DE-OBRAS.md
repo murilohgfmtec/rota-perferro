@@ -168,3 +168,10 @@ Apaguei **nada**, porque a limpeza exige `role='admin'` e eu não tenho a senha 
 | Regra de agenda completa para OS gerada pela GF             | —     | ABERTO                                |
 | `bling_vendedor_id` aponta para ID da Perferro              | R-07  | ABERTO                                |
 | 44 itens do catálogo sem `bling_produto_id`                 | —     | ABERTO                                |
+
+## 2026-12-22 · Liberação autorizada pelo dono
+
+- **O que mudou** — dois botões de reautorização do Bling, remoção do espelho de OPs e correção das OPs da GF MT. A transferência da OS da Bonmoveis e do vínculo comercial ocorre pela migration 0137.
+- **Verificação** — a bancada isolada confirmou a preservação das OPs locais e do histórico da OS e a gravação do novo vínculo. O pedido 1238 foi conferido na Perferro e o 243 aparece como Cancelado na GF.
+- **Publicação** — o dono autorizou o envio ao GitHub e a publicação pelo Skip após conferir os vínculos. O pacote não inclui as mudanças de execução de OS ou baixa de estoque.
+- **Reversão** — um ajuste posterior deve preservar a trilha do pedido cancelado. A remoção do espelho de OPs só pode ser revertida reativando a importação e sincronizando novamente.
