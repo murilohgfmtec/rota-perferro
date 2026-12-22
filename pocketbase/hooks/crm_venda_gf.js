@@ -1,7 +1,7 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 /**
- * VENDA DA GF -> PEDIDO NO BLING DA GF + OS AGENDADA + OP (dono, 18/12/2026)
+ * VENDA DA GF -> PEDIDO EM ABERTO NO BLING DA GF.
  *
  * PEDIDO DO DONO:
  *   1. "Negociação de serviço precisa gerar pedido em aberto no bling ao virar venda."
@@ -36,19 +36,10 @@
  */
 onRecordAfterUpdateSuccess((e) => {
   try {
-    const neg = e.record
+    const neg = e.app.findRecordById('crm_negociacoes', e.record.id)
 
     // ---------- 1) virou venda? ----------
-    let ehGanho = false
-    const etapaId = neg.getString('etapa_id')
-    if (etapaId) {
-      try {
-        ehGanho = $app.findRecordById('crm_etapas', etapaId).getBool('eh_ganho')
-      } catch (_) {
-        ehGanho = false
-      }
-    }
-    if (!ehGanho && neg.getString('status') !== 'ganha') return
+    if (neg.getString('status') !== 'ganha') return
 
     // ---------- 2) já tem pedido? ----------
     if (neg.getString('pedido_bling')) return
@@ -89,7 +80,9 @@ onRecordAfterUpdateSuccess((e) => {
     }
     const documento = String(cliente.getString('document') || '').replace(/\D/g, '')
     const registrarErro = function (msg) {
-      neg.set('pedido_bling_erro', String(msg).slice(0, 900))
+      const mensagem = String(msg).slice(0, 900)
+      if (neg.getString('pedido_bling_erro') === mensagem) return
+      neg.set('pedido_bling_erro', mensagem)
       try {
         $app.save(neg)
       } catch (_) {}
@@ -100,17 +93,7 @@ onRecordAfterUpdateSuccess((e) => {
     }
 
     // ---------- 5) orçamento ----------
-    let prop = null
-    try {
-      const props = $app.findRecordsByFilter('crm_propostas', 'negociacao_id = {:n}', '', 200, 0, {
-        n: neg.id,
-      })
-      for (let i = 0; i < props.length; i++) {
-        if (!prop || Number(props[i].get('versao') || 0) > Number(prop.get('versao') || 0)) {
-          prop = props[i]
-        }
-      }
-    } catch (_) {}
+    const prop = require(__hooks + '/lib/crm_venda.js').orcamentoAtual(e.app, neg)
     if (!prop) {
       registrarErro('Negociação sem orçamento: não há o que faturar no Bling.')
       return
@@ -398,155 +381,7 @@ onRecordAfterUpdateSuccess((e) => {
       $app.save(neg)
     } catch (_) {}
 
-    // ---------- 11) OS e OP ----------
-    const tipoCru = String(neg.getString('tipo_servico') || '').toLowerCase()
-    const ehInstalacao = tipoCru === 'instalacao' || tipoCru === 'instalação'
-
-    const somarDias = function (iso, dias) {
-      const p = String(iso || '')
-        .slice(0, 10)
-        .split('-')
-      if (p.length !== 3) return iso
-      const ms = Date.UTC(Number(p[0]), Number(p[1]) - 1, Number(p[2])) + dias * 86400000
-      const d = new Date(ms)
-      return (
-        d.getUTCFullYear() +
-        '-' +
-        String(d.getUTCMonth() + 1).padStart(2, '0') +
-        '-' +
-        String(d.getUTCDate()).padStart(2, '0')
-      )
-    }
-
-    const dataOs = ehInstalacao ? somarDias(hoje, 20) : somarDias(hoje, 2)
-
-    const equipamentos = []
-    try {
-      const regs = $app.findRecordsByFilter(
-        'crm_negociacao_equipamentos',
-        'negociacao_id = {:n}',
-        '',
-        50,
-        0,
-        { n: neg.id },
-      )
-      for (let i = 0; i < regs.length; i++) {
-        const eq = regs[i].getString('equipment_id')
-        if (eq) equipamentos.push(eq)
-      }
-    } catch (_) {}
-
-    if (!neg.getString('os_instalacao_id') && !neg.getString('os_id')) {
-      try {
-        /**
-         * NÚMERO DA OS: o sequencial é o que vem DEPOIS do último hífen.
-         *
-         * BUG MEDIDO: tirar TODOS os dígitos de "OS-2026-1210" dá 20261210;
-         * somar 1 e formatar produzia "OS-2026-20261213".
-         */
-        let maior = 0
-        try {
-          const todas = $app.findRecordsByFilter('service_orders', 'id != ""', '-id', 1000, 0)
-          for (let i = 0; i < todas.length; i++) {
-            const partes = String(todas[i].getString('order_number') || '').split('-')
-            const seq = parseInt(partes[partes.length - 1], 10)
-            if (!isNaN(seq) && seq > maior) maior = seq
-          }
-        } catch (_) {}
-        const numeroOs = 'OS-' + new Date().getUTCFullYear() + '-' + (maior + 1)
-
-        const colOs = $app.findCollectionByNameOrId('service_orders')
-        const os = new Record(colOs)
-        os.set('order_number', numeroOs)
-        os.set(
-          'title',
-          (ehInstalacao ? 'Instalação — ' : 'Serviço — ') + (cliente.getString('name') || ''),
-        )
-        os.set('client_id', clientId)
-        os.set('service_type', ehInstalacao ? 'installation' : 'corrective')
-        os.set('status', 'open')
-        os.set('priority', 'medium')
-        os.set('scheduled_date', dataOs)
-        os.set('total_value', Number(prop.get('valor_total') || 0))
-        os.set(
-          'description',
-          'Gerada pela venda no Bling da GF (pedido ' +
-            String(criado.numero || '') +
-            '). ' +
-            observacoes.slice(0, 500),
-        )
-        // EMPRESA DA OS = empresa da NEGOCIAÇÃO (18/12/2026). Sem isto a OS
-        // nasce sem empresa e desaparece das listas filtradas.
-        os.set('empresa_id', empresaId)
-        if (equipamentos.length) os.set('equipment_ids', equipamentos)
-
-        const tecnicoPadrao = empresa.getString('tecnico_padrao_id')
-        if (tecnicoPadrao) os.set('technician_id', tecnicoPadrao)
-
-        $app.save(os)
-
-        if (ehInstalacao) {
-          neg.set('os_instalacao_id', os.id)
-        } else {
-          neg.set('os_id', os.id)
-        }
-        try {
-          $app.save(neg)
-        } catch (_) {}
-      } catch (erroOs) {
-        $app.logger().warn('venda GF: pedido criado, mas a OS falhou', 'erro', String(erroOs))
-      }
-    }
-
-    if (ehInstalacao && !neg.getString('producao_ordem_id')) {
-      try {
-        let maiorOp = 0
-        try {
-          const ops = $app.findRecordsByFilter('producao_ordens', 'id != ""', '-id', 1000, 0)
-          for (let i = 0; i < ops.length; i++) {
-            const n = parseInt(String(ops[i].getString('numero')).replace(/\D/g, ''), 10)
-            if (!isNaN(n) && n > maiorOp) maiorOp = n
-          }
-        } catch (_) {}
-
-        const colP = $app.findCollectionByNameOrId('producao_ordens')
-        const ordem = new Record(colP)
-        ordem.set('numero', 'OP-' + String(maiorOp + 1).padStart(4, '0'))
-        ordem.set('client_id', clientId)
-        ordem.set('negociacao_id', neg.id)
-        ordem.set('empresa_id', empresaId)
-        /**
-         * "aberta" é o valor válido da coleção
-         * (aberta/em_producao/finalizada/cancelada).
-         *
-         * MEDIDO: eu havia posto "pendente", que não existe na lista. A
-         * gravação falhava em silêncio — o pedido saía certo e a OP
-         * simplesmente não nascia, sem erro visível.
-         */
-        ordem.set('status', 'aberta')
-        /**
-         * R-21 (19/12/2026): a OP da venda GF nascia com `qtd` nulo — o gatilho
-         * da Perferro grava `qtd` e esta OP não gravava. No painel de produção
-         * (`producao.js`, `qtd_itens: r.get('qtd')`) a instalação aparecia com
-         * 0 peças. Grava 1, que é a instalação inteira como uma unidade.
-         */
-        ordem.set('qtd', 1)
-        ordem.set('prev_inicio', somarDias(hoje, 1))
-        ordem.set('prev_fim', dataOs)
-        ordem.set(
-          'observacoes',
-          'Gerada pela venda no Bling da GF (pedido ' + String(criado.numero || '') + ').',
-        )
-        $app.save(ordem)
-
-        neg.set('producao_ordem_id', ordem.id)
-        try {
-          $app.save(neg)
-        } catch (_) {}
-      } catch (erroOp) {
-        $app.logger().warn('venda GF: OP falhou', 'erro', String(erroOp))
-      }
-    }
+    // OP e OS locais são tratadas pelo gatilho comum de venda.
 
     // ---------- 12) histórico ----------
     try {
@@ -560,8 +395,7 @@ onRecordAfterUpdateSuccess((e) => {
           String(criado.numero || '') +
           ' · ' +
           nomeUnidade +
-          '.' +
-          (ehInstalacao ? ' OP e OS de instalação geradas.' : ' OS de serviço gerada.'),
+          '.',
       )
       inter.set('quando', new Date().toISOString())
       $app.save(inter)

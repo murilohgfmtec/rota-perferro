@@ -187,51 +187,7 @@ routerAdd(
      * equipamento. Devolve vazio quando não reconhece, e vazio vira "não
      * identificado" no cartão — nunca um chute silencioso.
      */
-    function classificarPorTexto(item) {
-      const texto = String(
-        (item && (item.descricao || item.modelo || item.descricao_completa)) || '',
-      )
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .trim()
-      if (!texto) return ''
-      if (
-        texto.indexOf('mao de obra') >= 0 ||
-        texto.indexOf('servico') >= 0 ||
-        texto.indexOf('visita') >= 0 ||
-        texto.indexOf('instalacao') >= 0 ||
-        texto.indexOf('manutencao') >= 0 ||
-        texto.indexOf('laudo') >= 0 ||
-        texto.indexOf('pmoc') >= 0 ||
-        texto.indexOf('relocacao') >= 0 ||
-        texto.indexOf('limpeza') >= 0
-      ) {
-        return 'service'
-      }
-      if (/^cp\s*-?\s*\d/.test(texto) || texto.indexOf('cp1500') >= 0) return 'product'
-      if (texto.indexOf('exaustor') >= 0) return 'product'
-      if (/^ex\s*-?\s*\d/.test(texto)) return 'product'
-      if (texto.indexOf('climatizador') >= 0) return 'product'
-      if (texto.indexOf('rack') >= 0 && texto.indexOf('instalacao') < 0) return 'product'
-      if (
-        texto.indexOf('bomba') >= 0 ||
-        texto.indexOf('inversor') >= 0 ||
-        texto.indexOf('correia') >= 0 ||
-        texto.indexOf('rolamento') >= 0 ||
-        texto.indexOf('placa evaporativa') >= 0 ||
-        texto.indexOf('motor') >= 0 ||
-        texto.indexOf('helice') >= 0 ||
-        texto.indexOf('cubo') >= 0 ||
-        texto.indexOf('eixo') >= 0 ||
-        texto.indexOf('cabo') >= 0 ||
-        texto.indexOf('polia') >= 0 ||
-        texto.indexOf('swing') >= 0
-      ) {
-        return 'part'
-      }
-      return ''
-    }
+    const { classificarPorTexto } = require(__hooks + '/lib/crm_venda.js')
 
     /**
      * Orçamento mais novo de cada negociação: total e contagem por natureza.
@@ -632,7 +588,7 @@ routerAdd(
     try {
       $app.save(neg)
     } catch (err) {
-      return e.json(400, { error: 'Não foi possível mover: ' + String(err) })
+      return e.json(400, { error: err.message || 'Não foi possível mover: ' + String(err) })
     }
     const nomeAutor = e.auth.getString('name') || e.auth.email()
     try {
@@ -654,6 +610,31 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+
+// A decisão vale tanto para o funil quanto para gravações feitas pelo assistente.
+onRecordUpdate((e) => {
+  const neg = e.record
+  const anterior = neg.original()
+  const etapaId = neg.getString('etapa_id')
+  const entrouNaEtapaDeVenda = etapaId && etapaId !== anterior.getString('etapa_id') &&
+    e.app.findRecordById('crm_etapas', etapaId).getBool('eh_ganho')
+  const virouVenda = anterior.getString('status') !== 'ganha' &&
+    (neg.getString('status') === 'ganha' || entrouNaEtapaDeVenda)
+  if (virouVenda) {
+    require(__hooks + '/lib/crm_venda.js').validarVenda(e.app, neg)
+    neg.set('status', 'ganha')
+  }
+  e.next()
+}, 'crm_negociacoes')
+
+onRecordCreate((e) => {
+  const etapaId = e.record.getString('etapa_id')
+  if (e.record.getString('status') === 'ganha' ||
+    (etapaId && e.app.findRecordById('crm_etapas', etapaId).getBool('eh_ganho'))) {
+    throw new BadRequestError('Crie a negociação em aberto e conclua a venda depois de cadastrar o orçamento.')
+  }
+  e.next()
+}, 'crm_negociacoes')
 
 routerAdd(
   'GET',

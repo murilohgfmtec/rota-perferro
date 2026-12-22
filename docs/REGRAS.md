@@ -126,9 +126,13 @@ Mostrar o que será apagado e pedir confirmação · não apagar OS com relatór
 **Por que existe:** pegar todos os dígitos de "OS-2026-1210" dá 20261210 e produziu "OS-2026-20261212".
 **Como verificar:** criar OS numa base com OS existentes e conferir o número.
 
-### R-21 · Instalação = pedido + OS + OP · Serviço = pedido + OS
+### R-21 · O orçamento define as ordens da venda
 
-**Como verificar:** venda de cada tipo e contagem dos três registros.
+Toda venda realizada segue o fluxo de pedido do Bling. Itens físicos geram uma OP no Rota e itens de serviço geram uma OS. Um orçamento misto gera as duas ordens.
+
+Antes do fechamento, o cliente precisa de CPF ou CNPJ válido. Para peças e revenda, some as quantidades repetidas por item de catálogo e confira o estoque geral compartilhado. Estoque de técnico não entra nessa conta. Quantidade insuficiente mantém a negociação na etapa anterior.
+
+**Como verificar:** conclua vendas de peças, revenda, equipamentos, serviço e orçamento misto. Confira os vínculos e repita a operação para verificar que não há ordens duplicadas. Teste também documento ausente e saldo insuficiente.
 
 ---
 

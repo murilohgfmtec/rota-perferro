@@ -165,3 +165,24 @@ routerAdd('GET', '/backend/v1/cnpj/{cnpj}', (e) => {
     consultado_em: new Date().toISOString(),
   })
 })
+
+// Clientes novos precisam de documento. Cadastros legados continuam
+// editáveis enquanto não houver mudança no CPF/CNPJ.
+onRecordCreate((e) => {
+  const { documentoValido } = require(__hooks + '/lib/crm_venda.js')
+  if (!documentoValido(e.record.getString('document'))) {
+    throw new BadRequestError('Informe um CPF ou CNPJ válido no cadastro do cliente.')
+  }
+  e.next()
+}, 'clients')
+
+onRecordUpdate((e) => {
+  const documento = e.record.getString('document')
+  if (
+    documento !== e.record.original().getString('document') &&
+    !require(__hooks + '/lib/crm_venda.js').documentoValido(documento)
+  ) {
+    throw new BadRequestError('Informe um CPF ou CNPJ válido no cadastro do cliente.')
+  }
+  e.next()
+}, 'clients')
