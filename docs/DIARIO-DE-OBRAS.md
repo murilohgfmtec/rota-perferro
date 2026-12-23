@@ -175,3 +175,17 @@ Apaguei **nada**, porque a limpeza exige `role='admin'` e eu não tenho a senha 
 - **Verificação** — a bancada isolada confirmou a preservação das OPs locais e do histórico da OS e a gravação do novo vínculo. O pedido 1238 foi conferido na Perferro e o 243 aparece como Cancelado na GF.
 - **Publicação** — o dono autorizou o envio ao GitHub e a publicação pelo Skip após conferir os vínculos. O pacote não inclui as mudanças de execução de OS ou baixa de estoque.
 - **Reversão** — um ajuste posterior deve preservar a trilha do pedido cancelado. A remoção do espelho de OPs só pode ser revertida reativando a importação e sincronizando novamente.
+
+## 2026-12-22 · Fechamento de vendas pelo orçamento
+
+- O painel de produção deixa de oferecer sincronização, consulta de detalhes e aviso de última atualização do Bling.
+- O orçamento atual define se a venda cria OP, OS ou ambas. O fluxo local usa a empresa da negociação e funciona mesmo quando a API do Bling estiver indisponível.
+- Peças e revenda exigem saldo no estoque geral antes do fechamento. A validação confere o saldo disponível e não lança movimentação de estoque.
+- Novos clientes exigem CPF ou CNPJ válido. Cadastros legados podem ser corrigidos e precisam de documento válido para concluir uma venda.
+- Regras afetadas R-05, R-11, R-17 e R-21. Para conferir as regras comerciais, execute `node --test tests/crm-venda.test.mjs`.
+
+## 2026-12-22 · Falha de carregamento do funil no Skip Cloud
+
+- O log do Skip Cloud registrou `Invalid module` na consulta do funil. Os registros continuaram disponíveis no banco.
+- Os callbacks de CRM, clientes e Bling incluem agora as funções necessárias no próprio código do hook. A fonte única fica em `scripts/crm-venda.cjs`. Após editar a fonte, execute `node scripts/embutir-hooks-crm.mjs` e versione os hooks gerados.
+- Execute `node scripts/embutir-hooks-crm.mjs --check` para conferir os blocos e `node --test tests/crm-venda.test.mjs` para validar as regras do fechamento.

@@ -21,21 +21,10 @@
  */
 onRecordAfterUpdateSuccess((e) => {
   try {
-    const neg = e.record
+    const neg = e.app.findRecordById('crm_negociacoes', e.record.id)
+    if (neg.getString('status') !== 'ganha') return
 
     // ---------- 1) É venda ganha? ----------
-    let ehGanho = false
-    const etapaId = neg.getString('etapa_id')
-    if (etapaId) {
-      try {
-        const etapa = $app.findRecordById('crm_etapas', etapaId)
-        ehGanho = etapa.getBool('eh_ganho')
-      } catch (_) {
-        ehGanho = false
-      }
-    }
-    if (!ehGanho && neg.getString('status') !== 'ganha') return
-
     // ---------- 2) Já criou? ----------
     if (neg.getString('pedido_bling')) return
 
@@ -74,17 +63,20 @@ onRecordAfterUpdateSuccess((e) => {
     }
 
     // ---------- 4) Orçamento da negociação ----------
-    // Vale o de maior `versao` (o JSVM recusa sort por -created).
-    let prop = null
-    try {
-      const props = $app.findRecordsByFilter('crm_propostas', 'negociacao_id = {:n}', '', 200, 0, {
-        n: neg.id,
-      })
-      for (let i = 0; i < props.length; i++) {
-        const v = Number(props[i].get('versao') || 0)
-        if (!prop || v > Number(prop.get('versao') || 0)) prop = props[i]
-      }
-    } catch (_) {}
+    // CRM inline: orcamentoAtual
+    function orcamentoAtual(app, negociacao) {
+      const [proposta] = app.findRecordsByFilter(
+        'crm_propostas',
+        'negociacao_id = {:id}',
+        '-versao,-criado_em',
+        1,
+        0,
+        { id: negociacao.id },
+      )
+      return proposta
+    }
+    // Fim CRM inline
+    const prop = orcamentoAtual(e.app, neg)
     if (!prop) {
       neg.set('pedido_bling_erro', 'Negociação sem orçamento — não há o que faturar no Bling.')
       try {

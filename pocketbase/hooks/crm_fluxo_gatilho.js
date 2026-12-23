@@ -48,38 +48,10 @@
  * falsa.
  */
 onRecordAfterUpdateSuccess((e) => {
-  try {
-    const neg = e.record
+  const gerar = (app) => {
+    const neg = app.findRecordById('crm_negociacoes', e.record.id)
     if (neg.getString('status') !== 'ganha') return
     if (!neg.getString('client_id')) return
-
-    // ---------- TRAVA DE EMPRESA (R-11, 18/12/2026) ----------
-    /**
-     * Venda da GF tem fluxo próprio (`crm_venda_gf.js`). Medido pelo AUDITOR
-     * BLING e pela Tina em 18/12: este gatilho NÃO tinha a trava por CNPJ e
-     * rodava também na venda da GF, no mesmo onRecordAfterUpdateSuccess. Os
-     * três hooks (este, crm_venda_gf, crm_venda_pedido_bling) disparavam na
-     * mesma gravação.
-     */
-    const empresaDoGatilho = neg.getString('empresa_id')
-    if (empresaDoGatilho) {
-      try {
-        const empGat = $app.findRecordById('empresa', empresaDoGatilho)
-        const cnpjGat = String(empGat.getString('cnpj') || '').replace(/\D/g, '')
-        if (cnpjGat === '48059076000119' || cnpjGat === '48059076000208') return
-      } catch (_) {}
-    }
-
-    const tipoCru = String(neg.getString('tipo_servico') || '').toLowerCase()
-    const ehInstalacao = tipoCru === 'instalacao' || tipoCru === 'instalação'
-    // "apenas de OS": preventiva, corretiva, laudo e peça.
-    const ehServico = !ehInstalacao
-
-    if (ehInstalacao) {
-      if (neg.getString('producao_ordem_id') && neg.getString('os_instalacao_id')) return
-    } else if (neg.getString('os_id')) {
-      return
-    }
 
     /**
      * A OS APAGADA NÃO PODE VOLTAR (dono, 17/12/2026).
@@ -112,6 +84,156 @@ onRecordAfterUpdateSuccess((e) => {
       return
     }
 
+    // CRM inline: lerOrcamento, garantirOp
+    function lerOrcamento(app, negociacao) {
+      const proposta = orcamentoAtual(app, negociacao)
+      const bruto = proposta?.getString('itens')
+      const itens = bruto ? JSON.parse(bruto) : []
+      return (Array.isArray(itens) ? itens : []).map((linha) => {
+        const item = linha || {}
+        const catalogo = catalogoDoItem(app, item)
+        return {
+          catalogo: catalogo?.id || '',
+          nome: String(item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome'),
+          tipo: catalogo?.getString('type') || classificarPorTexto(item),
+          quantidade: Number(item.quantidade),
+        }
+      })
+    }
+
+    function orcamentoAtual(app, negociacao) {
+      const [proposta] = app.findRecordsByFilter(
+        'crm_propostas',
+        'negociacao_id = {:id}',
+        '-versao,-criado_em',
+        1,
+        0,
+        { id: negociacao.id },
+      )
+      return proposta
+    }
+
+    function catalogoDoItem(app, item) {
+      if (item.catalog_item_id) {
+        const regs = app.findRecordsByFilter('catalog_items', 'id = {:id}', '', 1, 0, {
+          id: String(item.catalog_item_id),
+        })
+        if (regs.length) return regs[0]
+      }
+      const codigo = String(item.produto_codigo || item.codigo || '').trim()
+      const nome = String(item.descricao || item.modelo || '').trim()
+      if (!codigo && !nome) return null
+      const regs = codigo
+        ? app.findRecordsByFilter('catalog_items', 'code = {:valor}', '', 2, 0, { valor: codigo })
+        : app.findRecordsByFilter('catalog_items', 'name = {:valor}', '', 2, 0, { valor: nome })
+      return regs.length === 1 ? regs[0] : null
+    }
+
+    function classificarPorTexto(item) {
+      const texto = String(item.descricao || item.modelo || item.descricao_completa || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+
+      if (/mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)) {
+        return 'service'
+      }
+      if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack/.test(texto)) {
+        return 'product'
+      }
+      if (
+        /bomba|inversor|correia|rolamento|placa evaporativa|motor|helice|cubo|eixo|cabo|polia|swing/.test(
+          texto,
+        )
+      ) {
+        return 'part'
+      }
+      return ''
+    }
+
+    function garantirOp(app, negociacao, itens, datas) {
+      const [existente] = app.findRecordsByFilter(
+        'producao_ordens',
+        'origem != "bling" && (negociacao_id = {:neg} || origem_ref = {:ref} || (id = {:id} && negociacao_id = ""))',
+        '',
+        1,
+        0,
+        {
+          id: negociacao.getString('producao_ordem_id'),
+          neg: negociacao.id,
+          ref: 'negociacao:' + negociacao.id,
+        },
+      )
+      if (existente) {
+        const empresa = existente.getString('empresa_id')
+        if (empresa && empresa !== negociacao.getString('empresa_id')) {
+          throw new Error('A OP vinculada pertence a outra empresa.')
+        }
+        if (!empresa) {
+          existente.set('empresa_id', negociacao.getString('empresa_id'))
+          app.save(existente)
+        }
+        return existente
+      }
+
+      const prefixo = 'OP-' + new Date().getFullYear() + '-'
+      const base = Date.now() % 1000000
+      let numero = ''
+      for (let tentativa = 0; tentativa < 20; tentativa++) {
+        const candidato = prefixo + String((base + tentativa) % 1000000).padStart(6, '0')
+        if (
+          !app.findRecordsByFilter('producao_ordens', 'numero = {:n}', '', 1, 0, { n: candidato })
+            .length
+        ) {
+          numero = candidato
+          break
+        }
+      }
+      if (!numero) throw new Error('Não foi possível atribuir um número à OP da venda.')
+
+      const ordem = new Record(app.findCollectionByNameOrId('producao_ordens'))
+      ordem.set('numero', numero)
+      ordem.set('origem', 'rota')
+      ordem.set('status', 'aberta')
+      ordem.set('modelo', itens[0].nome)
+      ordem.set('descricao', negociacao.getString('titulo'))
+      ordem.set('observacoes', itens.map((item) => item.quantidade + ' × ' + item.nome).join('\n'))
+      ordem.set(
+        'qtd',
+        itens.reduce((soma, item) => soma + item.quantidade, 0),
+      )
+      ordem.set('empresa_id', negociacao.getString('empresa_id'))
+      ordem.set('client_id', negociacao.getString('client_id'))
+      ordem.set('negociacao_id', negociacao.id)
+      ordem.set('origem_ref', 'negociacao:' + negociacao.id)
+      if (datas) {
+        ordem.set('prev_inicio', datas.inicio)
+        ordem.set('prev_fim', datas.fim)
+      }
+      app.save(ordem)
+      return ordem
+    }
+    // Fim CRM inline
+    const itens = lerOrcamento(app, neg).filter((item) => item.quantidade > 0)
+    const mercadorias = itens.filter((item) => item.tipo === 'part' || item.tipo === 'product')
+    const ehServico = itens.some((item) => item.tipo === 'service')
+    const tipoCru = neg.getString('tipo_servico').toLowerCase()
+    const ehInstalacao = ehServico && (tipoCru === 'instalacao' || tipoCru === 'instalação')
+    const instalacaoComOp = ehInstalacao && mercadorias.length > 0
+    const osExistente = neg.getString('os_id') || neg.getString('os_instalacao_id')
+    if (!ehServico && !mercadorias.length) return
+
+    if (mercadorias.length && (!instalacaoComOp || osExistente)) {
+      const ordem = garantirOp(app, neg, mercadorias)
+      neg.set('producao_ordem_id', ordem.id)
+    }
+    if (!ehServico || osExistente) {
+      neg.set('fluxo_em', new Date().toISOString())
+      app.save(neg)
+      return
+    }
+
     // ---------- datas ----------
     const isoDe = function (ms) {
       const d = new Date(ms)
@@ -134,7 +256,7 @@ onRecordAfterUpdateSuccess((e) => {
     // ---------- feriados nacionais ----------
     const feriados = {}
     try {
-      const regs = $app.findRecordsByFilter('feriados', 'id != ""', 'data', 2000, 0)
+      const regs = app.findRecordsByFilter('feriados', 'id != ""', 'data', 2000, 0)
       for (let i = 0; i < regs.length; i++) {
         if (regs[i].getString('tipo') !== 'nacional') continue
         feriados[regs[i].getString('data')] = true
@@ -183,13 +305,13 @@ onRecordAfterUpdateSuccess((e) => {
           ? 'corrective'
           : tipoCru === 'laudo'
             ? 'inspection'
-            : 'preventiva'
+            : 'corrective'
 
     // ---------- ocupação da agenda ----------
     const ocupacao = {}
     const bloqueados = {}
     try {
-      const todas = $app.findRecordsByFilter(
+      const todas = app.findRecordsByFilter(
         'service_orders',
         'scheduled_date != "" && status != {:c}',
         '',
@@ -241,12 +363,12 @@ onRecordAfterUpdateSuccess((e) => {
     let tecnicoPadrao = ''
     let nomeTecnicoPadrao = ''
     try {
-      const empresa = $app.findFirstRecordByFilter('empresa', 'id != ""')
+      const empresa = app.findRecordById('empresa', neg.getString('empresa_id'))
       tecnicoPadrao = String(empresa.getString('tecnico_padrao_id') || '')
       // Confiro se a pessoa ainda existe e está ativa: id órfão faria a criação
       // da OS falhar por relação inexistente.
       if (tecnicoPadrao) {
-        const pessoa = $app.findRecordById('users', tecnicoPadrao)
+        const pessoa = app.findRecordById('users', tecnicoPadrao)
         if (pessoa.getBool('active')) nomeTecnicoPadrao = pessoa.getString('name')
         else tecnicoPadrao = ''
       }
@@ -302,41 +424,13 @@ onRecordAfterUpdateSuccess((e) => {
     }
 
     // ---------- quantidade e modelo ----------
-    let quantidade = 1
-    let modelo = ''
+    const modelo = itens[0]?.nome || ''
     const descricaoNeg = neg.getString('titulo')
-    try {
-      const propostas = $app.findRecordsByFilter(
-        'crm_propostas',
-        'negociacao_id = {:n}',
-        'versao',
-        1,
-        0,
-        { n: neg.id },
-      )
-      if (propostas.length) {
-        const itens = propostas[0].get('itens')
-        let lista = []
-        if (Array.isArray(itens)) lista = itens
-        else if (typeof itens === 'string' && itens) {
-          try {
-            lista = JSON.parse(itens)
-          } catch (_) {}
-        }
-        let soma = 0
-        for (let i = 0; i < lista.length; i++) {
-          const it = lista[i] || {}
-          soma += Number(it.quantidade || 0)
-          if (!modelo) modelo = String(it.descricao || '').trim()
-        }
-        if (soma > 0) quantidade = Math.ceil(soma)
-      }
-    } catch (_) {}
 
     // ---------- equipamentos ----------
     const equipamentos = []
     try {
-      const regs = $app.findRecordsByFilter(
+      const regs = app.findRecordsByFilter(
         'crm_negociacao_equipamentos',
         'negociacao_id = {:n}',
         '',
@@ -355,7 +449,7 @@ onRecordAfterUpdateSuccess((e) => {
       try {
         const prefixoOs = 'OS-' + new Date().getFullYear() + '-'
         let maiorOs = 0
-        const doAno = $app.findRecordsByFilter(
+        const doAno = app.findRecordsByFilter(
           'service_orders',
           'order_number ~ {:p}',
           '',
@@ -379,39 +473,21 @@ onRecordAfterUpdateSuccess((e) => {
     // =====================================================================
     // INSTALAÇÃO (OP + OS de instalação)
     // =====================================================================
-    if (ehInstalacao) {
+    if (instalacaoComOp) {
       const diasFabrica = 20
       const inicioFabrica = proximoUtil(hojeIso)
       const fimFabrica = somarUteis(inicioFabrica, diasFabrica)
 
-      let ordem = null
-      const ordId = neg.getString('producao_ordem_id')
-      if (ordId) {
-        try {
-          ordem = $app.findRecordById('producao_ordens', ordId)
-        } catch (_) {}
-      }
-      if (!ordem) {
-        const colOrd = $app.findCollectionByNameOrId('producao_ordens')
-        ordem = new Record(colOrd)
-        ordem.set('numero', 'OP-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-6))
-        ordem.set('modelo', modelo || descricaoNeg)
-        ordem.set('qtd', quantidade)
-        ordem.set('status', 'aberta')
-        ordem.set('prev_inicio', inicioFabrica)
-        ordem.set('prev_fim', fimFabrica)
-        ordem.set('criado_por_nome', 'Venda ' + descricaoNeg)
-        ordem.set('negociacao_id', neg.id)
-        ordem.set('client_id', neg.getString('client_id'))
-        ordem.set('origem_ref', 'negociacao:' + neg.id)
-        $app.save(ordem)
-      }
+      const ordem = garantirOp(app, neg, mercadorias, {
+        inicio: inicioFabrica,
+        fim: fimFabrica,
+      })
 
       let os = null
       const osIdInst = neg.getString('os_instalacao_id')
       if (osIdInst) {
         try {
-          os = $app.findRecordById('service_orders', osIdInst)
+          os = app.findRecordById('service_orders', osIdInst)
         } catch (_) {}
       }
       let dataInstalacao = ''
@@ -421,7 +497,7 @@ onRecordAfterUpdateSuccess((e) => {
         dataInstalacao = escolhido.data
         diaReserva = escolhido.diaReserva
 
-        const colOs = $app.findCollectionByNameOrId('service_orders')
+        const colOs = app.findCollectionByNameOrId('service_orders')
         os = new Record(colOs)
         os.set('order_number', novoNumeroOs())
         os.set('title', 'Instalação — ' + (modelo || descricaoNeg))
@@ -451,19 +527,19 @@ onRecordAfterUpdateSuccess((e) => {
         if (tecnicoPadrao) os.set('technician_id', tecnicoPadrao)
         if (equipamentos.length) os.set('equipment_ids', equipamentos)
         os.set('aguarda_producao', true)
-        $app.save(os)
+        app.save(os)
 
         ordem.set('os_id', os.id)
-        $app.save(ordem)
+        app.save(ordem)
       }
 
       neg.set('producao_ordem_id', ordem.id)
       if (os) neg.set('os_instalacao_id', os.id)
       neg.set('fluxo_em', new Date().toISOString())
-      $app.save(neg)
+      app.save(neg)
 
       try {
-        const colI = $app.findCollectionByNameOrId('crm_interacoes')
+        const colI = app.findCollectionByNameOrId('crm_interacoes')
         const inter = new Record(colI)
         inter.set('negociacao_id', neg.id)
         inter.set('tipo', 'sistema')
@@ -486,10 +562,10 @@ onRecordAfterUpdateSuccess((e) => {
         )
         inter.set('autor_nome', 'Rota')
         inter.set('quando', new Date().toISOString())
-        $app.save(inter)
+        app.save(inter)
       } catch (_) {}
 
-      $app
+      app
         .logger()
         .info(
           'fluxo: venda de instalacao gerou producao',
@@ -506,10 +582,11 @@ onRecordAfterUpdateSuccess((e) => {
     // =====================================================================
     if (ehServico) {
       const escolhido = acharDia(hojeIso)
-      const colOs = $app.findCollectionByNameOrId('service_orders')
+      const colOs = app.findCollectionByNameOrId('service_orders')
       const os = new Record(colOs)
 
       const rotulo = {
+        instalacao: 'Instalação',
         preventiva: 'Manutenção preventiva',
         corretiva: 'Manutenção corretiva',
         inspecao: 'Visita técnica',
@@ -523,7 +600,7 @@ onRecordAfterUpdateSuccess((e) => {
         let manhaOcupada = false
         let tardeOcupada = false
         try {
-          const noDia = $app.findRecordsByFilter(
+          const noDia = app.findRecordsByFilter(
             'service_orders',
             'scheduled_date = {:d} && status != {:c}',
             '',
@@ -577,14 +654,14 @@ onRecordAfterUpdateSuccess((e) => {
       const empresaOsServico = neg.getString('empresa_id')
       if (empresaOsServico) os.set('empresa_id', empresaOsServico)
       if (equipamentos.length) os.set('equipment_ids', equipamentos)
-      $app.save(os)
+      app.save(os)
 
-      neg.set('os_id', os.id)
+      neg.set(ehInstalacao ? 'os_instalacao_id' : 'os_id', os.id)
       neg.set('fluxo_em', new Date().toISOString())
-      $app.save(neg)
+      app.save(neg)
 
       try {
-        const colI = $app.findCollectionByNameOrId('crm_interacoes')
+        const colI = app.findCollectionByNameOrId('crm_interacoes')
         const inter = new Record(colI)
         inter.set('negociacao_id', neg.id)
         inter.set('tipo', 'os')
@@ -603,10 +680,10 @@ onRecordAfterUpdateSuccess((e) => {
         )
         inter.set('autor_nome', 'Rota')
         inter.set('quando', new Date().toISOString())
-        $app.save(inter)
+        app.save(inter)
       } catch (_) {}
 
-      $app
+      app
         .logger()
         .info(
           'fluxo: venda de servico gerou OS',
@@ -616,9 +693,14 @@ onRecordAfterUpdateSuccess((e) => {
           os.getString('order_number'),
         )
     }
+  }
+  try {
+    if (e.record.getString('status') === 'ganha' && !e.record.getString('fluxo_em')) {
+      e.app.runInTransaction(gerar)
+    }
   } catch (err) {
     // Registra, mas NUNCA impede a mudança de etapa que o vendedor já fez.
-    $app.logger().error('fluxo: falha ao gerar OP/OS da venda', 'erro', String(err))
+    e.app.logger().error('fluxo: falha ao gerar OP/OS da venda', 'erro', String(err))
   } finally {
     e.next()
   }
