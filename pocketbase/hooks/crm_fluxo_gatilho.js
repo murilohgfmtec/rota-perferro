@@ -94,7 +94,9 @@ onRecordAfterUpdateSuccess((e) => {
         const catalogo = catalogoDoItem(app, item)
         return {
           catalogo: catalogo?.id || '',
-          nome: String(item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome'),
+          nome: String(
+            item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome',
+          ),
           tipo: catalogo?.getString('type') || classificarPorTexto(item),
           quantidade: Number(item.quantidade),
         }
@@ -136,7 +138,9 @@ onRecordAfterUpdateSuccess((e) => {
         .replace(/[\u0300-\u036f]/g, '')
         .trim()
 
-      if (/mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)) {
+      if (
+        /mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)
+      ) {
         return 'service'
       }
       if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack/.test(texto)) {

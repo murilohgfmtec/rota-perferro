@@ -213,10 +213,7 @@ onRecordUpdate((e) => {
   }
   // Fim CRM inline
   const documento = e.record.getString('document')
-  if (
-    documento !== e.record.original().getString('document') &&
-    !documentoValido(documento)
-  ) {
+  if (documento !== e.record.original().getString('document') && !documentoValido(documento)) {
     throw new BadRequestError('Informe um CPF ou CNPJ válido no cadastro do cliente.')
   }
   e.next()
