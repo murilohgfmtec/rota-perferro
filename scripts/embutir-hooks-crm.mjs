@@ -29,14 +29,19 @@ for (const arquivo of await readdir(hooks)) {
         nomes.add(nome)
         for (const dependencia of dependencias[nome] || []) adicionar(dependencia)
       }
-      lista.split(',').map((nome) => nome.trim()).forEach(adicionar)
+      lista
+        .split(',')
+        .map((nome) => nome.trim())
+        .forEach(adicionar)
       const corpo = [...nomes]
         .map((nome) => funcoes.get(nome).replaceAll('\r\n', '\n'))
         .join('\n\n')
         .split('\n')
-        .map((linha) => linha ? espacos + linha : '')
+        .map((linha) => (linha ? espacos + linha : ''))
         .join('\n')
-      return espacos + '// CRM inline: ' + lista + '\n' + corpo + '\n' + espacos + '// Fim CRM inline'
+      return (
+        espacos + '// CRM inline: ' + lista + '\n' + corpo + '\n' + espacos + '// Fim CRM inline'
+      )
     },
   )
   if (atualizado === codigo) continue
