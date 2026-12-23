@@ -187,51 +187,30 @@ routerAdd(
      * equipamento. Devolve vazio quando não reconhece, e vazio vira "não
      * identificado" no cartão — nunca um chute silencioso.
      */
+    // CRM inline: classificarPorTexto
     function classificarPorTexto(item) {
-      const texto = String(
-        (item && (item.descricao || item.modelo || item.descricao_completa)) || '',
-      )
+      const texto = String(item.descricao || item.modelo || item.descricao_completa || '')
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .trim()
-      if (!texto) return ''
-      if (
-        texto.indexOf('mao de obra') >= 0 ||
-        texto.indexOf('servico') >= 0 ||
-        texto.indexOf('visita') >= 0 ||
-        texto.indexOf('instalacao') >= 0 ||
-        texto.indexOf('manutencao') >= 0 ||
-        texto.indexOf('laudo') >= 0 ||
-        texto.indexOf('pmoc') >= 0 ||
-        texto.indexOf('relocacao') >= 0 ||
-        texto.indexOf('limpeza') >= 0
-      ) {
+
+      if (/mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)) {
         return 'service'
       }
-      if (/^cp\s*-?\s*\d/.test(texto) || texto.indexOf('cp1500') >= 0) return 'product'
-      if (texto.indexOf('exaustor') >= 0) return 'product'
-      if (/^ex\s*-?\s*\d/.test(texto)) return 'product'
-      if (texto.indexOf('climatizador') >= 0) return 'product'
-      if (texto.indexOf('rack') >= 0 && texto.indexOf('instalacao') < 0) return 'product'
+      if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack/.test(texto)) {
+        return 'product'
+      }
       if (
-        texto.indexOf('bomba') >= 0 ||
-        texto.indexOf('inversor') >= 0 ||
-        texto.indexOf('correia') >= 0 ||
-        texto.indexOf('rolamento') >= 0 ||
-        texto.indexOf('placa evaporativa') >= 0 ||
-        texto.indexOf('motor') >= 0 ||
-        texto.indexOf('helice') >= 0 ||
-        texto.indexOf('cubo') >= 0 ||
-        texto.indexOf('eixo') >= 0 ||
-        texto.indexOf('cabo') >= 0 ||
-        texto.indexOf('polia') >= 0 ||
-        texto.indexOf('swing') >= 0
+        /bomba|inversor|correia|rolamento|placa evaporativa|motor|helice|cubo|eixo|cabo|polia|swing/.test(
+          texto,
+        )
       ) {
         return 'part'
       }
       return ''
     }
+    // Fim CRM inline
 
     /**
      * Orçamento mais novo de cada negociação: total e contagem por natureza.
@@ -632,7 +611,7 @@ routerAdd(
     try {
       $app.save(neg)
     } catch (err) {
-      return e.json(400, { error: 'Não foi possível mover: ' + String(err) })
+      return e.json(400, { error: err.message || 'Não foi possível mover: ' + String(err) })
     }
     const nomeAutor = e.auth.getString('name') || e.auth.email()
     try {
@@ -654,6 +633,186 @@ routerAdd(
   },
   $apis.requireAuth(),
 )
+
+// A decisão vale tanto para o funil quanto para gravações feitas pelo assistente.
+onRecordUpdate((e) => {
+  const neg = e.record
+  const anterior = neg.original()
+  const etapaId = neg.getString('etapa_id')
+  const entrouNaEtapaDeVenda =
+    etapaId &&
+    etapaId !== anterior.getString('etapa_id') &&
+    e.app.findRecordById('crm_etapas', etapaId).getBool('eh_ganho')
+  const virouVenda =
+    anterior.getString('status') !== 'ganha' &&
+    (neg.getString('status') === 'ganha' || entrouNaEtapaDeVenda)
+  if (virouVenda) {
+    // CRM inline: validarVenda
+    function validarVenda(app, negociacao) {
+      if (!negociacao.getString('empresa_id')) {
+        throw new BadRequestError('Defina a empresa da negociação antes de concluir a venda.')
+      }
+      const [cliente] = app.findRecordsByFilter('clients', 'id = {:id}', '', 1, 0, {
+        id: negociacao.getString('client_id'),
+      })
+      if (!cliente || !documentoValido(cliente.getString('document'))) {
+        throw new BadRequestError(
+          'Preencha um CPF ou CNPJ válido no cadastro do cliente antes de concluir a venda.',
+        )
+      }
+
+      const itens = lerOrcamento(app, negociacao)
+      if (!itens.length)
+        throw new BadRequestError('Inclua os itens no orçamento antes de concluir a venda.')
+      const demanda = new Map()
+      for (const item of itens) {
+        if (!['part', 'product', 'service'].includes(item.tipo)) {
+          throw new BadRequestError(
+            'Vincule o item “' +
+              item.nome +
+              '” ao catálogo para identificar se é produto, peça ou serviço.',
+          )
+        }
+        if (!(item.quantidade > 0) || !Number.isFinite(item.quantidade)) {
+          throw new BadRequestError(
+            'Informe uma quantidade válida no orçamento para “' + item.nome + '”.',
+          )
+        }
+        if (item.tipo !== 'part') continue
+        if (!item.catalogo) {
+          throw new BadRequestError(
+            'Vincule a peça “' + item.nome + '” ao catálogo para conferir o estoque.',
+          )
+        }
+        const atual = demanda.get(item.catalogo)
+        if (atual) atual.quantidade += item.quantidade
+        else demanda.set(item.catalogo, { ...item })
+      }
+
+      const faltas = []
+      for (const [id, item] of demanda) {
+        const estoque = app.findRecordsByFilter(
+          'stock_items',
+          'catalog_item_id = {:id} && stock_type = "team"',
+          '',
+          0,
+          0,
+          { id },
+        )
+        const saldo = estoque.reduce(
+          (total, registro) => total + Number(registro.get('quantity') || 0),
+          0,
+        )
+        if (saldo + 1e-9 < item.quantidade) {
+          faltas.push(item.nome + ' (necessário ' + item.quantidade + ', disponível ' + saldo + ')')
+        }
+      }
+      if (faltas.length)
+        throw new BadRequestError('Estoque geral insuficiente: ' + faltas.join('; ') + '.')
+    }
+
+    function lerOrcamento(app, negociacao) {
+      const proposta = orcamentoAtual(app, negociacao)
+      const bruto = proposta?.getString('itens')
+      const itens = bruto ? JSON.parse(bruto) : []
+      return (Array.isArray(itens) ? itens : []).map((linha) => {
+        const item = linha || {}
+        const catalogo = catalogoDoItem(app, item)
+        return {
+          catalogo: catalogo?.id || '',
+          nome: String(item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome'),
+          tipo: catalogo?.getString('type') || classificarPorTexto(item),
+          quantidade: Number(item.quantidade),
+        }
+      })
+    }
+
+    function orcamentoAtual(app, negociacao) {
+      const [proposta] = app.findRecordsByFilter(
+        'crm_propostas',
+        'negociacao_id = {:id}',
+        '-versao,-criado_em',
+        1,
+        0,
+        { id: negociacao.id },
+      )
+      return proposta
+    }
+
+    function catalogoDoItem(app, item) {
+      if (item.catalog_item_id) {
+        const regs = app.findRecordsByFilter('catalog_items', 'id = {:id}', '', 1, 0, {
+          id: String(item.catalog_item_id),
+        })
+        if (regs.length) return regs[0]
+      }
+      const codigo = String(item.produto_codigo || item.codigo || '').trim()
+      const nome = String(item.descricao || item.modelo || '').trim()
+      if (!codigo && !nome) return null
+      const regs = codigo
+        ? app.findRecordsByFilter('catalog_items', 'code = {:valor}', '', 2, 0, { valor: codigo })
+        : app.findRecordsByFilter('catalog_items', 'name = {:valor}', '', 2, 0, { valor: nome })
+      return regs.length === 1 ? regs[0] : null
+    }
+
+    function classificarPorTexto(item) {
+      const texto = String(item.descricao || item.modelo || item.descricao_completa || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+
+      if (/mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)) {
+        return 'service'
+      }
+      if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack/.test(texto)) {
+        return 'product'
+      }
+      if (
+        /bomba|inversor|correia|rolamento|placa evaporativa|motor|helice|cubo|eixo|cabo|polia|swing/.test(
+          texto,
+        )
+      ) {
+        return 'part'
+      }
+      return ''
+    }
+
+    function documentoValido(valor) {
+      const documento = String(valor || '').replace(/\D/g, '')
+      if (![11, 14].includes(documento.length) || /^(\d)\1+$/.test(documento)) return false
+
+      function digito(base, pesos) {
+        const resto = pesos.reduce((soma, peso, i) => soma + Number(base[i]) * peso, 0) % 11
+        return resto < 2 ? 0 : 11 - resto
+      }
+
+      const cpf = documento.length === 11
+      const base = documento.slice(0, -2)
+      const pesos = cpf ? [10, 9, 8, 7, 6, 5, 4, 3, 2] : [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+      const primeiro = digito(base, pesos)
+      const segundo = digito(base + primeiro, [cpf ? 11 : 6, ...pesos])
+      return documento === base + primeiro + segundo
+    }
+    // Fim CRM inline
+    validarVenda(e.app, neg)
+    neg.set('status', 'ganha')
+  }
+  e.next()
+}, 'crm_negociacoes')
+
+onRecordCreate((e) => {
+  const etapaId = e.record.getString('etapa_id')
+  if (
+    e.record.getString('status') === 'ganha' ||
+    (etapaId && e.app.findRecordById('crm_etapas', etapaId).getBool('eh_ganho'))
+  ) {
+    throw new BadRequestError(
+      'Crie a negociação em aberto e conclua a venda depois de cadastrar o orçamento.',
+    )
+  }
+  e.next()
+}, 'crm_negociacoes')
 
 routerAdd(
   'GET',

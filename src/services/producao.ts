@@ -81,26 +81,6 @@ export interface MediaProducao {
   calculado_em: string
 }
 
-export interface ResultadoSincronizacao {
-  ok: boolean
-  lidas_do_bling: number
-  criadas: number
-  atualizadas: number
-  inalteradas: number
-  removidas: number
-  sincronizado_em: string
-}
-
-export interface ResultadoDetalhes {
-  ok: boolean
-  buscadas: number
-  com_modelo: number
-  com_observacao: number
-  ainda_sem_detalhe: number
-  concluido?: boolean
-  ultimo_erro?: string
-}
-
 export interface DadosNovaOrdem {
   modelo: string
   descricao: string
@@ -150,30 +130,6 @@ export const producaoService = {
     return (await res.json()) as MediaProducao
   },
 
-  /** Vai ao Bling agora e atualiza o espelho. */
-  async sincronizar(completo = false): Promise<ResultadoSincronizacao> {
-    const res = await fetch(
-      `${baseUrl}/backend/v1/producao/sincronizar${completo ? '?completo=1' : ''}`,
-      { method: 'POST', headers: { Authorization: pb.authStore.token } },
-    )
-    if (!res.ok) throw await erro(res, 'Não foi possível sincronizar com o Bling.')
-    return (await res.json()) as ResultadoSincronizacao
-  },
-
-  /**
-   * Completa modelo/descrição/observações das ordens do Bling.
-   * Uma ordem por chamada (o servidor não espera entre elas) — a tela chama
-   * algumas vezes em sequência.
-   */
-  async detalhes(limite = 1): Promise<ResultadoDetalhes> {
-    const res = await fetch(`${baseUrl}/backend/v1/producao/detalhes?lote=${limite}`, {
-      method: 'POST',
-      headers: { Authorization: pb.authStore.token },
-    })
-    if (!res.ok) throw await erro(res, 'Não foi possível buscar os detalhes das ordens.')
-    return (await res.json()) as ResultadoDetalhes
-  },
-
   // ---------- CRUD das OP do Rota ----------
 
   async criar(dados: DadosNovaOrdem): Promise<{
@@ -213,21 +169,6 @@ export const GRUPO_OP: Record<GrupoOp, { label: string; curto: string }> = {
   finalizada: { label: 'Finalizada', curto: 'finalizada' },
   pausada: { label: 'Pausada', curto: 'pausada' },
   cancelada: { label: 'Cancelada', curto: 'cancelada' },
-}
-
-/**
- * Quão velho é o dado, em português curto.
- * A régua vem da frequência do cron (4x ao dia): até 5 h é normal.
- */
-export function idadeDoDado(min: number | null): { texto: string; alerta: boolean } {
-  if (min === null || min === undefined) return { texto: 'nunca sincronizado', alerta: true }
-  if (min < 2) return { texto: 'agora mesmo', alerta: false }
-  if (min < 60) return { texto: `há ${min} min`, alerta: false }
-  const horas = Math.round(min / 60)
-  if (horas <= 5) return { texto: `há ${horas} h`, alerta: false }
-  if (horas < 24) return { texto: `há ${horas} h — verifique o Bling`, alerta: true }
-  const dias = Math.round(horas / 24)
-  return { texto: `há ${dias} dia(s) — verifique o Bling`, alerta: true }
 }
 
 /** Data BR curta a partir de YYYY-MM-DD. '' quando não há data. */

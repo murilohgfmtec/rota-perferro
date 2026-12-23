@@ -4,7 +4,6 @@ import { useEmpresa } from '@/contexts/EmpresaContext'
 import {
   producaoService,
   GRUPO_OP,
-  idadeDoDado,
   dataBr,
   observacaoUtil,
   diasTexto,
@@ -18,14 +17,12 @@ import { Input } from '@/components/ui/input'
 import {
   Factory,
   Loader2,
-  RefreshCw,
   AlertTriangle,
   Search,
   User,
   CalendarDays,
   Package,
   ChevronRight,
-  Clock,
   Tag,
   FileText,
   Plus,
@@ -33,7 +30,6 @@ import {
   Trash2,
   Timer,
   TrendingDown,
-  CloudDownload,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { OrdemProducaoForm } from '@/components/producao/OrdemProducaoForm'
@@ -44,7 +40,6 @@ import { OrdemProducaoForm } from '@/components/producao/OrdemProducaoForm'
  * PEDIDOS DO DONO, em ordem:
  *  1. painel simples com abertas / em execução (com responsável) / finalizadas,
  *     no calendário junto das OS, só para administrador;
- *  2. verificar algumas vezes ao dia a etapa de cada OP no Bling;
  *  3. data prevista legível (era 9 px em cinza escuro);
  *  4. mais informações: modelo, descrição e observações;
  *  5. "criar, editar ou apagar ordens de produção";
@@ -71,8 +66,6 @@ export default function Producao() {
   const [dados, setDados] = useState<RespostaOps | null>(null)
   const [media, setMedia] = useState<MediaProducao | null>(null)
   const [carregando, setCarregando] = useState(true)
-  const [sincronizando, setSincronizando] = useState(false)
-  const [buscandoDetalhes, setBuscandoDetalhes] = useState(false)
   const [erro, setErro] = useState('')
   const [busca, setBusca] = useState('')
   const [filtro, setFiltro] = useState<'todas' | 'aberta' | 'execucao' | 'finalizada'>('todas')
@@ -106,63 +99,10 @@ export default function Producao() {
   useEffect(() => {
     if (!isAdmin) return
     void carregar()
-    // Revalida a cada 2 minutos: o cron do Bling roda 4x ao dia, mas quando
-    // alguém está olhando o painel a tela não pode mentir por horas.
     const t = setInterval(() => void carregar(), 120000)
     return () => clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin, empresaId])
-
-  const sincronizar = async (completo: boolean) => {
-    setSincronizando(true)
-    try {
-      const r = await producaoService.sincronizar(completo)
-      toast.success(
-        `Bling conferido: ${r.criadas} nova(s), ${r.atualizadas} atualizada(s), ${r.inalteradas} sem mudança.`,
-      )
-      await carregar()
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Não foi possível sincronizar.')
-    } finally {
-      setSincronizando(false)
-    }
-  }
-
-  const detalhes = async (silencioso: boolean) => {
-    setBuscandoDetalhes(true)
-    let total = 0
-    let comModelo = 0
-    let comCliente = 0
-    try {
-      // Uma ordem por chamada: o servidor não espera entre elas (esperar no
-      // hook trava o sistema inteiro). A tela pede a próxima assim que a
-      // anterior responde.
-      for (let i = 0; i < 6; i++) {
-        const r = await producaoService.detalhes(1)
-        total += r.buscadas
-        comModelo += r.com_modelo
-        comCliente += r.com_cliente || 0
-        if (r.concluido || r.buscadas === 0) break
-        if (r.ultimo_erro) {
-          toast.error(r.ultimo_erro)
-          break
-        }
-      }
-      if (!silencioso) {
-        toast.success(
-          total
-            ? `${total} ordem(ns) completada(s): ${comModelo} com modelo, ${comCliente} com cliente.`
-            : 'Todas as ordens ativas já estavam completas.',
-        )
-      }
-      await carregar()
-    } catch (e) {
-      if (!silencioso)
-        toast.error(e instanceof Error ? e.message : 'Não foi possível buscar os detalhes.')
-    } finally {
-      setBuscandoDetalhes(false)
-    }
-  }
 
   const apagar = async (op: OrdemProducao) => {
     const ok = window.confirm(
@@ -222,8 +162,6 @@ export default function Producao() {
     )
   }
 
-  const frescura = idadeDoDado(dados?.idade_minutos ?? null)
-
   return (
     <div className="space-y-3">
       {/* Cabeçalho */}
@@ -233,15 +171,6 @@ export default function Producao() {
             <Factory className="w-5 h-5 text-[#81C64D] shrink-0" />
             Ordens de Produção
           </h1>
-          <p className="text-[11px] sm:text-xs text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-1 mt-0.5">
-            <span
-              className={`inline-flex items-center gap-1 ${
-                frescura.alerta ? 'text-amber-300 font-semibold' : 'text-slate-400'
-              }`}
-            >
-              <Clock className="w-3 h-3" /> Bling {frescura.texto}
-            </span>
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           <Button
@@ -254,44 +183,8 @@ export default function Producao() {
             <Plus className="w-3.5 h-3.5 mr-1" />
             Nova
           </Button>
-          <Button
-            variant="outline"
-            onClick={() => void detalhes(false)}
-            disabled={buscandoDetalhes}
-            className="border-slate-600 bg-slate-800 text-slate-100 text-xs h-9 min-h-[36px] px-2.5"
-          >
-            {buscandoDetalhes ? (
-              <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
-            ) : (
-              <CloudDownload className="w-3.5 h-3.5 mr-1" />
-            )}
-            Detalhes
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => void sincronizar(false)}
-            disabled={sincronizando}
-            className="border-slate-600 bg-slate-800 text-slate-100 text-xs h-9 min-h-[36px] px-2.5"
-          >
-            {sincronizando ? (
-              <Loader2 className="w-3.5 h-3.5 mr-1 animate-spin" />
-            ) : (
-              <RefreshCw className="w-3.5 h-3.5 mr-1" />
-            )}
-            Bling
-          </Button>
         </div>
       </div>
-
-      {frescura.alerta && ops.length > 0 && (
-        <Card className="bg-amber-950/30 border-amber-800 p-2.5 flex items-start gap-2">
-          <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <p className="text-[11px] text-amber-100">
-            Última conferência no Bling <strong>{frescura.texto}</strong> (normal: a cada 4 horas).
-            Toque em <strong>Bling</strong> para atualizar.
-          </p>
-        </Card>
-      )}
 
       {erro && (
         <Card className="bg-rose-950/30 border-rose-800 p-2.5 flex items-start gap-2">
@@ -350,8 +243,7 @@ export default function Producao() {
         <Card className="bg-[#121926] border-slate-700 p-4">
           <p className="text-xs text-slate-300">
             Nenhuma ordem de produção ainda. Crie a primeira em{' '}
-            <strong className="text-white">Nova</strong> ou traga as do Bling em{' '}
-            <strong className="text-white">Bling</strong>.
+            <strong className="text-white">Nova</strong>.
           </p>
         </Card>
       ) : filtradas.length === 0 ? (
