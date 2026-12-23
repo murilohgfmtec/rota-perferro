@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { runInNewContext } from 'node:vm'
 import test from 'node:test'
 
-const codigo = await readFile(new URL('../pocketbase/hooks/lib/crm_venda.js', import.meta.url), 'utf8')
+const codigo = await readFile(new URL('../scripts/crm-venda.cjs', import.meta.url), 'utf8')
 const modulo = { exports: {} }
 runInNewContext(codigo, { module: modulo, BadRequestError: Error })
 const { validarVenda, lerOrcamento } = modulo.exports

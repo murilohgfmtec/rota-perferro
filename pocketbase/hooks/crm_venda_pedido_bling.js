@@ -63,7 +63,20 @@ onRecordAfterUpdateSuccess((e) => {
     }
 
     // ---------- 4) Orçamento da negociação ----------
-    const prop = require(__hooks + '/lib/crm_venda.js').orcamentoAtual(e.app, neg)
+    // CRM inline: orcamentoAtual
+    function orcamentoAtual(app, negociacao) {
+      const [proposta] = app.findRecordsByFilter(
+        'crm_propostas',
+        'negociacao_id = {:id}',
+        '-versao,-criado_em',
+        1,
+        0,
+        { id: negociacao.id },
+      )
+      return proposta
+    }
+    // Fim CRM inline
+    const prop = orcamentoAtual(e.app, neg)
     if (!prop) {
       neg.set('pedido_bling_erro', 'Negociação sem orçamento — não há o que faturar no Bling.')
       try {

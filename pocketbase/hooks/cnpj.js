@@ -169,7 +169,24 @@ routerAdd('GET', '/backend/v1/cnpj/{cnpj}', (e) => {
 // Clientes novos precisam de documento. Cadastros legados continuam
 // editáveis enquanto não houver mudança no CPF/CNPJ.
 onRecordCreate((e) => {
-  const { documentoValido } = require(__hooks + '/lib/crm_venda.js')
+  // CRM inline: documentoValido
+  function documentoValido(valor) {
+    const documento = String(valor || '').replace(/\D/g, '')
+    if (![11, 14].includes(documento.length) || /^(\d)\1+$/.test(documento)) return false
+
+    function digito(base, pesos) {
+      const resto = pesos.reduce((soma, peso, i) => soma + Number(base[i]) * peso, 0) % 11
+      return resto < 2 ? 0 : 11 - resto
+    }
+
+    const cpf = documento.length === 11
+    const base = documento.slice(0, -2)
+    const pesos = cpf ? [10, 9, 8, 7, 6, 5, 4, 3, 2] : [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    const primeiro = digito(base, pesos)
+    const segundo = digito(base + primeiro, [cpf ? 11 : 6, ...pesos])
+    return documento === base + primeiro + segundo
+  }
+  // Fim CRM inline
   if (!documentoValido(e.record.getString('document'))) {
     throw new BadRequestError('Informe um CPF ou CNPJ válido no cadastro do cliente.')
   }
@@ -177,10 +194,28 @@ onRecordCreate((e) => {
 }, 'clients')
 
 onRecordUpdate((e) => {
+  // CRM inline: documentoValido
+  function documentoValido(valor) {
+    const documento = String(valor || '').replace(/\D/g, '')
+    if (![11, 14].includes(documento.length) || /^(\d)\1+$/.test(documento)) return false
+
+    function digito(base, pesos) {
+      const resto = pesos.reduce((soma, peso, i) => soma + Number(base[i]) * peso, 0) % 11
+      return resto < 2 ? 0 : 11 - resto
+    }
+
+    const cpf = documento.length === 11
+    const base = documento.slice(0, -2)
+    const pesos = cpf ? [10, 9, 8, 7, 6, 5, 4, 3, 2] : [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+    const primeiro = digito(base, pesos)
+    const segundo = digito(base + primeiro, [cpf ? 11 : 6, ...pesos])
+    return documento === base + primeiro + segundo
+  }
+  // Fim CRM inline
   const documento = e.record.getString('document')
   if (
     documento !== e.record.original().getString('document') &&
-    !require(__hooks + '/lib/crm_venda.js').documentoValido(documento)
+    !documentoValido(documento)
   ) {
     throw new BadRequestError('Informe um CPF ou CNPJ válido no cadastro do cliente.')
   }
