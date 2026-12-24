@@ -254,7 +254,9 @@ routerAdd(
               0,
             )
             if (saldo + 1e-9 < item.quantidade) {
-              faltas.push(item.nome + ' (necessário ' + item.quantidade + ', disponível ' + saldo + ')')
+              faltas.push(
+                item.nome + ' (necessário ' + item.quantidade + ', disponível ' + saldo + ')',
+              )
             }
           }
           if (faltas.length)
@@ -270,7 +272,9 @@ routerAdd(
             const catalogo = catalogoDoItem(app, item)
             return {
               catalogo: catalogo?.id || '',
-              nome: String(item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome'),
+              nome: String(
+                item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome',
+              ),
               tipo: catalogo?.getString('type') || classificarPorTexto(item),
               quantidade: Number(item.quantidade),
             }
@@ -300,7 +304,9 @@ routerAdd(
           const nome = String(item.descricao || item.modelo || '').trim()
           if (!codigo && !nome) return null
           const regs = codigo
-            ? app.findRecordsByFilter('catalog_items', 'code = {:valor}', '', 2, 0, { valor: codigo })
+            ? app.findRecordsByFilter('catalog_items', 'code = {:valor}', '', 2, 0, {
+                valor: codigo,
+              })
             : app.findRecordsByFilter('catalog_items', 'name = {:valor}', '', 2, 0, { valor: nome })
           return regs.length === 1 ? regs[0] : null
         }
@@ -312,7 +318,11 @@ routerAdd(
             .replace(/[\u0300-\u036f]/g, '')
             .trim()
 
-          if (/mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)) {
+          if (
+            /mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(
+              texto,
+            )
+          ) {
             return 'service'
           }
           if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack/.test(texto)) {
