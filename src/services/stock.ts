@@ -1,6 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import { empresaAtivaId } from '@/lib/empresaAtiva'
-import type { StockItem } from '@/types/database'
+import type { StockItem, StockType } from '@/types/database'
 
 /**
  * ESTOQUE COMPARTILHADO PELAS TRÊS EMPRESAS (dono, 18/12/2026).
@@ -48,6 +48,33 @@ export const stockService = {
     return await pb.collection('stock_items').getOne<StockItem>(id, {
       expand: 'catalog_item_id,technician_id',
     })
+  },
+
+  /** O saldo é único por peça e destino, compartilhado entre empresas. */
+  async findEntry(
+    catalogItemId: string,
+    stockType: StockType,
+    technicianId?: string,
+  ): Promise<StockItem | null> {
+    if (stockType === 'technician' && !technicianId) return null
+
+    const filter =
+      stockType === 'technician'
+        ? pb.filter('catalog_item_id = {:item} && stock_type = {:type} && technician_id = {:tech}', {
+            item: catalogItemId,
+            type: stockType,
+            tech: technicianId,
+          })
+        : pb.filter('catalog_item_id = {:item} && stock_type = {:type}', {
+            item: catalogItemId,
+            type: stockType,
+          })
+    const { items } = await pb.collection('stock_items').getList<StockItem>(1, 1, {
+      filter,
+      skipTotal: true,
+      requestKey: null,
+    })
+    return items[0] ?? null
   },
 
   /**

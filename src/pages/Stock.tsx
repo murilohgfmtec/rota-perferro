@@ -85,15 +85,9 @@ export default function Stock() {
   /** Consulta o destino selecionado para avisar que a entrada será somada */
   useEffect(() => {
     let cancelled = false
+    setExistingEntry(null)
     const lookup = async () => {
-      if (!showModal || !catalogItemId) {
-        setExistingEntry(null)
-        return
-      }
-      if (stockType === 'technician' && !technicianId) {
-        setExistingEntry(null)
-        return
-      }
+      if (!showModal || !catalogItemId || (stockType === 'technician' && !technicianId)) return
       const found = await stockService.findEntry(
         catalogItemId,
         stockType,
@@ -101,7 +95,9 @@ export default function Stock() {
       )
       if (!cancelled) setExistingEntry(found)
     }
-    lookup()
+    void lookup().catch(() => {
+      if (!cancelled) setExistingEntry(null)
+    })
     return () => {
       cancelled = true
     }
@@ -144,15 +140,17 @@ export default function Stock() {
     setSaving(true)
     try {
       // Regra: uma única linha por item + destino. Se já existe, SOMA.
-      const existing =
-        existingEntry ||
-        (await stockService.findEntry(
-          catalogItemId,
-          stockType,
-          stockType === 'technician' ? technicianId : undefined,
-        ))
+      const existing = await stockService.findEntry(
+        catalogItemId,
+        stockType,
+        stockType === 'technician' ? technicianId : undefined,
+      )
 
       if (existing) {
+        if (!canEditStock) {
+          toast.error('Você precisa de permissão para editar o estoque e somar a este saldo.')
+          return
+        }
         const newBalance = (Number(existing.quantity) || 0) + entryQty
         const newMin = Math.max(Number(existing.min_quantity) || 0, Number(minQuantity) || 0)
         const notes = locationNotes.trim() ? locationNotes.trim() : existing.location_notes || ''
