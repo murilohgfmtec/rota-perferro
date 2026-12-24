@@ -60,11 +60,14 @@ export const stockService = {
 
     const filter =
       stockType === 'technician'
-        ? pb.filter('catalog_item_id = {:item} && stock_type = {:type} && technician_id = {:tech}', {
-            item: catalogItemId,
-            type: stockType,
-            tech: technicianId,
-          })
+        ? pb.filter(
+            'catalog_item_id = {:item} && stock_type = {:type} && technician_id = {:tech}',
+            {
+              item: catalogItemId,
+              type: stockType,
+              tech: technicianId,
+            },
+          )
         : pb.filter('catalog_item_id = {:item} && stock_type = {:type}', {
             item: catalogItemId,
             type: stockType,
