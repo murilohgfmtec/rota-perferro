@@ -66,7 +66,7 @@ function comEmpresa(extra?: string): string {
 let cacheNomes: Record<string, string> | null = null
 let cacheQuando = 0
 
-async function nomesDaEquipe(): Promise<Record<string, string>> {
+export async function nomesDaEquipe(): Promise<Record<string, string>> {
   const agora = Date.now()
   // 5 minutos: tempo de vida suficiente para a tela, curto para refletir
   // técnico novo sem obrigar a recarregar a página.
@@ -121,8 +121,11 @@ export const serviceOrdersService = {
    * `empresaId` pode ser passado pela tela para forçar um recorte; sem ele vale
    * a empresa ativa do seletor.
    */
-  async getAll(empresaId?: string): Promise<ServiceOrder[]> {
-    const mapa = await nomesDaEquipe()
+  async getAll(
+    empresaId?: string,
+    { resolverTecnicos = true }: { resolverTecnicos?: boolean } = {},
+  ): Promise<ServiceOrder[]> {
+    const mapa = resolverTecnicos ? await nomesDaEquipe() : {}
     const id = empresaId !== undefined ? empresaId : empresaAtivaIdSincrono()
     const filtro = id ? `empresa_id = "${id}"` : ''
     const lista = await pb.collection('service_orders').getFullList<ServiceOrder>({

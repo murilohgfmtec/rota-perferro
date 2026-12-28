@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
-import { serviceOrdersService } from '@/services/serviceOrders'
+import { nomesDaEquipe, serviceOrdersService } from '@/services/serviceOrders'
 import { usersService } from '@/services/users'
 import { useAuth } from '@/contexts/AuthContext'
+import { useEmpresa } from '@/contexts/EmpresaContext'
 import type { ServiceOrder, ServiceOrderStatus, User } from '@/types/database'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -21,7 +22,6 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { getServiceTypeLabel, getServiceStatusLabel } from '@/lib/labels'
 import OfflinePanel from '@/components/OfflinePanel'
-import { toast } from 'sonner'
 
 const STATUS_MAP: Record<ServiceOrderStatus, { label: string; bg: string; text: string }> = {
   open: { label: getServiceStatusLabel('open'), bg: 'bg-sky-500/15', text: 'text-sky-400' },
@@ -51,9 +51,11 @@ const STATUS_MAP: Record<ServiceOrderStatus, { label: string; bg: string; text: 
 export default function ServicesList() {
   const navigate = useNavigate()
   const { user, isAdmin, isTechnician, canCreate } = useAuth()
+  const { empresaId, carregando: carregandoEmpresa } = useEmpresa()
   const canCreateOS = canCreate('service_orders')
   const [orders, setOrders] = useState<ServiceOrder[]>([])
   const [technicians, setTechnicians] = useState<User[]>([])
+  const [technicianNames, setTechnicianNames] = useState<Record<string, string>>({})
   const [search, setSearch] = useState('')
   /**
    * A LISTA ABRE EM "ABERTO" (dono, 15/12/2026).
@@ -66,24 +68,50 @@ export default function ServicesList() {
   const [statusFilter, setStatusFilter] = useState('open')
   const [techFilter, setTechFilter] = useState('all')
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
 
   useEffect(() => {
+    if (!empresaId || !user?.id) return
+    let active = true
+    setOrders([])
+    setTechnicians([])
+    setTechnicianNames({})
+    setTechFilter('all')
+    setLoading(true)
+    setLoadError(false)
+
+    if (isAdmin) {
+      void usersService
+        .getTechnicians()
+        .then((team) => {
+          if (active) setTechnicians(team)
+        })
+        .catch(() => {
+          // A lista de OS permanece disponível se o filtro de técnicos falhar.
+        })
+    }
+
     async function load() {
       try {
-        const [o, t] = await Promise.all([
-          serviceOrdersService.getAll(),
-          usersService.getTechnicians(),
-        ])
-        setOrders(o)
-        setTechnicians(t)
-      } catch (err) {
-        toast.error('Erro ao carregar serviços.')
+        const rows = await serviceOrdersService.getAll(empresaId, { resolverTecnicos: false })
+        if (!active) return
+        setOrders(rows)
+        if (rows.some((order) => order.technician_id && !order.expand?.technician_id?.name)) {
+          void nomesDaEquipe().then((names) => {
+            if (active) setTechnicianNames(names)
+          })
+        }
+      } catch {
+        if (active) setLoadError(true)
       } finally {
-        setLoading(false)
+        if (active) setLoading(false)
       }
     }
-    load()
-  }, [])
+    void load()
+    return () => {
+      active = false
+    }
+  }, [empresaId, isAdmin, user?.id])
 
   /**
    * ORDEM DE LEITURA DA LISTA (dono, 02/12/2026): "listar as OS por data de
@@ -228,9 +256,18 @@ export default function ServicesList() {
 
       {/* Orders List Table / Cards */}
       <div className="space-y-3">
-        {loading ? (
+        {(empresaId ? loading : carregandoEmpresa) ? (
           <div className="bg-[#121926] border border-slate-800 rounded-xl p-8 text-center text-slate-400 text-sm">
             Carregando ordens de serviço...
+          </div>
+        ) : !empresaId || loadError ? (
+          <div
+            role="alert"
+            className="bg-[#121926] border border-slate-800 rounded-xl p-8 text-center text-slate-300 text-sm"
+          >
+            {!empresaId
+              ? 'Não foi possível confirmar a empresa ativa.'
+              : 'Não foi possível carregar as ordens de serviço.'}
           </div>
         ) : filtered.length === 0 ? (
           <div className="bg-[#121926] border border-slate-800 rounded-xl p-12 text-center space-y-3">
@@ -318,7 +355,12 @@ export default function ServicesList() {
                     </div>
                     <div className="text-[11px] text-slate-400 flex items-center md:justify-end gap-1">
                       <UserCheck className="w-3 h-3 text-slate-500" />
-                      <span>{order.expand?.technician_id?.name || 'Não atribuído'}</span>
+                      <span>
+                        {order.expand?.technician_id?.name ||
+                          (order.technician_id
+                            ? technicianNames[order.technician_id] || 'Técnico atribuído'
+                            : 'Não atribuído')}
+                      </span>
                     </div>
                   </div>
 
