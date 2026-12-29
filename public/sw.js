@@ -166,9 +166,15 @@ async function buscarNoCache(request, aceitar = Boolean) {
 function arquivosDoApp(html) {
   if (!/<div\b[^>]*\bid=["']root["']/i.test(html)) return []
   const arquivos = new Set()
-  for (const [, referencia] of html.matchAll(/<(?:script|link)\b[^>]*\s(?:src|href)=["']([^"']+)["']/gi)) {
+  for (const [, referencia] of html.matchAll(
+    /<(?:script|link)\b[^>]*\s(?:src|href)=["']([^"']+)["']/gi,
+  )) {
     const url = new URL(referencia, self.location.origin)
-    if (url.origin === self.location.origin && ASSET_COM_HASH.test(url.pathname) && /\.(?:m?js|css)$/i.test(url.pathname)) {
+    if (
+      url.origin === self.location.origin &&
+      ASSET_COM_HASH.test(url.pathname) &&
+      /\.(?:m?js|css)$/i.test(url.pathname)
+    ) {
       arquivos.add(url.href)
     }
   }
@@ -190,20 +196,23 @@ function arquivoValido(path, resposta) {
 let versaoSolicitada = 0
 
 async function guardarApp(resposta) {
-  if (resposta?.status !== 200 || !resposta.headers.get('Content-Type')?.includes('text/html')) return
+  if (resposta?.status !== 200 || !resposta.headers.get('Content-Type')?.includes('text/html'))
+    return
   const versao = ++versaoSolicitada
   const arquivos = arquivosDoApp(await resposta.clone().text())
   if (!temCodigo(arquivos)) return
   const cache = await caches.open(CACHE)
-  await Promise.all(arquivos.map(async (arquivo) => {
-    const path = new URL(arquivo).pathname
-    if (arquivoValido(path, await cache.match(arquivo, { ignoreVary: true }))) return
-    const recurso = await buscarComPrazo(arquivo)
-    if (!arquivoValido(path, recurso)) {
-      throw new Error('Arquivo da aplicação indisponível.')
-    }
-    await cache.put(arquivo, recurso)
-  }))
+  await Promise.all(
+    arquivos.map(async (arquivo) => {
+      const path = new URL(arquivo).pathname
+      if (arquivoValido(path, await cache.match(arquivo, { ignoreVary: true }))) return
+      const recurso = await buscarComPrazo(arquivo)
+      if (!arquivoValido(path, recurso)) {
+        throw new Error('Arquivo da aplicação indisponível.')
+      }
+      await cache.put(arquivo, recurso)
+    }),
+  )
   // Só substitui a cópia offline após obter os arquivos da mesma build.
   if (versao === versaoSolicitada) await cache.put('/', resposta)
 }
@@ -215,9 +224,11 @@ async function abrirAppGuardado() {
       const shell = (await caches.match('/', opcoes)) || (await caches.match('/index.html', opcoes))
       if (!shell) continue
       const arquivos = arquivosDoApp(await shell.clone().text())
-      const completos = await Promise.all(arquivos.map((arquivo) =>
-        buscarNoCache(arquivo, (resposta) => arquivoValido(new URL(arquivo).pathname, resposta)),
-      ))
+      const completos = await Promise.all(
+        arquivos.map((arquivo) =>
+          buscarNoCache(arquivo, (resposta) => arquivoValido(new URL(arquivo).pathname, resposta)),
+        ),
+      )
       if (temCodigo(arquivos) && completos.every(Boolean)) {
         return shell
       }
@@ -235,7 +246,10 @@ async function abrirAppGuardado() {
     <p>O Rota não conseguiu abrir com a conexão atual. Quando a rede voltar, tente novamente.</p>
     <p>Os registros que você salvou no aparelho continuam guardados.</p>
     <a href="">Tentar novamente</a></main></html>`,
-    { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
+    {
+      status: 503,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    },
   )
 }
 
@@ -275,7 +289,9 @@ self.addEventListener('fetch', (event) => {
   if (request.mode === 'navigate') {
     const rede = buscarComPrazo(request, true).catch(() => null)
     event.waitUntil(rede.then((resposta) => guardarApp(resposta?.clone())).catch(() => undefined))
-    event.respondWith(rede.then((resposta) => resposta && resposta.status < 500 ? resposta : abrirAppGuardado()))
+    event.respondWith(
+      rede.then((resposta) => (resposta && resposta.status < 500 ? resposta : abrirAppGuardado())),
+    )
     return
   }
 

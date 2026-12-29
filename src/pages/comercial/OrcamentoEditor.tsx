@@ -817,7 +817,13 @@ export default function OrcamentoEditor() {
   }
 
   const salvar = async (imprimirDepois: boolean) => {
-    if (!negociacaoId || carregandoOrcamento || salvandoRef.current || orcamentoIncerto === negociacaoId) return
+    if (
+      !negociacaoId ||
+      carregandoOrcamento ||
+      salvandoRef.current ||
+      orcamentoIncerto === negociacaoId
+    )
+      return
     const validos = itens.filter((it) => it.descricao.trim() && it.quantidade > 0)
     if (!validos.length) {
       toast.error('Adicione pelo menos um item com descrição.')
@@ -855,12 +861,15 @@ export default function OrcamentoEditor() {
       representante_email:
         repEmail || (pb.authStore.record as { email?: string } | null)?.email || undefined,
     }
-    const r = await crmService.salvarOrcamento(dados, orcamentoExistenteId || undefined)
-      .catch((): Awaited<ReturnType<typeof crmService.salvarOrcamento>> => ({
-        ok: false,
-        incerto: true,
-        erro: 'Não foi possível confirmar o orçamento. Confira o registro antes de salvar novamente.',
-      }))
+    const r = await crmService
+      .salvarOrcamento(dados, orcamentoExistenteId || undefined)
+      .catch(
+        (): Awaited<ReturnType<typeof crmService.salvarOrcamento>> => ({
+          ok: false,
+          incerto: true,
+          erro: 'Não foi possível confirmar o orçamento. Confira o registro antes de salvar novamente.',
+        }),
+      )
       .finally(() => setSalvando(false))
 
     if (!r.ok || !r.id) {
@@ -884,7 +893,11 @@ export default function OrcamentoEditor() {
     setCarregandoOrcamento(false)
     // O código efetivo vai para o campo: se foi gerado, o vendedor passa a ver.
     setNumero(r.numero || '')
-    const resultado = r.confirmadoPorLeitura ? 'confirmado no servidor' : r.atualizado ? 'atualizado' : 'criado'
+    const resultado = r.confirmadoPorLeitura
+      ? 'confirmado no servidor'
+      : r.atualizado
+        ? 'atualizado'
+        : 'criado'
     toast.success(`Orçamento ${r.numero} ${resultado}.`)
 
     // ---------- FLUXO: orçamento → etapa "Orçamento enviado" (08/12/2026) ----------
@@ -895,7 +908,9 @@ export default function OrcamentoEditor() {
     // O servidor grava o número na negociação e move a etapa (sem retroceder).
     // Se essa chamada falhar, o orçamento JÁ está salvo e o vendedor não perde
     // nada — só não há avanço automático de etapa, e a mensagem diz isso.
-    setPosSalvamento(imprimirDepois ? 'Orçamento salvo. Preparando PDF…' : 'Orçamento salvo. Conferindo a etapa…')
+    setPosSalvamento(
+      imprimirDepois ? 'Orçamento salvo. Preparando PDF…' : 'Orçamento salvo. Conferindo a etapa…',
+    )
     try {
       const atualizarEtapa = comPrazo(async (signal) => {
         const resp = await fetch(
@@ -1001,7 +1016,12 @@ export default function OrcamentoEditor() {
             size="sm"
             variant="outline"
             onClick={() => salvar(false)}
-            disabled={salvando || !!posSalvamento || carregandoOrcamento || orcamentoIncerto === negociacaoId}
+            disabled={
+              salvando ||
+              !!posSalvamento ||
+              carregandoOrcamento ||
+              orcamentoIncerto === negociacaoId
+            }
             className="border-slate-700 bg-slate-900 text-slate-300 text-[11px] h-8"
           >
             {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Salvar'}
@@ -1009,7 +1029,12 @@ export default function OrcamentoEditor() {
           <Button
             size="sm"
             onClick={() => salvar(true)}
-            disabled={salvando || !!posSalvamento || carregandoOrcamento || orcamentoIncerto === negociacaoId}
+            disabled={
+              salvando ||
+              !!posSalvamento ||
+              carregandoOrcamento ||
+              orcamentoIncerto === negociacaoId
+            }
             className="bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold text-[11px] h-8"
           >
             Salvar e gerar PDF
@@ -1017,7 +1042,11 @@ export default function OrcamentoEditor() {
         </div>
       </div>
 
-      {posSalvamento && <p role="status" className="text-xs text-slate-300">{posSalvamento}</p>}
+      {posSalvamento && (
+        <p role="status" className="text-xs text-slate-300">
+          {posSalvamento}
+        </p>
+      )}
       {erro && (
         <Card className="bg-rose-950/30 border-rose-900/50 p-3 flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />

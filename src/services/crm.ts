@@ -493,37 +493,40 @@ export const crmService = {
     }
   },
 
-  async salvarOrcamento(dados: {
-    negociacao_id: string
-    /** Código digitado pelo vendedor. Vazio = gera automático. */
-    numero?: string
-    itens: Array<{
-      catalog_item_id?: string
-      descricao: string
-      quantidade: number
-      valor_unitario: number
-      observacao?: string
-    }>
-    revendedor_id?: string | null
-    validade?: string
-    condicoes?: string
-    observacoes?: string
-    representante_nome?: string
-    representante_telefone?: string
-    representante_email?: string
-    /**
-     * CONTATO DO CLIENTE NESTE ORÇAMENTO (dono, 15/12/2026).
-     *
-     * Nome e telefone de quem atende do lado do cliente — muitas vezes não é o
-     * dono do estabelecimento. Fica no ORÇAMENTO, não no cadastro do cliente:
-     * o mesmo cliente pode tratar cada negócio com uma pessoa diferente, e o
-     * cadastro é do cliente, não do negócio.
-     *
-     * Opcional: vazio = o PDF não mostra bloco de contato nenhum.
-     */
-    contato_nome?: string
-    contato_telefone?: string
-  }, propostaExistenteId?: string): Promise<{
+  async salvarOrcamento(
+    dados: {
+      negociacao_id: string
+      /** Código digitado pelo vendedor. Vazio = gera automático. */
+      numero?: string
+      itens: Array<{
+        catalog_item_id?: string
+        descricao: string
+        quantidade: number
+        valor_unitario: number
+        observacao?: string
+      }>
+      revendedor_id?: string | null
+      validade?: string
+      condicoes?: string
+      observacoes?: string
+      representante_nome?: string
+      representante_telefone?: string
+      representante_email?: string
+      /**
+       * CONTATO DO CLIENTE NESTE ORÇAMENTO (dono, 15/12/2026).
+       *
+       * Nome e telefone de quem atende do lado do cliente — muitas vezes não é o
+       * dono do estabelecimento. Fica no ORÇAMENTO, não no cadastro do cliente:
+       * o mesmo cliente pode tratar cada negócio com uma pessoa diferente, e o
+       * cadastro é do cliente, não do negócio.
+       *
+       * Opcional: vazio = o PDF não mostra bloco de contato nenhum.
+       */
+      contato_nome?: string
+      contato_telefone?: string
+    },
+    propostaExistenteId?: string,
+  ): Promise<{
     ok: boolean
     erro?: string
     incerto?: boolean
@@ -544,30 +547,44 @@ export const crmService = {
         }
       }
       if (corpo.proposta?.id) {
-        return { ok: true, id: corpo.proposta.id, numero: corpo.proposta.numero, atualizado: corpo.atualizado === true }
+        return {
+          ok: true,
+          id: corpo.proposta.id,
+          numero: corpo.proposta.numero,
+          atualizado: corpo.atualizado === true,
+        }
       }
     } catch {
       // Uma resposta perdida é compatível com uma gravação concluída.
     }
 
     try {
-      const { ok, corpo } = await consultarCrm(`negociacoes/${dados.negociacao_id}/propostas`, 10_000)
+      const { ok, corpo } = await consultarCrm(
+        `negociacoes/${dados.negociacao_id}/propostas`,
+        10_000,
+      )
       const propostas = corpo.propostas as Array<{ id: string; versao?: number }> | undefined
       const atual = propostas?.slice().sort((a, b) => (b.versao || 1) - (a.versao || 1))[0]
       if (ok && atual && (!propostaExistenteId || atual.id === propostaExistenteId)) {
-        const registro = await comPrazo((signal) =>
-          pb.collection('crm_propostas').getOne(atual.id, { signal }), 10_000,
+        const registro = await comPrazo(
+          (signal) => pb.collection('crm_propostas').getOne(atual.id, { signal }),
+          10_000,
         )
         const { itens, ...campos } = dados
         const vistos = registro.itens as typeof itens | undefined
-        const itensIguais = Array.isArray(vistos) && vistos.length === itens.length && itens.every((item, index) => {
-          const salvo = vistos[index]
-          return salvo.descricao === item.descricao &&
-            Number(salvo.quantidade) === item.quantidade &&
-            Number(salvo.valor_unitario) === item.valor_unitario &&
-            (salvo.catalog_item_id || '') === (item.catalog_item_id || '') &&
-            (salvo.observacao || '') === (item.observacao || '')
-        })
+        const itensIguais =
+          Array.isArray(vistos) &&
+          vistos.length === itens.length &&
+          itens.every((item, index) => {
+            const salvo = vistos[index]
+            return (
+              salvo.descricao === item.descricao &&
+              Number(salvo.quantidade) === item.quantidade &&
+              Number(salvo.valor_unitario) === item.valor_unitario &&
+              (salvo.catalog_item_id || '') === (item.catalog_item_id || '') &&
+              (salvo.observacao || '') === (item.observacao || '')
+            )
+          })
         const camposIguais = Object.entries(campos).every(([campo, valor]) => {
           if (valor === undefined) return true
           const salvo = String(registro[campo] ?? '')
@@ -643,10 +660,17 @@ export const crmService = {
     tipo = 'nota',
   ): Promise<{ ok: boolean; erro?: string; incerto?: boolean }> {
     try {
-      const { ok, corpo } = await gravarCrm(`negociacoes/${negociacaoId}/interacao`, { texto, tipo })
+      const { ok, corpo } = await gravarCrm(`negociacoes/${negociacaoId}/interacao`, {
+        texto,
+        tipo,
+      })
       return ok ? { ok: true } : { ok: false, erro: corpo.error || 'Não foi possível registrar.' }
     } catch {
-      return { ok: false, incerto: true, erro: 'Não foi possível confirmar a anotação. Confira o histórico antes de registrar novamente.' }
+      return {
+        ok: false,
+        incerto: true,
+        erro: 'Não foi possível confirmar a anotação. Confira o histórico antes de registrar novamente.',
+      }
     }
   },
 
@@ -718,7 +742,11 @@ export const crmService = {
     } catch {
       // Sem o ID de retorno, procurar pelo título não comprova a criação.
     }
-    return { ok: false, incerto: true, erro: 'Não foi possível confirmar a criação. Confira o funil antes de tentar novamente.' }
+    return {
+      ok: false,
+      incerto: true,
+      erro: 'Não foi possível confirmar a criação. Confira o funil antes de tentar novamente.',
+    }
   },
 
   /** Move de etapa. O histórico é registrado pelo servidor. */
@@ -728,7 +756,10 @@ export const crmService = {
     extra?: { motivo_perda_id?: string; motivo_perda_texto?: string },
   ): Promise<{ ok: boolean; erro?: string; exigeMotivo?: boolean; incerto?: boolean }> {
     try {
-      const { ok, corpo } = await gravarCrm(`negociacoes/${id}/mover`, { etapa_id: etapaId, ...extra })
+      const { ok, corpo } = await gravarCrm(`negociacoes/${id}/mover`, {
+        etapa_id: etapaId,
+        ...extra,
+      })
       if (ok && corpo.ok === true) return { ok: true }
       if (!ok) {
         return {
@@ -744,7 +775,11 @@ export const crmService = {
       const atual = await crmService.detalheNegociacao(id, 10_000)
       if (atual.negociacao.id === id && atual.etapa.id === etapaId) {
         if (!extra?.motivo_perda_id && !extra?.motivo_perda_texto) return { ok: true }
-        return { ok: false, incerto: true, erro: 'A etapa mudou. Confira o motivo da perda antes de tentar novamente.' }
+        return {
+          ok: false,
+          incerto: true,
+          erro: 'A etapa mudou. Confira o motivo da perda antes de tentar novamente.',
+        }
       }
     } catch {
       // Resposta indisponível também na leitura de confirmação.

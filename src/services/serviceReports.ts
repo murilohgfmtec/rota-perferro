@@ -35,7 +35,10 @@ export const serviceReportsService = {
     })
   },
 
-  async getByServiceOrder(serviceOrderId: string, signal?: AbortSignal): Promise<ServiceReport | null> {
+  async getByServiceOrder(
+    serviceOrderId: string,
+    signal?: AbortSignal,
+  ): Promise<ServiceReport | null> {
     try {
       return await pb
         .collection('service_reports')

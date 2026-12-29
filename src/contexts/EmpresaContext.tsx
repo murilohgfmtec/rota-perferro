@@ -176,7 +176,7 @@ export function EmpresaProvider({ children }: { children: ReactNode }) {
           headers: { Authorization: pb.authStore.token },
           signal,
         })
-        return res.ok ? res.json() as Promise<{ itens?: Empresa[]; restrito?: boolean }> : null
+        return res.ok ? (res.json() as Promise<{ itens?: Empresa[]; restrito?: boolean }>) : null
       })
       if (corpo) {
         lista = Array.isArray(corpo.itens) ? corpo.itens : []

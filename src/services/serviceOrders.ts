@@ -281,7 +281,11 @@ export const serviceOrdersService = {
     return comTecnicoResolvido(o, mapa)
   },
 
-  async update(id: string, data: Partial<ServiceOrder>, signal?: AbortSignal): Promise<ServiceOrder> {
+  async update(
+    id: string,
+    data: Partial<ServiceOrder>,
+    signal?: AbortSignal,
+  ): Promise<ServiceOrder> {
     const mapa = signal ? {} : await nomesDaEquipe()
     const o = await pb.collection('service_orders').update<ServiceOrder>(id, data, {
       expand: EXPAND_FIELDS,

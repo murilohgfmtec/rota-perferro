@@ -400,7 +400,9 @@ export default function ExecuteService() {
         if (ehFalhaDeRede(err)) {
           const aberta = await abrirDaCopiaLocal()
           if (aberta) return
-          setErroCarregamento('Não foi possível carregar a OS pela rede nem abrir a cópia do aparelho.')
+          setErroCarregamento(
+            'Não foi possível carregar a OS pela rede nem abrir a cópia do aparelho.',
+          )
         } else {
           setErroCarregamento('Não foi possível carregar os dados de execução da OS.')
         }
@@ -714,9 +716,13 @@ export default function ExecuteService() {
       }
 
       const savedRep = await comPrazo(
-        (signal) => existingReport
-          ? serviceReportsService.update(existingReport.id, prepPayload, { ...saveOptions, signal })
-          : serviceReportsService.create(prepPayload, { ...saveOptions, signal }),
+        (signal) =>
+          existingReport
+            ? serviceReportsService.update(existingReport.id, prepPayload, {
+                ...saveOptions,
+                signal,
+              })
+            : serviceReportsService.create(prepPayload, { ...saveOptions, signal }),
         PRAZO_GRAVACAO,
       )
       preparacaoGravada = true
@@ -920,9 +926,13 @@ export default function ExecuteService() {
       }
 
       savedReport = await comPrazo(
-        (signal) => existingReport
-          ? serviceReportsService.update(existingReport.id, reportPayload, { ...saveOptions, signal })
-          : serviceReportsService.create(reportPayload, { ...saveOptions, signal }),
+        (signal) =>
+          existingReport
+            ? serviceReportsService.update(existingReport.id, reportPayload, {
+                ...saveOptions,
+                signal,
+              })
+            : serviceReportsService.create(reportPayload, { ...saveOptions, signal }),
         PRAZO_GRAVACAO,
       )
       relatorioGravado = true
@@ -985,9 +995,14 @@ export default function ExecuteService() {
 
           // Persiste o mapeamento atualizado no relatório
           savedReport = await comPrazo(
-            (signal) => serviceReportsService.update(savedReport.id, {
-              equipment_sections: updatedSections,
-            }, { signal }),
+            (signal) =>
+              serviceReportsService.update(
+                savedReport.id,
+                {
+                  equipment_sections: updatedSections,
+                },
+                { signal },
+              ),
             PRAZO_GRAVACAO,
           )
           setEquipmentPhotoMapping(updatedPhotoMap)
@@ -1037,10 +1052,14 @@ export default function ExecuteService() {
       navigate(`/servicos/${order.id}`)
     } catch (err) {
       if (relatorioGravado || respostaIncerta(err)) {
-        const encontrado = relatorioGravado || Boolean(
-          await comPrazo((signal) => serviceReportsService.getByServiceOrder(id, signal), 10_000)
-            .catch(() => null),
-        )
+        const encontrado =
+          relatorioGravado ||
+          Boolean(
+            await comPrazo(
+              (signal) => serviceReportsService.getByServiceOrder(id, signal),
+              10_000,
+            ).catch(() => null),
+          )
         const aviso = relatorioGravado
           ? 'O relatório foi salvo. Confira as fotos e o status da OS antes de repetir a finalização.'
           : encontrado
@@ -1089,7 +1108,9 @@ export default function ExecuteService() {
     return (
       <div role="alert" className="p-6 text-sm text-red-300">
         {erroCarregamento || 'Não foi possível abrir a OS.'}
-        <Button variant="ghost" onClick={() => navigate('/servicos')}>Voltar para Ordens de Serviço</Button>
+        <Button variant="ghost" onClick={() => navigate('/servicos')}>
+          Voltar para Ordens de Serviço
+        </Button>
       </div>
     )
   }
@@ -1250,9 +1271,14 @@ export default function ExecuteService() {
       )}
 
       {avisoGravacao && (
-        <div role="status" className="rounded-lg border border-amber-700/50 p-3 text-sm text-amber-300">
+        <div
+          role="status"
+          className="rounded-lg border border-amber-700/50 p-3 text-sm text-amber-300"
+        >
           {avisoGravacao}
-          <Button variant="ghost" onClick={() => navigate(`/servicos/${order.id}`)}>Conferir OS</Button>
+          <Button variant="ghost" onClick={() => navigate(`/servicos/${order.id}`)}>
+            Conferir OS
+          </Button>
         </div>
       )}
       {finishedLocked && (
@@ -2047,9 +2073,12 @@ async function salvarStatusDeExecucao(order: ServiceOrder, status: ServiceOrder[
     )
   } catch (erro) {
     if (respostaIncerta(erro)) {
-      const atual = await comPrazo((signal) => serviceOrdersService.getById(order.id, signal), 10_000)
-        .catch(() => null)
-      const empresa = (registro: ServiceOrder) => (registro as ServiceOrder & { empresa_id?: string }).empresa_id
+      const atual = await comPrazo(
+        (signal) => serviceOrdersService.getById(order.id, signal),
+        10_000,
+      ).catch(() => null)
+      const empresa = (registro: ServiceOrder) =>
+        (registro as ServiceOrder & { empresa_id?: string }).empresa_id
       if (atual?.id === order.id && empresa(atual) === empresa(order) && atual.status === status) {
         return atual
       }

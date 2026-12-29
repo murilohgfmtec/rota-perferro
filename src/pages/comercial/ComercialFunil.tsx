@@ -662,10 +662,13 @@ export default function ComercialFunil() {
                 <TrendingUp className="w-5 h-5 text-[#81C64D]" />
                 Funil de vendas
               </h1>
-              {!carregando && !erro && empresaId && <p className="text-[11px] text-slate-400">
-                {filtradas.filter((n) => n.status === 'aberta').length} negociação(ões) aberta(s) ·{' '}
-                <span className="text-[#81C64D] font-semibold">{moeda(totalEmJogo)}</span> em jogo
-              </p>}
+              {!carregando && !erro && empresaId && (
+                <p className="text-[11px] text-slate-400">
+                  {filtradas.filter((n) => n.status === 'aberta').length} negociação(ões) aberta(s)
+                  · <span className="text-[#81C64D] font-semibold">{moeda(totalEmJogo)}</span> em
+                  jogo
+                </p>
+              )}
             </div>
             <div className="flex items-center gap-2">
               <div className="relative">
@@ -695,7 +698,11 @@ export default function ComercialFunil() {
             </Card>
           )}
 
-          {avisoMovimento && <p role="status" className="text-xs text-amber-300">{avisoMovimento}</p>}
+          {avisoMovimento && (
+            <p role="status" className="text-xs text-amber-300">
+              {avisoMovimento}
+            </p>
+          )}
 
           {carregando || (!empresaId && carregandoEmpresa) ? (
             <div className="flex items-center gap-2 text-[11px] text-slate-400">
@@ -949,7 +956,11 @@ export default function ComercialFunil() {
                 >
                   {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Criar negociação'}
                 </Button>
-                {criacaoIncerta && <p role="status" className="text-xs text-amber-300">{criacaoIncerta}</p>}
+                {criacaoIncerta && (
+                  <p role="status" className="text-xs text-amber-300">
+                    {criacaoIncerta}
+                  </p>
+                )}
               </div>
             </DialogContent>
           </Dialog>
@@ -1025,7 +1036,8 @@ export default function ComercialFunil() {
                 <Button
                   onClick={() => void confirmarMover()}
                   disabled={
-                    !moverEtapa || movendo ||
+                    !moverEtapa ||
+                    movendo ||
                     Boolean(moverNeg && movimentosIncertos.current.has(moverNeg.id)) ||
                     (etapaDestino?.eh_perdido && !moverMotivo)
                   }
@@ -1034,7 +1046,9 @@ export default function ComercialFunil() {
                   {movendo ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Mover'}
                 </Button>
                 {moverNeg && movimentosIncertos.current.has(moverNeg.id) && (
-                  <p role="status" className="text-xs text-amber-300">{avisoMovimento}</p>
+                  <p role="status" className="text-xs text-amber-300">
+                    {avisoMovimento}
+                  </p>
                 )}
               </div>
             </DialogContent>

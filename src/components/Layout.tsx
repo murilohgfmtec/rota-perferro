@@ -214,7 +214,12 @@ export default function Layout() {
         {navItems
           .filter((i) => i.show)
           .map((item) => (
-            <NavLink key={item.path} to={item.path} className={linkClass(item.path)} onClick={onNavigate}>
+            <NavLink
+              key={item.path}
+              to={item.path}
+              className={linkClass(item.path)}
+              onClick={onNavigate}
+            >
               <item.icon className="w-4 h-4 shrink-0" />
               <span className="truncate">{item.label}</span>
             </NavLink>
@@ -258,7 +263,12 @@ export default function Layout() {
         {outrosItens
           .filter((i) => i.show)
           .map((item) => (
-            <NavLink key={item.path} to={item.path} className={linkClass(item.path)} onClick={onNavigate}>
+            <NavLink
+              key={item.path}
+              to={item.path}
+              className={linkClass(item.path)}
+              onClick={onNavigate}
+            >
               <item.icon className="w-4 h-4 shrink-0" />
               <span className="truncate">{item.label}</span>
             </NavLink>
@@ -296,10 +306,7 @@ export default function Layout() {
       {/* Drawer celular */}
       {mobileMenuOpen && (
         <>
-          <div
-            className="fixed inset-0 bg-black/60 z-40 lg:hidden"
-            onClick={fecharMenuMobile}
-          />
+          <div className="fixed inset-0 bg-black/60 z-40 lg:hidden" onClick={fecharMenuMobile} />
           <aside
             className="fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-[#121926] border-r border-slate-800 z-50 lg:hidden overflow-y-auto"
             style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}

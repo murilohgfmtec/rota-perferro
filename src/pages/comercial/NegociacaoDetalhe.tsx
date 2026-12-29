@@ -120,24 +120,31 @@ export default function NegociacaoDetalhe() {
   const [movimentoIncerto, setMovimentoIncerto] = useState<{ id: string; aviso: string }>()
   const movimentoEmCurso = useRef(false)
 
-  const carregar = useCallback((comIndicador = true) => {
-    if (!id) return
-    if (comIndicador) setCarregando(true)
-    setErro('')
-    Promise.all([crmService.detalheNegociacao(id), crmService.etapas(), crmService.motivosPerda()])
-      .then(([d, et, mot]) => {
-        setDados(d)
-        setEtapas(et)
-        setMotivos(mot)
-      })
-      .catch((e: Error) => {
-        if (comIndicador) setErro(e.message)
-        else toast.warning('A alteração foi confirmada. Não foi possível atualizar os detalhes.')
-      })
-      .finally(() => {
-        if (comIndicador) setCarregando(false)
-      })
-  }, [id])
+  const carregar = useCallback(
+    (comIndicador = true) => {
+      if (!id) return
+      if (comIndicador) setCarregando(true)
+      setErro('')
+      Promise.all([
+        crmService.detalheNegociacao(id),
+        crmService.etapas(),
+        crmService.motivosPerda(),
+      ])
+        .then(([d, et, mot]) => {
+          setDados(d)
+          setEtapas(et)
+          setMotivos(mot)
+        })
+        .catch((e: Error) => {
+          if (comIndicador) setErro(e.message)
+          else toast.warning('A alteração foi confirmada. Não foi possível atualizar os detalhes.')
+        })
+        .finally(() => {
+          if (comIndicador) setCarregando(false)
+        })
+    },
+    [id],
+  )
 
   useEffect(() => {
     carregar()
@@ -634,7 +641,9 @@ export default function NegociacaoDetalhe() {
               {movendo ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Mover'}
             </Button>
             {movimentoIncerto?.id === id && movimentoIncerto && (
-              <p role="status" className="text-xs text-amber-300">{movimentoIncerto.aviso}</p>
+              <p role="status" className="text-xs text-amber-300">
+                {movimentoIncerto.aviso}
+              </p>
             )}
           </div>
         </DialogContent>
