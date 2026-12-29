@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   crmService,
@@ -109,16 +109,20 @@ export default function NegociacaoDetalhe() {
   const [nota, setNota] = useState('')
   const [tipoNota, setTipoNota] = useState('ligacao')
   const [salvandoNota, setSalvandoNota] = useState(false)
+  const [notaIncerta, setNotaIncerta] = useState('')
+  const notaEmCurso = useRef(false)
 
   const [moverAberto, setMoverAberto] = useState(false)
   const [moverEtapa, setMoverEtapa] = useState('')
   const [moverMotivo, setMoverMotivo] = useState('')
   const [moverTexto, setMoverTexto] = useState('')
   const [movendo, setMovendo] = useState(false)
+  const [movimentoIncerto, setMovimentoIncerto] = useState<{ id: string; aviso: string }>()
+  const movimentoEmCurso = useRef(false)
 
-  const carregar = useCallback(() => {
+  const carregar = useCallback((comIndicador = true) => {
     if (!id) return
-    setCarregando(true)
+    if (comIndicador) setCarregando(true)
     setErro('')
     Promise.all([crmService.detalheNegociacao(id), crmService.etapas(), crmService.motivosPerda()])
       .then(([d, et, mot]) => {
@@ -126,8 +130,13 @@ export default function NegociacaoDetalhe() {
         setEtapas(et)
         setMotivos(mot)
       })
-      .catch((e: Error) => setErro(e.message))
-      .finally(() => setCarregando(false))
+      .catch((e: Error) => {
+        if (comIndicador) setErro(e.message)
+        else toast.warning('A alteração foi confirmada. Não foi possível atualizar os detalhes.')
+      })
+      .finally(() => {
+        if (comIndicador) setCarregando(false)
+      })
   }, [id])
 
   useEffect(() => {
@@ -135,11 +144,15 @@ export default function NegociacaoDetalhe() {
   }, [carregar])
 
   const registrar = async () => {
-    if (!nota.trim() || !id) return
+    if (!nota.trim() || !id || notaEmCurso.current || notaIncerta === id) return
+    notaEmCurso.current = true
     setSalvandoNota(true)
-    const r = await crmService.registrarInteracao(id, nota.trim(), tipoNota)
-    setSalvandoNota(false)
+    const r = await crmService.registrarInteracao(id, nota.trim(), tipoNota).finally(() => {
+      notaEmCurso.current = false
+      setSalvandoNota(false)
+    })
     if (!r.ok) {
+      if (r.incerto) setNotaIncerta(id)
       toast.error(r.erro || 'Não foi possível registrar.')
       return
     }
@@ -171,23 +184,30 @@ export default function NegociacaoDetalhe() {
   }
 
   const mover = async () => {
-    if (!id || !moverEtapa) return
+    if (!id || !moverEtapa || movimentoEmCurso.current || movimentoIncerto?.id === id) return
+    movimentoEmCurso.current = true
     setMovendo(true)
-    const r = await crmService.moverNegociacao(id, moverEtapa, {
-      motivo_perda_id: moverMotivo || undefined,
-      motivo_perda_texto: moverTexto || undefined,
-    })
-    setMovendo(false)
-    if (!r.ok) {
-      toast.error(r.erro || 'Não foi possível mover.')
-      return
+    try {
+      const r = await crmService.moverNegociacao(id, moverEtapa, {
+        motivo_perda_id: moverMotivo || undefined,
+        motivo_perda_texto: moverTexto || undefined,
+      })
+      if (!r.ok) {
+        const aviso = r.erro || 'Não foi possível mover.'
+        if (r.incerto) setMovimentoIncerto({ id, aviso })
+        toast.error(aviso)
+        return
+      }
+      setMoverAberto(false)
+      setMoverEtapa('')
+      setMoverMotivo('')
+      setMoverTexto('')
+      toast.success('Etapa atualizada.')
+      carregar(false)
+    } finally {
+      movimentoEmCurso.current = false
+      setMovendo(false)
     }
-    setMoverAberto(false)
-    setMoverEtapa('')
-    setMoverMotivo('')
-    setMoverTexto('')
-    toast.success('Etapa atualizada.')
-    carregar()
   }
 
   if (carregando) {
@@ -437,7 +457,7 @@ export default function NegociacaoDetalhe() {
             />
             <Button
               onClick={registrar}
-              disabled={!nota.trim() || salvandoNota}
+              disabled={!nota.trim() || salvandoNota || notaIncerta === id}
               className="w-full bg-slate-800 hover:bg-slate-700 text-white text-xs h-8"
             >
               {salvandoNota ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Registrar'}
@@ -608,11 +628,14 @@ export default function NegociacaoDetalhe() {
 
             <Button
               onClick={mover}
-              disabled={!moverEtapa || movendo}
+              disabled={!moverEtapa || movendo || movimentoIncerto?.id === id}
               className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-9"
             >
               {movendo ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Mover'}
             </Button>
+            {movimentoIncerto?.id === id && movimentoIncerto && (
+              <p role="status" className="text-xs text-amber-300">{movimentoIncerto.aviso}</p>
+            )}
           </div>
         </DialogContent>
       </Dialog>

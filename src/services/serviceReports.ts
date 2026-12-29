@@ -2,6 +2,7 @@ import pb from '@/lib/pocketbase/client'
 import type { ServiceReport } from '@/types/database'
 
 export interface SaveReportOptions {
+  signal?: AbortSignal
   /** Novos arquivos para adicionar ao campo 'photos' (multi-file) */
   newPhotos?: File[]
   /** Nomes de arquivos existentes no PocketBase que o usuário deseja remover ('photos-') */
@@ -34,14 +35,16 @@ export const serviceReportsService = {
     })
   },
 
-  async getByServiceOrder(serviceOrderId: string): Promise<ServiceReport | null> {
+  async getByServiceOrder(serviceOrderId: string, signal?: AbortSignal): Promise<ServiceReport | null> {
     try {
       return await pb
         .collection('service_reports')
         .getFirstListItem<ServiceReport>(`service_order_id = "${serviceOrderId}"`, {
           expand: 'service_order_id,technician_id',
+          signal,
         })
-    } catch (_) {
+    } catch (erro) {
+      if (signal && (erro as { status?: number })?.status !== 404) throw erro
       return null
     }
   },
@@ -51,8 +54,9 @@ export const serviceReportsService = {
   },
 
   async create(data: Partial<ServiceReport>, options?: SaveReportOptions): Promise<ServiceReport> {
+    const request = { signal: options?.signal }
     if (!hasAnyFiles(options)) {
-      return await pb.collection('service_reports').create<ServiceReport>(data)
+      return await pb.collection('service_reports').create<ServiceReport>(data, request)
     }
 
     const formData = new FormData()
@@ -76,7 +80,7 @@ export const serviceReportsService = {
       formData.append('preparation_photos', file)
     })
 
-    return await pb.collection('service_reports').create<ServiceReport>(formData)
+    return await pb.collection('service_reports').create<ServiceReport>(formData, request)
   },
 
   async update(
@@ -84,8 +88,9 @@ export const serviceReportsService = {
     data: Partial<ServiceReport>,
     options?: SaveReportOptions,
   ): Promise<ServiceReport> {
+    const request = { signal: options?.signal }
     if (!hasAnyFiles(options)) {
-      return await pb.collection('service_reports').update<ServiceReport>(id, data)
+      return await pb.collection('service_reports').update<ServiceReport>(id, data, request)
     }
 
     const formData = new FormData()
@@ -120,7 +125,7 @@ export const serviceReportsService = {
       formData.append('preparation_photos-', filename)
     })
 
-    return await pb.collection('service_reports').update<ServiceReport>(id, formData)
+    return await pb.collection('service_reports').update<ServiceReport>(id, formData, request)
   },
 
   getFileUrl(

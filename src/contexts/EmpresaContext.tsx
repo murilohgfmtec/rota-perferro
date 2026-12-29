@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { comPrazo } from '@/lib/prazoRequisicao'
 import pb from '@/lib/pocketbase/client'
 
 /**
@@ -170,11 +171,14 @@ export function EmpresaProvider({ children }: { children: ReactNode }) {
 
     // 1) caminho normal: a rota que sabe a regra
     try {
-      const res = await fetch(`${baseUrl}/backend/v1/empresa/minhas`, {
-        headers: { Authorization: pb.authStore.token },
+      const corpo = await comPrazo(async (signal) => {
+        const res = await fetch(`${baseUrl}/backend/v1/empresa/minhas`, {
+          headers: { Authorization: pb.authStore.token },
+          signal,
+        })
+        return res.ok ? res.json() as Promise<{ itens?: Empresa[]; restrito?: boolean }> : null
       })
-      if (res.ok) {
-        const corpo = (await res.json()) as { itens?: Empresa[]; restrito?: boolean }
+      if (corpo) {
         lista = Array.isArray(corpo.itens) ? corpo.itens : []
         ehRestrito = Boolean(corpo.restrito)
       }
