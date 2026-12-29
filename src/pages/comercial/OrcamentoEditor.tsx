@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import pb from '@/lib/pocketbase/client'
 import { crmService, type Revendedor, type DadosOrcamento } from '@/services/crm'
 import { abrirOrcamentoPdf } from '@/lib/orcamentoPdf'
+import { comPrazo } from '@/lib/prazoRequisicao'
 import {
   condicaoPadrao,
   CONDICAO_PADRAO_RESUMO,
@@ -377,6 +378,9 @@ export default function OrcamentoEditor() {
   const [vendedorEscolhido, setVendedorEscolhido] = useState<string>('')
   const [carregando, setCarregando] = useState(true)
   const [salvando, setSalvando] = useState(false)
+  const [posSalvamento, setPosSalvamento] = useState('')
+  const [orcamentoIncerto, setOrcamentoIncerto] = useState('')
+  const salvandoRef = useRef(false)
   const [erro, setErro] = useState('')
   const [proposta, setProposta] = useState<{ id: string; numero: string } | null>(null)
   const [numero, setNumero] = useState('')
@@ -521,12 +525,15 @@ export default function OrcamentoEditor() {
      */
     async function carregarOrcamentoExistente() {
       try {
-        const res = await fetch(
-          `${import.meta.env.VITE_POCKETBASE_URL || ''}/backend/v1/crm/negociacoes/${negociacaoId}/propostas`,
-          { headers: { Authorization: pb.authStore.token } },
-        )
-        if (!res.ok) return
-        const corpo = await res.json()
+        const corpo = await comPrazo(async (signal) => {
+          const res = await fetch(
+            `${import.meta.env.VITE_POCKETBASE_URL || ''}/backend/v1/crm/negociacoes/${negociacaoId}/propostas`,
+            { headers: { Authorization: pb.authStore.token }, signal },
+          )
+          if (!res.ok) throw new Error('Não foi possível verificar o orçamento existente.')
+          return res.json()
+        })
+        if (corpo.aviso) throw new Error('Não foi possível verificar o orçamento existente.')
         const lista: Array<{ id: string; versao?: number }> = corpo.propostas || []
         if (!lista.length) return
         // A mais nova manda: se ainda houver versões antigas no banco, é ela
@@ -534,7 +541,8 @@ export default function OrcamentoEditor() {
         const atual = lista.slice().sort((a, b) => (b.versao || 1) - (a.versao || 1))[0]
         if (atual?.id) await reabrirVersao(atual.id, true)
       } catch {
-        /* sem rede: fica o formulário em branco */
+        setOrcamentoIncerto(negociacaoId || '')
+        setErro('Não foi possível carregar o orçamento existente. Reabra a tela antes de salvar.')
       } finally {
         setCarregandoOrcamento(false)
       }
@@ -721,7 +729,8 @@ export default function OrcamentoEditor() {
           `Orçamento ${dados.proposta.numero} carregado. Salvar atualiza este orçamento.`,
         )
       }
-    } catch {
+    } catch (error) {
+      if (silencioso) throw error
       toast.error('Não foi possível abrir esse orçamento.')
     } finally {
       setReabrindoId('')
@@ -808,15 +817,16 @@ export default function OrcamentoEditor() {
   }
 
   const salvar = async (imprimirDepois: boolean) => {
-    if (!negociacaoId) return
+    if (!negociacaoId || carregandoOrcamento || salvandoRef.current || orcamentoIncerto === negociacaoId) return
     const validos = itens.filter((it) => it.descricao.trim() && it.quantidade > 0)
     if (!validos.length) {
       toast.error('Adicione pelo menos um item com descrição.')
       return
     }
+    salvandoRef.current = true
     setSalvando(true)
     setErro('')
-    const r = await crmService.salvarOrcamento({
+    const dados = {
       negociacao_id: negociacaoId,
       // Código digitado. Vazio = o servidor gera no padrão.
       numero: numero.trim() || undefined,
@@ -844,10 +854,18 @@ export default function OrcamentoEditor() {
       contato_telefone: contatoTelefone.trim() || undefined,
       representante_email:
         repEmail || (pb.authStore.record as { email?: string } | null)?.email || undefined,
-    })
-    setSalvando(false)
+    }
+    const r = await crmService.salvarOrcamento(dados, orcamentoExistenteId || undefined)
+      .catch((): Awaited<ReturnType<typeof crmService.salvarOrcamento>> => ({
+        ok: false,
+        incerto: true,
+        erro: 'Não foi possível confirmar o orçamento. Confira o registro antes de salvar novamente.',
+      }))
+      .finally(() => setSalvando(false))
 
     if (!r.ok || !r.id) {
+      salvandoRef.current = false
+      if (r.incerto) setOrcamentoIncerto(negociacaoId)
       // Código repetido não é erro de sistema: é aviso no próprio campo, para
       // o vendedor trocar o código sem perder o que digitou.
       if (r.codigoDuplicado) {
@@ -866,9 +884,8 @@ export default function OrcamentoEditor() {
     setCarregandoOrcamento(false)
     // O código efetivo vai para o campo: se foi gerado, o vendedor passa a ver.
     setNumero(r.numero || '')
-    toast.success(
-      r.atualizado ? `Orçamento ${r.numero} atualizado.` : `Orçamento ${r.numero} criado.`,
-    )
+    const resultado = r.confirmadoPorLeitura ? 'confirmado no servidor' : r.atualizado ? 'atualizado' : 'criado'
+    toast.success(`Orçamento ${r.numero} ${resultado}.`)
 
     // ---------- FLUXO: orçamento → etapa "Orçamento enviado" (08/12/2026) ----------
     //
@@ -878,31 +895,33 @@ export default function OrcamentoEditor() {
     // O servidor grava o número na negociação e move a etapa (sem retroceder).
     // Se essa chamada falhar, o orçamento JÁ está salvo e o vendedor não perde
     // nada — só não há avanço automático de etapa, e a mensagem diz isso.
+    setPosSalvamento(imprimirDepois ? 'Orçamento salvo. Preparando PDF…' : 'Orçamento salvo. Conferindo a etapa…')
     try {
-      const resp = await fetch(
-        `${import.meta.env.VITE_POCKETBASE_URL || ''}/backend/v1/crm/orcamento-enviado`,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: pb.authStore.token,
+      const atualizarEtapa = comPrazo(async (signal) => {
+        const resp = await fetch(
+          `${import.meta.env.VITE_POCKETBASE_URL || ''}/backend/v1/crm/orcamento-enviado`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: pb.authStore.token,
+            },
+            body: JSON.stringify({ negociacao_id: negociacaoId, proposta_id: r.id }),
+            signal,
           },
-          body: JSON.stringify({ negociacao_id: negociacaoId, proposta_id: r.id }),
-        },
-      )
-      if (resp.ok) {
+        )
+        if (!resp.ok) throw new Error('Não foi possível confirmar o avanço da negociação.')
         const fluxo = (await resp.json()) as { etapa_movida?: boolean; etapa_nome?: string }
         if (fluxo.etapa_movida && fluxo.etapa_nome) {
           toast.success(`Negociação movida para "${fluxo.etapa_nome}".`)
         }
-      }
-    } catch (_) {
-      // Silencioso de propósito: o orçamento está salvo, e o aviso de falha
-      // aqui assustaria sem motivo. A negociação pode ser movida na mão.
-    }
-
-    if (imprimirDepois) {
-      await abrirPdf(r.id)
+      }).catch(() => {
+        toast.warning('O orçamento está salvo. Não foi possível confirmar o avanço da negociação.')
+      })
+      await Promise.all([atualizarEtapa, imprimirDepois ? abrirPdf(r.id) : undefined])
+    } finally {
+      salvandoRef.current = false
+      setPosSalvamento('')
     }
   }
 
@@ -982,7 +1001,7 @@ export default function OrcamentoEditor() {
             size="sm"
             variant="outline"
             onClick={() => salvar(false)}
-            disabled={salvando}
+            disabled={salvando || !!posSalvamento || carregandoOrcamento || orcamentoIncerto === negociacaoId}
             className="border-slate-700 bg-slate-900 text-slate-300 text-[11px] h-8"
           >
             {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Salvar'}
@@ -990,7 +1009,7 @@ export default function OrcamentoEditor() {
           <Button
             size="sm"
             onClick={() => salvar(true)}
-            disabled={salvando}
+            disabled={salvando || !!posSalvamento || carregandoOrcamento || orcamentoIncerto === negociacaoId}
             className="bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold text-[11px] h-8"
           >
             Salvar e gerar PDF
@@ -998,6 +1017,7 @@ export default function OrcamentoEditor() {
         </div>
       </div>
 
+      {posSalvamento && <p role="status" className="text-xs text-slate-300">{posSalvamento}</p>}
       {erro && (
         <Card className="bg-rose-950/30 border-rose-900/50 p-3 flex items-start gap-2">
           <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />

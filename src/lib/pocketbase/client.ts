@@ -1,5 +1,6 @@
 import PocketBase from 'pocketbase'
 import { empresaAtivaIdSincrono } from '@/lib/empresaAtiva'
+import { PRAZO_LEITURA } from '@/lib/prazoRequisicao'
 
 const pb = new PocketBase(import.meta.env.VITE_POCKETBASE_URL)
 pb.autoCancellation(false)
@@ -93,6 +94,9 @@ pb.beforeSend = function (url, options) {
   try {
     const texto = String(url || '')
     const metodo = String(options?.method || 'GET').toUpperCase()
+    if (metodo === 'GET' && !options.signal && typeof AbortSignal.timeout === 'function') {
+      options.signal = AbortSignal.timeout(PRAZO_LEITURA)
+    }
     if (metodo !== 'POST') return { url, options }
     // Rota de hook (`/backend/v1/...`) ou de autenticação: o servidor decide.
     if (texto.indexOf('/api/') < 0) return { url, options }

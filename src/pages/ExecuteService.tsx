@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { serviceOrdersService } from '@/services/serviceOrders'
 import { serviceReportsService } from '@/services/serviceReports'
 import { stockService } from '@/services/stock'
 import { catalogService } from '@/services/catalog'
+import { comPrazo, PRAZO_GRAVACAO, respostaIncerta } from '@/lib/prazoRequisicao'
 import { useAuth } from '@/contexts/AuthContext'
 import type {
   ServiceOrder,
@@ -114,9 +115,12 @@ export default function ExecuteService() {
     { id: string; name: string; price?: number; unit?: string }[]
   >([])
   const [loading, setLoading] = useState(true)
+  const [erroCarregamento, setErroCarregamento] = useState('')
   // true quando os dados vieram da cópia guardada no aparelho (sem internet)
   const [modoOffline, setModoOffline] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [avisoGravacao, setAvisoGravacao] = useState('')
+  const gravacaoEmCurso = useRef(false)
 
   // Form execution state
   const [startedAt, setStartedAt] = useState('')
@@ -228,6 +232,7 @@ export default function ExecuteService() {
       if (!id) return
       try {
         setLoading(true)
+        setErroCarregamento('')
         const ord = await serviceOrdersService.getById(id)
         setOrder(ord)
 
@@ -283,7 +288,7 @@ export default function ExecuteService() {
         }
 
         // 3. Busca relatório existente
-        const rep = await serviceReportsService.getByServiceOrder(id)
+        const rep = await comPrazo((signal) => serviceReportsService.getByServiceOrder(id, signal))
         if (rep) {
           setExistingReport(rep)
           setStartedAt(rep.started_at || '')
@@ -395,11 +400,9 @@ export default function ExecuteService() {
         if (ehFalhaDeRede(err)) {
           const aberta = await abrirDaCopiaLocal()
           if (aberta) return
-          toast.error(
-            'Sem internet e esta OS não está guardada no aparelho. Conecte-se e use "Baixar minhas OS" antes de sair para o campo.',
-          )
+          setErroCarregamento('Não foi possível carregar a OS pela rede nem abrir a cópia do aparelho.')
         } else {
-          toast.error('Erro ao carregar dados de execução.')
+          setErroCarregamento('Não foi possível carregar os dados de execução da OS.')
         }
       } finally {
         setLoading(false)
@@ -680,7 +683,7 @@ export default function ExecuteService() {
   // Confirmação da Preparação ao Iniciar: salva o questionário + fotos e
   // SÓ depois muda a OS para Executando
   const handleConfirmPreparation = async () => {
-    if (!order || !id) return
+    if (!order || !id || avisoGravacao || gravacaoEmCurso.current) return
     const totalPrepPhotos =
       preparationExistingPhotos.length -
       preparationDeletedPhotos.length +
@@ -691,7 +694,9 @@ export default function ExecuteService() {
       return
     }
 
+    gravacaoEmCurso.current = true
     setSavingPreparation(true)
+    let preparacaoGravada = false
     try {
       const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ')
 
@@ -708,13 +713,14 @@ export default function ExecuteService() {
         deletedPreparationPhotos: preparationDeletedPhotos,
       }
 
-      let savedRep: ServiceReport
-      if (existingReport) {
-        savedRep = await serviceReportsService.update(existingReport.id, prepPayload, saveOptions)
-      } else {
-        savedRep = await serviceReportsService.create(prepPayload, saveOptions)
-        setExistingReport(savedRep)
-      }
+      const savedRep = await comPrazo(
+        (signal) => existingReport
+          ? serviceReportsService.update(existingReport.id, prepPayload, { ...saveOptions, signal })
+          : serviceReportsService.create(prepPayload, { ...saveOptions, signal }),
+        PRAZO_GRAVACAO,
+      )
+      preparacaoGravada = true
+      setExistingReport(savedRep)
 
       if (Array.isArray(savedRep.preparation_photos)) {
         setPreparationExistingPhotos(savedRep.preparation_photos)
@@ -723,16 +729,23 @@ export default function ExecuteService() {
       setPreparationDeletedPhotos([])
 
       // Transiciona a OS para in_progress
-      const updatedOrder = await serviceOrdersService.update(order.id, {
-        status: 'in_progress',
-      })
+      const updatedOrder = await salvarStatusDeExecucao(order, 'in_progress')
       setOrder(updatedOrder)
       setPreparationModalOpen(false)
       toast.success('Preparação concluída com sucesso! Ordem de serviço em execução.')
     } catch (err) {
-      console.error(err)
-      toast.error('Erro ao registrar a preparação.')
+      if (preparacaoGravada || respostaIncerta(err)) {
+        const aviso = preparacaoGravada
+          ? 'A preparação foi salva. Confira o status da OS antes de iniciar novamente.'
+          : 'Não foi possível confirmar a preparação. Confira a OS antes de iniciar novamente.'
+        setAvisoGravacao(aviso)
+        setPreparationModalOpen(false)
+        toast.warning(aviso)
+      } else {
+        toast.error('Erro ao registrar a preparação.')
+      }
     } finally {
+      gravacaoEmCurso.current = false
       setSavingPreparation(false)
     }
   }
@@ -740,7 +753,7 @@ export default function ExecuteService() {
   // Finalizar: conclui a OS direto, sem questionário de Preparação
   // (a Preparação é obrigatória apenas ao Iniciar).
   const handleFinalizeReport = async (markFinished: boolean = true) => {
-    if (!order || !id) return
+    if (!order || !id || avisoGravacao || gravacaoEmCurso.current) return
     // Serviço finalizado é imutável para técnicos: só o administrador pode alterar
     if (order.status === 'finished' && !isAdmin) {
       toast.error(
@@ -836,7 +849,9 @@ export default function ExecuteService() {
   // Submit and finalize report
   const doFinalizeReport = async (markFinished: boolean) => {
     if (!order || !id) return
+    gravacaoEmCurso.current = true
     setSubmitting(true)
+    let relatorioGravado = false
 
     try {
       const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ')
@@ -904,16 +919,14 @@ export default function ExecuteService() {
         deletedPhotos: deletedPhotos,
       }
 
-      if (existingReport) {
-        savedReport = await serviceReportsService.update(
-          existingReport.id,
-          reportPayload,
-          saveOptions,
-        )
-      } else {
-        savedReport = await serviceReportsService.create(reportPayload, saveOptions)
-        setExistingReport(savedReport)
-      }
+      savedReport = await comPrazo(
+        (signal) => existingReport
+          ? serviceReportsService.update(existingReport.id, reportPayload, { ...saveOptions, signal })
+          : serviceReportsService.create(reportPayload, { ...saveOptions, signal }),
+        PRAZO_GRAVACAO,
+      )
+      relatorioGravado = true
+      setExistingReport(savedReport)
 
       // 2. Se houver novas fotos enviadas, o PocketBase gerou nomes de arquivo aleatórios para elas.
       // Vinculamos cada novo arquivo de savedReport.photos à seção do equipamento correspondente.
@@ -971,9 +984,12 @@ export default function ExecuteService() {
           })
 
           // Persiste o mapeamento atualizado no relatório
-          savedReport = await serviceReportsService.update(savedReport.id, {
-            equipment_sections: updatedSections,
-          })
+          savedReport = await comPrazo(
+            (signal) => serviceReportsService.update(savedReport.id, {
+              equipment_sections: updatedSections,
+            }, { signal }),
+            PRAZO_GRAVACAO,
+          )
           setEquipmentPhotoMapping(updatedPhotoMap)
         }
       }
@@ -1011,19 +1027,29 @@ export default function ExecuteService() {
 
       // If finishing, mark OS status as 'finished'
       if (markFinished) {
-        await serviceOrdersService.update(order.id, {
-          status: 'finished',
-        })
+        await salvarStatusDeExecucao(order, 'finished')
         toast.success('Ordem de serviço finalizada e peças baixadas do estoque com sucesso!')
       } else {
-        await serviceOrdersService.update(order.id, {
-          status: 'in_progress',
-        })
+        await salvarStatusDeExecucao(order, 'in_progress')
         toast.success('Relatório de execução salvo com sucesso!')
       }
 
       navigate(`/servicos/${order.id}`)
     } catch (err) {
+      if (relatorioGravado || respostaIncerta(err)) {
+        const encontrado = relatorioGravado || Boolean(
+          await comPrazo((signal) => serviceReportsService.getByServiceOrder(id, signal), 10_000)
+            .catch(() => null),
+        )
+        const aviso = relatorioGravado
+          ? 'O relatório foi salvo. Confira as fotos e o status da OS antes de repetir a finalização.'
+          : encontrado
+            ? 'Há um relatório na OS, mas não foi possível confirmar esta gravação. Confira os dados antes de tentar novamente.'
+            : 'Não foi possível confirmar o relatório. Confira a OS antes de tentar novamente.'
+        setAvisoGravacao(aviso)
+        toast.warning(aviso)
+        return
+      }
       console.error('Erro detalhado ao salvar relatório:', err)
       let detailedMsg = 'Erro ao salvar relatório de execução.'
       if (err && typeof err === 'object') {
@@ -1046,14 +1072,24 @@ export default function ExecuteService() {
       }
       toast.error(detailedMsg)
     } finally {
+      gravacaoEmCurso.current = false
       setSubmitting(false)
     }
   }
 
-  if (loading || !order) {
+  if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[50vh] text-slate-400 text-sm">
         Carregando formulário de execução...
+      </div>
+    )
+  }
+
+  if (!order || erroCarregamento) {
+    return (
+      <div role="alert" className="p-6 text-sm text-red-300">
+        {erroCarregamento || 'Não foi possível abrir a OS.'}
+        <Button variant="ghost" onClick={() => navigate('/servicos')}>Voltar para Ordens de Serviço</Button>
       </div>
     )
   }
@@ -1154,7 +1190,7 @@ export default function ExecuteService() {
             type="button"
             variant="outline"
             onClick={() => handleFinalizeReport(false)}
-            disabled={submitting || finishedLocked}
+            disabled={submitting || finishedLocked || !!avisoGravacao}
             className="border-slate-700 bg-slate-800 text-slate-200 text-xs h-9"
           >
             <Save className="w-4 h-4 mr-1.5" />
@@ -1186,7 +1222,7 @@ export default function ExecuteService() {
             <Button
               type="button"
               onClick={() => handleFinalizeReport(true)}
-              disabled={submitting || finishedLocked}
+              disabled={submitting || finishedLocked || !!avisoGravacao}
               className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-semibold text-xs h-9 shadow-md shadow-[#81C64D]/20"
             >
               {submitting ? (
@@ -1213,6 +1249,12 @@ export default function ExecuteService() {
         </div>
       )}
 
+      {avisoGravacao && (
+        <div role="status" className="rounded-lg border border-amber-700/50 p-3 text-sm text-amber-300">
+          {avisoGravacao}
+          <Button variant="ghost" onClick={() => navigate(`/servicos/${order.id}`)}>Conferir OS</Button>
+        </div>
+      )}
       {finishedLocked && (
         <div className="bg-rose-950/30 border border-rose-900/50 rounded-2xl p-4 flex items-center gap-3 text-xs text-rose-300">
           <AlertCircle className="w-4 h-4 shrink-0" />
@@ -1935,7 +1977,7 @@ export default function ExecuteService() {
             type="button"
             variant="outline"
             onClick={() => handleFinalizeReport(false)}
-            disabled={submitting || finishedLocked}
+            disabled={submitting || finishedLocked || !!avisoGravacao}
             className="border-slate-700 bg-slate-800 text-slate-200 text-xs h-10"
           >
             <Save className="w-4 h-4 mr-1.5" />
@@ -1949,7 +1991,7 @@ export default function ExecuteService() {
             <Button
               type="button"
               onClick={() => handleFinalizeReport(true)}
-              disabled={submitting || finishedLocked}
+              disabled={submitting || finishedLocked || !!avisoGravacao}
               className="bg-[#81C64D] hover:bg-[#72b442] text-[#111827] font-bold text-xs h-10 px-6 shadow-lg shadow-[#81C64D]/25"
             >
               {submitting ? (
@@ -1996,4 +2038,22 @@ export default function ExecuteService() {
       )}
     </div>
   )
+}
+async function salvarStatusDeExecucao(order: ServiceOrder, status: ServiceOrder['status']) {
+  try {
+    return await comPrazo(
+      (signal) => serviceOrdersService.update(order.id, { status }, signal),
+      PRAZO_GRAVACAO,
+    )
+  } catch (erro) {
+    if (respostaIncerta(erro)) {
+      const atual = await comPrazo((signal) => serviceOrdersService.getById(order.id, signal), 10_000)
+        .catch(() => null)
+      const empresa = (registro: ServiceOrder) => (registro as ServiceOrder & { empresa_id?: string }).empresa_id
+      if (atual?.id === order.id && empresa(atual) === empresa(order) && atual.status === status) {
+        return atual
+      }
+    }
+    throw erro
+  }
 }

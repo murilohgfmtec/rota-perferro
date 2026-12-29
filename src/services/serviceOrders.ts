@@ -1,6 +1,7 @@
 // Service orders API service
 import pb from '@/lib/pocketbase/client'
 import { empresaAtivaIdSincrono } from '@/lib/empresaAtiva'
+import { comPrazo } from '@/lib/prazoRequisicao'
 import type { ServiceOrder } from '@/types/database'
 
 const EXPAND_FIELDS = 'client_id,equipment_id,equipment_ids,technician_id'
@@ -66,7 +67,7 @@ function comEmpresa(extra?: string): string {
 let cacheNomes: Record<string, string> | null = null
 let cacheQuando = 0
 
-async function nomesDaEquipe(): Promise<Record<string, string>> {
+export async function nomesDaEquipe(): Promise<Record<string, string>> {
   const agora = Date.now()
   // 5 minutos: tempo de vida suficiente para a tela, curto para refletir
   // técnico novo sem obrigar a recarregar a página.
@@ -74,11 +75,14 @@ async function nomesDaEquipe(): Promise<Record<string, string>> {
   const mapa: Record<string, string> = {}
   try {
     const baseUrl = import.meta.env.VITE_POCKETBASE_URL || ''
-    const res = await fetch(`${baseUrl}/backend/v1/equipe/nomes`, {
-      headers: { Authorization: pb.authStore.token },
+    const corpo = await comPrazo(async (signal) => {
+      const res = await fetch(`${baseUrl}/backend/v1/equipe/nomes`, {
+        headers: { Authorization: pb.authStore.token },
+        signal,
+      })
+      return res.ok ? res.json() : null
     })
-    if (res.ok) {
-      const corpo = await res.json()
+    if (corpo) {
       for (const it of corpo.items || []) {
         if (it?.id) mapa[it.id] = String(it.name || '')
       }
@@ -121,8 +125,11 @@ export const serviceOrdersService = {
    * `empresaId` pode ser passado pela tela para forçar um recorte; sem ele vale
    * a empresa ativa do seletor.
    */
-  async getAll(empresaId?: string): Promise<ServiceOrder[]> {
-    const mapa = await nomesDaEquipe()
+  async getAll(
+    empresaId?: string,
+    { resolverTecnicos = true }: { resolverTecnicos?: boolean } = {},
+  ): Promise<ServiceOrder[]> {
+    const mapa = resolverTecnicos ? await nomesDaEquipe() : {}
     const id = empresaId !== undefined ? empresaId : empresaAtivaIdSincrono()
     const filtro = id ? `empresa_id = "${id}"` : ''
     const lista = await pb.collection('service_orders').getFullList<ServiceOrder>({
@@ -166,10 +173,11 @@ export const serviceOrdersService = {
     return lista.map((o) => comTecnicoResolvido(o, mapa))
   },
 
-  async getById(id: string): Promise<ServiceOrder> {
-    const mapa = await nomesDaEquipe()
+  async getById(id: string, signal?: AbortSignal): Promise<ServiceOrder> {
+    const mapa = signal ? {} : await nomesDaEquipe()
     const o = await pb.collection('service_orders').getOne<ServiceOrder>(id, {
       expand: EXPAND_FIELDS,
+      signal,
     })
     return comTecnicoResolvido(o, mapa)
   },
@@ -273,10 +281,11 @@ export const serviceOrdersService = {
     return comTecnicoResolvido(o, mapa)
   },
 
-  async update(id: string, data: Partial<ServiceOrder>): Promise<ServiceOrder> {
-    const mapa = await nomesDaEquipe()
+  async update(id: string, data: Partial<ServiceOrder>, signal?: AbortSignal): Promise<ServiceOrder> {
+    const mapa = signal ? {} : await nomesDaEquipe()
     const o = await pb.collection('service_orders').update<ServiceOrder>(id, data, {
       expand: EXPAND_FIELDS,
+      signal,
     })
     return comTecnicoResolvido(o, mapa)
   },

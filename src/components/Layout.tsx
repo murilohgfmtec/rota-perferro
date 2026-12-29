@@ -176,7 +176,9 @@ export default function Layout() {
     )
   }
 
-  const SidebarContent = (
+  const fecharMenuMobile = () => setMobileMenuOpen(false)
+
+  const renderMenuLateral = (onNavigate?: () => void) => (
     <div className="flex flex-col h-full">
       <div className="px-3 py-3 border-b border-slate-800 space-y-2.5">
         <div className="flex items-center gap-2">
@@ -212,7 +214,7 @@ export default function Layout() {
         {navItems
           .filter((i) => i.show)
           .map((item) => (
-            <NavLink key={item.path} to={item.path} className={linkClass(item.path)}>
+            <NavLink key={item.path} to={item.path} className={linkClass(item.path)} onClick={onNavigate}>
               <item.icon className="w-4 h-4 shrink-0" />
               <span className="truncate">{item.label}</span>
             </NavLink>
@@ -238,7 +240,12 @@ export default function Layout() {
                 {comercialItems
                   .filter((i) => i.show)
                   .map((item) => (
-                    <NavLink key={item.path} to={item.path} className={linkClass(item.path)}>
+                    <NavLink
+                      key={item.path}
+                      to={item.path}
+                      className={linkClass(item.path)}
+                      onClick={onNavigate}
+                    >
                       <item.icon className="w-3.5 h-3.5 shrink-0" />
                       <span className="truncate">{item.label}</span>
                     </NavLink>
@@ -251,7 +258,7 @@ export default function Layout() {
         {outrosItens
           .filter((i) => i.show)
           .map((item) => (
-            <NavLink key={item.path} to={item.path} className={linkClass(item.path)}>
+            <NavLink key={item.path} to={item.path} className={linkClass(item.path)} onClick={onNavigate}>
               <item.icon className="w-4 h-4 shrink-0" />
               <span className="truncate">{item.label}</span>
             </NavLink>
@@ -283,7 +290,7 @@ export default function Layout() {
     <div className="min-h-screen bg-[#0d131f] flex">
       {/* Sidebar desktop */}
       <aside className="hidden lg:flex lg:flex-col w-64 shrink-0 bg-[#121926] border-r border-slate-800">
-        {SidebarContent}
+        {renderMenuLateral()}
       </aside>
 
       {/* Drawer celular */}
@@ -291,7 +298,7 @@ export default function Layout() {
         <>
           <div
             className="fixed inset-0 bg-black/60 z-40 lg:hidden"
-            onClick={() => setMobileMenuOpen(false)}
+            onClick={fecharMenuMobile}
           />
           <aside
             className="fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-[#121926] border-r border-slate-800 z-50 lg:hidden overflow-y-auto"
@@ -299,13 +306,13 @@ export default function Layout() {
           >
             <button
               type="button"
-              onClick={() => setMobileMenuOpen(false)}
+              onClick={fecharMenuMobile}
               className="absolute top-2 right-2 w-11 h-11 flex items-center justify-center text-slate-300 hover:text-white"
               aria-label="Fechar menu"
             >
               <X className="w-5 h-5" />
             </button>
-            {SidebarContent}
+            {renderMenuLateral(fecharMenuMobile)}
           </aside>
         </>
       )}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
@@ -173,7 +173,9 @@ export default function ComercialFunil() {
   const [etapas, setEtapas] = useState<EtapaFunil[]>([])
   const [negociacoes, setNegociacoes] = useState<Negociacao[]>([])
   const [motivos, setMotivos] = useState<Array<{ id: string; nome: string }>>([])
+  const [motivosCarregando, setMotivosCarregando] = useState(true)
   const [carregando, setCarregando] = useState(true)
+  const ultimaCarga = useRef(0)
   const [erro, setErro] = useState('')
   const [busca, setBusca] = useState('')
   /**
@@ -276,6 +278,8 @@ export default function ComercialFunil() {
     Array<{ id: string; nome: string; cidade?: string; ativo?: boolean }>
   >([])
   const [salvando, setSalvando] = useState(false)
+  const [criacaoIncerta, setCriacaoIncerta] = useState('')
+  const criacaoEmCurso = useRef(false)
 
   const [arrastandoId, setArrastandoId] = useState<string | null>(null)
   const [colunaAlvo, setColunaAlvo] = useState<string | null>(null)
@@ -284,6 +288,9 @@ export default function ComercialFunil() {
   const [moverMotivo, setMoverMotivo] = useState('')
   const [moverTexto, setMoverTexto] = useState('')
   const [movendo, setMovendo] = useState(false)
+  const [avisoMovimento, setAvisoMovimento] = useState('')
+  const movimentosEmCurso = useRef(new Set<string>())
+  const movimentosIncertos = useRef(new Set<string>())
 
   /**
    * EMPRESA ATIVA (dono, 18/12/2026): "aplique o filtro em todas as telas".
@@ -292,40 +299,62 @@ export default function ComercialFunil() {
    * e as contagens por coluna já vêm da empresa certa — filtrar só na tela
    * deixaria o total somando as três, que foi o erro que o dono cobrou.
    */
-  const { empresaId } = useEmpresa()
+  const { empresaId, carregando: carregandoEmpresa } = useEmpresa()
 
-  const carregar = () => {
-    // Quem não vê vendas não precisa carregar o funil comercial: seria uma
-    // chamada por carga para mostrar nada.
-    if (!podeVendas) {
+  const carregar = useCallback(async () => {
+    const carga = ++ultimaCarga.current
+    if (!podeVendas || !empresaId) {
       setCarregando(false)
       return
     }
     setCarregando(true)
     setErro('')
-    Promise.all([
-      crmService.etapas(),
-      crmService.negociacoes({ empresa: empresaId }),
-      crmService.motivosPerda(),
-      crmService.revendedores().catch(() => []),
-    ])
-      .then(([et, neg, mot, rev]) => {
-        setEtapas(et)
-        setNegociacoes(neg)
-        setMotivos(mot)
-        setRevendedores(
-          (rev as Array<{ id: string; nome: string; cidade?: string; ativo?: boolean }>).filter(
-            (r) => r.ativo !== false,
-          ),
-        )
-      })
-      .catch((e) => setErro(e instanceof Error ? e.message : 'Não foi possível carregar o funil.'))
-      .finally(() => setCarregando(false))
-  }
+    try {
+      const [et, neg] = await Promise.all([
+        crmService.etapas(),
+        crmService.negociacoes({ empresa: empresaId }),
+      ])
+      if (carga !== ultimaCarga.current) return
+      setEtapas(et)
+      setNegociacoes(neg)
+    } catch (e) {
+      if (carga === ultimaCarga.current) {
+        setErro(e instanceof Error ? e.message : 'Não foi possível carregar o funil.')
+      }
+    } finally {
+      if (carga === ultimaCarga.current) setCarregando(false)
+    }
+  }, [empresaId, podeVendas])
 
   useEffect(() => {
-    carregar()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void carregar()
+    return () => {
+      ultimaCarga.current++
+    }
+  }, [carregar])
+
+  useEffect(() => {
+    if (!podeVendas || !empresaId) return
+    let ativo = true
+    setMotivosCarregando(true)
+    void crmService
+      .motivosPerda()
+      .catch(() => [])
+      .then((lista) => {
+        if (ativo) {
+          setMotivos(lista)
+          setMotivosCarregando(false)
+        }
+      })
+    void crmService
+      .revendedores()
+      .catch(() => [])
+      .then((lista) => {
+        if (ativo) setRevendedores(lista.filter((r) => r.ativo !== false))
+      })
+    return () => {
+      ativo = false
+    }
   }, [podeVendas, empresaId])
 
   useEffect(() => {
@@ -380,11 +409,14 @@ export default function ComercialFunil() {
     .reduce((s, n) => s + (n.valor || 0), 0)
 
   const criar = async () => {
+    if (!empresaId || criacaoIncerta || criacaoEmCurso.current) return
     if (!fTitulo.trim()) return toast.error('Dê um título à negociação.')
     if (!fCliente) return toast.error('Escolha o cliente.')
+    criacaoEmCurso.current = true
     setSalvando(true)
     try {
       const r = await crmService.criarNegociacao({
+        empresa_id: empresaId,
         titulo: fTitulo.trim(),
         client_id: fCliente,
         tipo_servico: fTipo,
@@ -393,6 +425,7 @@ export default function ComercialFunil() {
         descricao: fDesc || undefined,
         revendedor_id: fRevendedor || undefined,
       })
+      if (r.incerto) setCriacaoIncerta(r.erro || 'Não foi possível confirmar a criação.')
       if (!r.ok) throw new Error(r.erro || 'Não foi possível criar.')
       toast.success('Negociação criada.')
       setNovaAberta(false)
@@ -406,6 +439,7 @@ export default function ComercialFunil() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível criar.')
     } finally {
+      criacaoEmCurso.current = false
       setSalvando(false)
     }
   }
@@ -413,6 +447,10 @@ export default function ComercialFunil() {
   const porEtapa = (etapaId: string) => filtradas.filter((n) => n.etapa_id === etapaId)
 
   const abrirMover = (neg: Negociacao) => {
+    if (movimentosIncertos.current.has(neg.id)) {
+      toast.warning('Confira a etapa da negociação antes de tentar movê-la novamente.')
+      return
+    }
     setMoverNeg(neg)
     setMoverEtapa('')
     setMoverMotivo('')
@@ -421,17 +459,24 @@ export default function ComercialFunil() {
 
   const confirmarMover = async () => {
     if (!moverNeg || !moverEtapa) return
+    const id = moverNeg.id
+    if (movimentosEmCurso.current.has(id) || movimentosIncertos.current.has(id)) return
     const etapa = etapas.find((e) => e.id === moverEtapa)
     if (!etapa) return
     if (etapa.eh_perdido && !moverMotivo) {
       return toast.error('Escolha o motivo da perda.')
     }
+    movimentosEmCurso.current.add(id)
     setMovendo(true)
     try {
       const r = await crmService.moverNegociacao(moverNeg.id, moverEtapa, {
         motivo_perda_id: moverMotivo || undefined,
         motivo_perda_texto: moverTexto || undefined,
       })
+      if (r.incerto) {
+        movimentosIncertos.current.add(id)
+        setAvisoMovimento(r.erro || 'Não foi possível confirmar a movimentação.')
+      }
       if (!r.ok) throw new Error(r.erro || 'Não foi possível mover.')
       toast.success(`Movida para ${etapa.nome}.`)
       setMoverNeg(null)
@@ -439,11 +484,13 @@ export default function ComercialFunil() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível mover.')
     } finally {
+      movimentosEmCurso.current.delete(id)
       setMovendo(false)
     }
   }
 
   const soltarNaEtapa = async (negId: string, etapaId: string) => {
+    if (movimentosEmCurso.current.has(negId) || movimentosIncertos.current.has(negId)) return
     const neg = negociacoes.find((n) => n.id === negId)
     if (!neg || neg.etapa_id === etapaId) return
     const etapa = etapas.find((e) => e.id === etapaId)
@@ -455,8 +502,14 @@ export default function ComercialFunil() {
       setMoverTexto('')
       return
     }
+    movimentosEmCurso.current.add(negId)
     try {
       const resultado = await crmService.moverNegociacao(neg.id, etapaId)
+      if (resultado.incerto) {
+        movimentosIncertos.current.add(negId)
+        setAvisoMovimento(resultado.erro || 'Não foi possível confirmar a movimentação.')
+        return
+      }
       if (!resultado.ok) throw new Error(resultado.erro || 'Não foi possível mover.')
       setNegociacoes((atual) =>
         atual.map((n) => (n.id === neg.id ? { ...n, etapa_id: etapaId, etapa: etapa.nome } : n)),
@@ -464,6 +517,8 @@ export default function ComercialFunil() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível mover.')
       carregar()
+    } finally {
+      movimentosEmCurso.current.delete(negId)
     }
   }
 
@@ -607,10 +662,10 @@ export default function ComercialFunil() {
                 <TrendingUp className="w-5 h-5 text-[#81C64D]" />
                 Funil de vendas
               </h1>
-              <p className="text-[11px] text-slate-400">
+              {!carregando && !erro && empresaId && <p className="text-[11px] text-slate-400">
                 {filtradas.filter((n) => n.status === 'aberta').length} negociação(ões) aberta(s) ·{' '}
                 <span className="text-[#81C64D] font-semibold">{moeda(totalEmJogo)}</span> em jogo
-              </p>
+              </p>}
             </div>
             <div className="flex items-center gap-2">
               <div className="relative">
@@ -640,7 +695,9 @@ export default function ComercialFunil() {
             </Card>
           )}
 
-          {carregando ? (
+          {avisoMovimento && <p role="status" className="text-xs text-amber-300">{avisoMovimento}</p>}
+
+          {carregando || (!empresaId && carregandoEmpresa) ? (
             <div className="flex items-center gap-2 text-[11px] text-slate-400">
               <Loader2 className="w-3.5 h-3.5 animate-spin" /> Carregando funil...
             </div>
@@ -887,11 +944,12 @@ export default function ComercialFunil() {
                 </div>
                 <Button
                   onClick={() => void criar()}
-                  disabled={salvando}
+                  disabled={salvando || !empresaId || !!criacaoIncerta}
                   className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-9"
                 >
                   {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Criar negociação'}
                 </Button>
+                {criacaoIncerta && <p role="status" className="text-xs text-amber-300">{criacaoIncerta}</p>}
               </div>
             </DialogContent>
           </Dialog>
@@ -922,9 +980,21 @@ export default function ComercialFunil() {
                   <>
                     <div className="space-y-1.5">
                       <Label className="text-xs text-slate-300">Motivo da perda</Label>
-                      <Select value={moverMotivo} onValueChange={setMoverMotivo}>
+                      <Select
+                        value={moverMotivo}
+                        onValueChange={setMoverMotivo}
+                        disabled={motivosCarregando || motivos.length === 0}
+                      >
                         <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-slate-200 h-9">
-                          <SelectValue placeholder="Escolha o motivo" />
+                          <SelectValue
+                            placeholder={
+                              motivosCarregando
+                                ? 'Carregando motivos...'
+                                : motivos.length
+                                  ? 'Escolha o motivo'
+                                  : 'Nenhum motivo disponível'
+                            }
+                          />
                         </SelectTrigger>
                         <SelectContent>
                           {motivos.map((m) => (
@@ -954,11 +1024,18 @@ export default function ComercialFunil() {
                 )}
                 <Button
                   onClick={() => void confirmarMover()}
-                  disabled={!moverEtapa || movendo}
+                  disabled={
+                    !moverEtapa || movendo ||
+                    Boolean(moverNeg && movimentosIncertos.current.has(moverNeg.id)) ||
+                    (etapaDestino?.eh_perdido && !moverMotivo)
+                  }
                   className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-9"
                 >
                   {movendo ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Mover'}
                 </Button>
+                {moverNeg && movimentosIncertos.current.has(moverNeg.id) && (
+                  <p role="status" className="text-xs text-amber-300">{avisoMovimento}</p>
+                )}
               </div>
             </DialogContent>
           </Dialog>

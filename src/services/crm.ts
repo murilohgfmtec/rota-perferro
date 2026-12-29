@@ -1,5 +1,6 @@
 import pb from '@/lib/pocketbase/client'
 import { empresaAtivaIdSincrono } from '@/lib/empresaAtiva'
+import { comPrazo, PRAZO_GRAVACAO } from '@/lib/prazoRequisicao'
 
 /**
  * Serviço do módulo comercial (CRM).
@@ -372,6 +373,28 @@ async function comAuth(url: string, init?: RequestInit): Promise<Response> {
   })
 }
 
+async function consultarCrm(caminho: string, prazo?: number) {
+  return comPrazo(async (signal) => {
+    const res = await comAuth(`${baseUrl}/backend/v1/crm/${caminho}`, { signal })
+    const corpo = res.ok ? await res.json() : await res.json().catch(() => ({}))
+    return { ok: res.ok, corpo }
+  }, prazo)
+}
+
+async function gravarCrm(caminho: string, dados: unknown) {
+  return comPrazo(async (signal) => {
+    const res = await comAuth(`${baseUrl}/backend/v1/crm/${caminho}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(dados),
+      signal,
+    })
+    if (res.status >= 500) throw new Error('Resposta do servidor indisponível.')
+    const corpo = res.ok ? await res.json() : await res.json().catch(() => ({}))
+    return { ok: res.ok, corpo }
+  }, PRAZO_GRAVACAO)
+}
+
 export const crmService = {
   /** Técnicos ativos, para o seletor de agendamento. */
   async tecnicos(): Promise<Array<{ id: string; nome: string; telefone: string }>> {
@@ -433,17 +456,14 @@ export const crmService = {
   },
 
   async revendedores(): Promise<Revendedor[]> {
-    const res = await comAuth(`${baseUrl}/backend/v1/crm/revendedores`)
-    if (!res.ok) return []
-    const d = (await res.json()) as { revendedores: Revendedor[] }
-    return d.revendedores || []
+    const { ok, corpo } = await consultarCrm('revendedores')
+    return ok ? corpo.revendedores || [] : []
   },
 
   /** Tudo que o orçamento em PDF precisa. */
   async dadosOrcamento(propostaId: string): Promise<DadosOrcamento> {
-    const res = await comAuth(`${baseUrl}/backend/v1/crm/propostas/${propostaId}/dados`)
-    const corpo = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(corpo.error || 'Não foi possível abrir o orçamento.')
+    const { ok, corpo } = await consultarCrm(`propostas/${propostaId}/dados`)
+    if (!ok) throw new Error(corpo.error || 'Não foi possível abrir o orçamento.')
     return corpo as DadosOrcamento
   },
 
@@ -503,43 +523,80 @@ export const crmService = {
      */
     contato_nome?: string
     contato_telefone?: string
-  }): Promise<{
+  }, propostaExistenteId?: string): Promise<{
     ok: boolean
     erro?: string
+    incerto?: boolean
+    confirmadoPorLeitura?: boolean
     id?: string
     numero?: string
     codigoDuplicado?: boolean
     /** true quando o servidor ATUALIZOU o orçamento único da negociação. */
     atualizado?: boolean
   }> {
-    const res = await fetch(`${baseUrl}/backend/v1/crm/propostas`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
-      body: JSON.stringify(dados),
-    })
-    const corpo = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      // 409 = código já usado por outro orçamento. A mensagem vem pronta do
-      // servidor e é mostrada no campo, não como erro genérico.
-      return {
-        ok: false,
-        erro: corpo.error || 'Não foi possível salvar.',
-        codigoDuplicado: corpo.codigo_duplicado === true,
+    try {
+      const { ok, corpo } = await gravarCrm('propostas', dados)
+      if (!ok) {
+        return {
+          ok: false,
+          erro: corpo.error || 'Não foi possível salvar.',
+          codigoDuplicado: corpo.codigo_duplicado === true,
+        }
       }
+      if (corpo.proposta?.id) {
+        return { ok: true, id: corpo.proposta.id, numero: corpo.proposta.numero, atualizado: corpo.atualizado === true }
+      }
+    } catch {
+      // Uma resposta perdida é compatível com uma gravação concluída.
+    }
+
+    try {
+      const { ok, corpo } = await consultarCrm(`negociacoes/${dados.negociacao_id}/propostas`, 10_000)
+      const propostas = corpo.propostas as Array<{ id: string; versao?: number }> | undefined
+      const atual = propostas?.slice().sort((a, b) => (b.versao || 1) - (a.versao || 1))[0]
+      if (ok && atual && (!propostaExistenteId || atual.id === propostaExistenteId)) {
+        const registro = await comPrazo((signal) =>
+          pb.collection('crm_propostas').getOne(atual.id, { signal }), 10_000,
+        )
+        const { itens, ...campos } = dados
+        const vistos = registro.itens as typeof itens | undefined
+        const itensIguais = Array.isArray(vistos) && vistos.length === itens.length && itens.every((item, index) => {
+          const salvo = vistos[index]
+          return salvo.descricao === item.descricao &&
+            Number(salvo.quantidade) === item.quantidade &&
+            Number(salvo.valor_unitario) === item.valor_unitario &&
+            (salvo.catalog_item_id || '') === (item.catalog_item_id || '') &&
+            (salvo.observacao || '') === (item.observacao || '')
+        })
+        const camposIguais = Object.entries(campos).every(([campo, valor]) => {
+          if (valor === undefined) return true
+          const salvo = String(registro[campo] ?? '')
+          return (campo === 'validade' ? salvo.slice(0, 10) : salvo) === String(valor ?? '')
+        })
+        if (itensIguais && camposIguais && registro.negociacao_id === dados.negociacao_id) {
+          return {
+            ok: true,
+            id: registro.id,
+            numero: String(registro.numero || ''),
+            atualizado: !!propostaExistenteId,
+            confirmadoPorLeitura: true,
+          }
+        }
+      }
+    } catch {
+      // A leitura também pode falhar. Preserve o formulário e a incerteza.
     }
     return {
-      ok: true,
-      id: corpo.proposta?.id,
-      numero: corpo.proposta?.numero,
-      atualizado: corpo.atualizado === true,
+      ok: false,
+      incerto: true,
+      erro: 'Não foi possível confirmar o orçamento. Confira o registro antes de salvar novamente.',
     }
   },
 
   /** Dossiê completo de uma negociação. */
-  async detalheNegociacao(id: string): Promise<DetalheNegociacao> {
-    const res = await comAuth(`${baseUrl}/backend/v1/crm/negociacoes/${id}`)
-    const corpo = await res.json().catch(() => ({}))
-    if (!res.ok) throw new Error(corpo.error || 'Não foi possível abrir a negociação.')
+  async detalheNegociacao(id: string, prazo?: number): Promise<DetalheNegociacao> {
+    const { ok, corpo } = await consultarCrm(`negociacoes/${id}`, prazo)
+    if (!ok) throw new Error(corpo.error || 'Não foi possível abrir a negociação.')
     return corpo as DetalheNegociacao
   },
 
@@ -584,30 +641,25 @@ export const crmService = {
     negociacaoId: string,
     texto: string,
     tipo = 'nota',
-  ): Promise<{ ok: boolean; erro?: string }> {
-    const res = await fetch(`${baseUrl}/backend/v1/crm/negociacoes/${negociacaoId}/interacao`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
-      body: JSON.stringify({ texto, tipo }),
-    })
-    const corpo = await res.json().catch(() => ({}))
-    if (!res.ok) return { ok: false, erro: corpo.error || 'Não foi possível registrar.' }
-    return { ok: true }
+  ): Promise<{ ok: boolean; erro?: string; incerto?: boolean }> {
+    try {
+      const { ok, corpo } = await gravarCrm(`negociacoes/${negociacaoId}/interacao`, { texto, tipo })
+      return ok ? { ok: true } : { ok: false, erro: corpo.error || 'Não foi possível registrar.' }
+    } catch {
+      return { ok: false, incerto: true, erro: 'Não foi possível confirmar a anotação. Confira o histórico antes de registrar novamente.' }
+    }
   },
 
   /** Etapas do funil, na ordem. */
   async etapas(): Promise<EtapaFunil[]> {
-    const res = await comAuth(`${baseUrl}/backend/v1/crm/etapas`)
-    if (!res.ok) throw new Error('Não foi possível carregar o funil.')
-    const d = (await res.json()) as { etapas: EtapaFunil[] }
-    return d.etapas || []
+    const { ok, corpo } = await consultarCrm('etapas')
+    if (!ok) throw new Error('Não foi possível carregar o funil.')
+    return corpo.etapas || []
   },
 
   async motivosPerda(): Promise<Array<{ id: string; nome: string }>> {
-    const res = await comAuth(`${baseUrl}/backend/v1/crm/motivos-perda`)
-    if (!res.ok) return []
-    const d = (await res.json()) as { motivos: Array<{ id: string; nome: string }> }
-    return d.motivos || []
+    const { ok, corpo } = await consultarCrm('motivos-perda')
+    return ok ? corpo.motivos || [] : []
   },
 
   /** Negociações. Vendedor recebe só as dele — o filtro é do servidor. */
@@ -629,13 +681,11 @@ export const crmService = {
      * total do funil e as contagens por coluna já vêm da empresa certa.
      */
     if (filtros?.empresa) p.set('empresa', filtros.empresa)
-    const res = await comAuth(`${baseUrl}/backend/v1/crm/negociacoes?${p.toString()}`)
-    if (!res.ok) {
-      const corpo = await res.json().catch(() => ({}))
+    const { ok, corpo } = await consultarCrm(`negociacoes?${p.toString()}`)
+    if (!ok) {
       throw new Error(corpo.error || 'Não foi possível carregar as negociações.')
     }
-    const d = (await res.json()) as { negociacoes: Negociacao[] }
-    return d.negociacoes || []
+    return corpo.negociacoes || []
   },
 
   async criarNegociacao(dados: {
@@ -657,15 +707,18 @@ export const crmService = {
      * ativa; o servidor recusa (400) se não vier e não conseguir deduzir.
      */
     empresa_id?: string
-  }): Promise<{ ok: boolean; erro?: string; id?: string }> {
-    const res = await fetch(`${baseUrl}/backend/v1/crm/negociacoes`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
-      body: JSON.stringify({ ...dados, empresa_id: dados.empresa_id || empresaAtivaIdSincrono() }),
-    })
-    const corpo = await res.json().catch(() => ({}))
-    if (!res.ok) return { ok: false, erro: corpo.error || 'Não foi possível criar.' }
-    return { ok: true, id: corpo.negociacao?.id }
+  }): Promise<{ ok: boolean; erro?: string; id?: string; incerto?: boolean }> {
+    try {
+      const { ok, corpo } = await gravarCrm('negociacoes', {
+        ...dados,
+        empresa_id: dados.empresa_id || empresaAtivaIdSincrono(),
+      })
+      if (!ok) return { ok: false, erro: corpo.error || 'Não foi possível criar.' }
+      if (corpo.negociacao?.id) return { ok: true, id: corpo.negociacao.id }
+    } catch {
+      // Sem o ID de retorno, procurar pelo título não comprova a criação.
+    }
+    return { ok: false, incerto: true, erro: 'Não foi possível confirmar a criação. Confira o funil antes de tentar novamente.' }
   },
 
   /** Move de etapa. O histórico é registrado pelo servidor. */
@@ -673,21 +726,34 @@ export const crmService = {
     id: string,
     etapaId: string,
     extra?: { motivo_perda_id?: string; motivo_perda_texto?: string },
-  ): Promise<{ ok: boolean; erro?: string; exigeMotivo?: boolean }> {
-    const res = await fetch(`${baseUrl}/backend/v1/crm/negociacoes/${id}/mover`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: pb.authStore.token },
-      body: JSON.stringify({ etapa_id: etapaId, ...extra }),
-    })
-    const corpo = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      return {
-        ok: false,
-        erro: corpo.error || 'Não foi possível mover.',
-        exigeMotivo: corpo.exige_motivo === true,
+  ): Promise<{ ok: boolean; erro?: string; exigeMotivo?: boolean; incerto?: boolean }> {
+    try {
+      const { ok, corpo } = await gravarCrm(`negociacoes/${id}/mover`, { etapa_id: etapaId, ...extra })
+      if (ok && corpo.ok === true) return { ok: true }
+      if (!ok) {
+        return {
+          ok: false,
+          erro: corpo.error || 'Não foi possível mover.',
+          exigeMotivo: corpo.exige_motivo === true,
+        }
       }
+    } catch {
+      // A etapa pode ter sido gravada antes de a conexão falhar.
     }
-    return { ok: true }
+    try {
+      const atual = await crmService.detalheNegociacao(id, 10_000)
+      if (atual.negociacao.id === id && atual.etapa.id === etapaId) {
+        if (!extra?.motivo_perda_id && !extra?.motivo_perda_texto) return { ok: true }
+        return { ok: false, incerto: true, erro: 'A etapa mudou. Confira o motivo da perda antes de tentar novamente.' }
+      }
+    } catch {
+      // Resposta indisponível também na leitura de confirmação.
+    }
+    return {
+      ok: false,
+      incerto: true,
+      erro: 'Não foi possível confirmar a mudança de etapa. Confira a negociação antes de tentar novamente.',
+    }
   },
 
   /** Tarefas do período. Admin vê todas; os demais veem a equipe. */
