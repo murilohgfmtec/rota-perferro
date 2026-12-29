@@ -8,7 +8,7 @@
  * Regras de segurança do projeto:
  * - NUNCA cacheia /api nem /backend (dado de cliente e login sempre vão à rede).
  * - NUNCA cacheia requisição de outro domínio (o backend fica fora deste worker).
- * - Navegação: rede primeiro; cache apenas quando está offline.
+ * - Navegação: rede primeiro; cache em caso de falha de conexão ou do servidor.
  */
 // ACHADO NA RODADA DE TESTES DE CELULAR (19/11/2026)
 //
@@ -19,15 +19,15 @@
 // que o teste automático viu enquanto o navegador limpo via a versão nova.
 //
 // Agora:
-//  - HTML (navegação): REDE PRIMEIRO, cache só offline.
+//  - HTML (navegação): rede primeiro e cópia completa da tela como reserva.
 //  - JS/CSS/assets com hash no nome: cache primeiro (o nome muda a cada build,
 //    então cache nunca serve arquivo velho).
 //  - resto: rede primeiro.
 //
-// E o nome do cache precisa subir A CADA PUBLICAÇÃO, senão o aparelho guarda o
-// pacote anterior. Este valor é trocado pelo pipeline de build.
-const CACHE = 'rota-perferro-v4'
-const SHELL = ['/', '/manifest.json', '/icons/app-icon.svg']
+const CACHE = 'rota-perferro-v5'
+const CACHE_ANTERIOR = 'rota-perferro-v4'
+const ASSET_COM_HASH = /^\/assets\/.+-[a-z0-9_-]{6,}\.(?:m?js|css|woff2?)$/i
+const PRAZO_NAVEGACAO = 10_000
 
 // PNG do aplicativo (base64 -> bytes na entrega)
 const PNG_ICONS = {
@@ -139,25 +139,121 @@ function pngResponse(pathname) {
   })
 }
 
+async function buscarComPrazo(request, lerCorpo = false) {
+  const controle = new AbortController()
+  const timer = setTimeout(() => controle.abort(), PRAZO_NAVEGACAO)
+  try {
+    const resposta = await fetch(request, { signal: controle.signal })
+    if (lerCorpo && resposta.ok && resposta.headers.get('Content-Type')?.includes('text/html')) {
+      await resposta.clone().text()
+    }
+    return resposta
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function buscarNoCache(request, aceitar = Boolean) {
+  const url = new URL(typeof request === 'string' ? request : request.url, self.location.origin)
+  // Os nomes com hash identificam bytes imutáveis, inclusive se o servidor envia Vary: Origin.
+  const ignoreVary = ASSET_COM_HASH.test(url.pathname)
+  for (const cacheName of [CACHE, CACHE_ANTERIOR]) {
+    const resposta = await caches.match(request, { cacheName, ignoreVary }).catch(() => undefined)
+    if (aceitar(resposta)) return resposta
+  }
+}
+
+function arquivosDoApp(html) {
+  if (!/<div\b[^>]*\bid=["']root["']/i.test(html)) return []
+  const arquivos = new Set()
+  for (const [, referencia] of html.matchAll(/<(?:script|link)\b[^>]*\s(?:src|href)=["']([^"']+)["']/gi)) {
+    const url = new URL(referencia, self.location.origin)
+    if (url.origin === self.location.origin && ASSET_COM_HASH.test(url.pathname) && /\.(?:m?js|css)$/i.test(url.pathname)) {
+      arquivos.add(url.href)
+    }
+  }
+  return [...arquivos]
+}
+
+function temCodigo(arquivos) {
+  return arquivos.some((arquivo) => /\.m?js$/i.test(new URL(arquivo).pathname))
+}
+
+function arquivoValido(path, resposta) {
+  if (resposta?.status !== 200) return false
+  const tipo = resposta.headers.get('Content-Type') || ''
+  if (/\.m?js$/i.test(path)) return /javascript|ecmascript/i.test(tipo)
+  if (/\.css$/i.test(path)) return tipo.includes('text/css')
+  return !tipo.includes('text/html')
+}
+
+let versaoSolicitada = 0
+
+async function guardarApp(resposta) {
+  if (resposta?.status !== 200 || !resposta.headers.get('Content-Type')?.includes('text/html')) return
+  const versao = ++versaoSolicitada
+  const arquivos = arquivosDoApp(await resposta.clone().text())
+  if (!temCodigo(arquivos)) return
+  const cache = await caches.open(CACHE)
+  await Promise.all(arquivos.map(async (arquivo) => {
+    const path = new URL(arquivo).pathname
+    if (arquivoValido(path, await cache.match(arquivo, { ignoreVary: true }))) return
+    const recurso = await buscarComPrazo(arquivo)
+    if (!arquivoValido(path, recurso)) {
+      throw new Error('Arquivo da aplicação indisponível.')
+    }
+    await cache.put(arquivo, recurso)
+  }))
+  // Só substitui a cópia offline após obter os arquivos da mesma build.
+  if (versao === versaoSolicitada) await cache.put('/', resposta)
+}
+
+async function abrirAppGuardado() {
+  try {
+    for (const cacheName of [CACHE, CACHE_ANTERIOR]) {
+      const opcoes = { cacheName, ignoreVary: true }
+      const shell = (await caches.match('/', opcoes)) || (await caches.match('/index.html', opcoes))
+      if (!shell) continue
+      const arquivos = arquivosDoApp(await shell.clone().text())
+      const completos = await Promise.all(arquivos.map((arquivo) =>
+        buscarNoCache(arquivo, (resposta) => arquivoValido(new URL(arquivo).pathname, resposta)),
+      ))
+      if (temCodigo(arquivos) && completos.every(Boolean)) {
+        return shell
+      }
+    }
+  } catch {
+    // Mesmo quando o armazenamento não funciona, a navegação recebe uma resposta.
+  }
+  return new Response(
+    `<!doctype html><html lang="pt-BR"><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Rota Perferro · Sem conexão</title>
+    <style>body{background:#0d131f;color:#f4f6fa;font:1rem system-ui;margin:0}
+    main{max-width:32rem;margin:12vh auto;padding:1.5rem}p{line-height:1.55}a{color:#a6dc7a}</style>
+    <main><h1>Sem conexão</h1>
+    <p>O Rota não conseguiu abrir com a conexão atual. Quando a rede voltar, tente novamente.</p>
+    <p>Os registros que você salvou no aparelho continuam guardados.</p>
+    <a href="">Tentar novamente</a></main></html>`,
+    { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },
+  )
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
-      .catch(() => undefined)
-      .then(() => self.skipWaiting()),
+    Promise.allSettled([
+      buscarComPrazo('/', true).then(guardarApp),
+      ...['/manifest.json', '/icons/app-icon.svg'].map(async (path) => {
+        const resposta = await buscarComPrazo(path)
+        if (resposta.ok) await (await caches.open(CACHE)).put(path, resposta)
+      }),
+    ]).then(() => self.skipWaiting()),
   )
 })
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))),
-      )
-      .then(() => self.clients.claim()),
-  )
+  // Preserva a versão anterior se a instalação aconteceu durante uma falha.
+  event.waitUntil(self.clients.claim())
 })
 
 self.addEventListener('fetch', (event) => {
@@ -177,25 +273,23 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api') || url.pathname.startsWith('/backend')) return
 
   if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request).catch(() =>
-        caches.match('/').then((cached) => cached || caches.match('/index.html')),
-      ),
-    )
+    const rede = buscarComPrazo(request, true).catch(() => null)
+    event.waitUntil(rede.then((resposta) => guardarApp(resposta?.clone())).catch(() => undefined))
+    event.respondWith(rede.then((resposta) => resposta && resposta.status < 500 ? resposta : abrirAppGuardado()))
     return
   }
 
   // Arquivos com hash no nome (`/assets/index-a1b2c3.js`): o nome muda a cada
   // build, então servir do cache é seguro e rápido.
-  const temHash = /\/assets\/.+-[a-z0-9]{6,}\.(js|css|woff2?)$/i.test(url.pathname)
+  const temHash = ASSET_COM_HASH.test(url.pathname)
 
   if (temHash) {
     event.respondWith(
-      caches.match(request).then((cached) => {
+      buscarNoCache(request, (resposta) => arquivoValido(url.pathname, resposta)).then((cached) => {
         if (cached) return cached
         return fetch(request)
           .then((response) => {
-            if (response && response.ok && response.type === 'basic') {
+            if (response.type === 'basic' && arquivoValido(url.pathname, response)) {
               const copy = response.clone()
               caches
                 .open(CACHE)
@@ -204,7 +298,7 @@ self.addEventListener('fetch', (event) => {
             }
             return response
           })
-          .catch(() => cached)
+          .catch(() => Response.error())
       }),
     )
     return
@@ -225,6 +319,6 @@ self.addEventListener('fetch', (event) => {
         }
         return response
       })
-      .catch(() => caches.match(request)),
+      .catch(async () => (await buscarNoCache(request)) || Response.error()),
   )
 })
