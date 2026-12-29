@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/contexts/AuthContext'
 import pb from '@/lib/pocketbase/client'
@@ -173,7 +173,9 @@ export default function ComercialFunil() {
   const [etapas, setEtapas] = useState<EtapaFunil[]>([])
   const [negociacoes, setNegociacoes] = useState<Negociacao[]>([])
   const [motivos, setMotivos] = useState<Array<{ id: string; nome: string }>>([])
+  const [motivosCarregando, setMotivosCarregando] = useState(true)
   const [carregando, setCarregando] = useState(true)
+  const ultimaCarga = useRef(0)
   const [erro, setErro] = useState('')
   const [busca, setBusca] = useState('')
   /**
@@ -292,40 +294,62 @@ export default function ComercialFunil() {
    * e as contagens por coluna já vêm da empresa certa — filtrar só na tela
    * deixaria o total somando as três, que foi o erro que o dono cobrou.
    */
-  const { empresaId } = useEmpresa()
+  const { empresaId, carregando: carregandoEmpresa } = useEmpresa()
 
-  const carregar = () => {
-    // Quem não vê vendas não precisa carregar o funil comercial: seria uma
-    // chamada por carga para mostrar nada.
-    if (!podeVendas) {
+  const carregar = useCallback(async () => {
+    const carga = ++ultimaCarga.current
+    if (!podeVendas || !empresaId) {
       setCarregando(false)
       return
     }
     setCarregando(true)
     setErro('')
-    Promise.all([
-      crmService.etapas(),
-      crmService.negociacoes({ empresa: empresaId }),
-      crmService.motivosPerda(),
-      crmService.revendedores().catch(() => []),
-    ])
-      .then(([et, neg, mot, rev]) => {
-        setEtapas(et)
-        setNegociacoes(neg)
-        setMotivos(mot)
-        setRevendedores(
-          (rev as Array<{ id: string; nome: string; cidade?: string; ativo?: boolean }>).filter(
-            (r) => r.ativo !== false,
-          ),
-        )
-      })
-      .catch((e) => setErro(e instanceof Error ? e.message : 'Não foi possível carregar o funil.'))
-      .finally(() => setCarregando(false))
-  }
+    try {
+      const [et, neg] = await Promise.all([
+        crmService.etapas(),
+        crmService.negociacoes({ empresa: empresaId }),
+      ])
+      if (carga !== ultimaCarga.current) return
+      setEtapas(et)
+      setNegociacoes(neg)
+    } catch (e) {
+      if (carga === ultimaCarga.current) {
+        setErro(e instanceof Error ? e.message : 'Não foi possível carregar o funil.')
+      }
+    } finally {
+      if (carga === ultimaCarga.current) setCarregando(false)
+    }
+  }, [empresaId, podeVendas])
 
   useEffect(() => {
-    carregar()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void carregar()
+    return () => {
+      ultimaCarga.current++
+    }
+  }, [carregar])
+
+  useEffect(() => {
+    if (!podeVendas || !empresaId) return
+    let ativo = true
+    setMotivosCarregando(true)
+    void crmService
+      .motivosPerda()
+      .catch(() => [])
+      .then((lista) => {
+        if (ativo) {
+          setMotivos(lista)
+          setMotivosCarregando(false)
+        }
+      })
+    void crmService
+      .revendedores()
+      .catch(() => [])
+      .then((lista) => {
+        if (ativo) setRevendedores(lista.filter((r) => r.ativo !== false))
+      })
+    return () => {
+      ativo = false
+    }
   }, [podeVendas, empresaId])
 
   useEffect(() => {
@@ -640,7 +664,7 @@ export default function ComercialFunil() {
             </Card>
           )}
 
-          {carregando ? (
+          {carregando || (!empresaId && carregandoEmpresa) ? (
             <div className="flex items-center gap-2 text-[11px] text-slate-400">
               <Loader2 className="w-3.5 h-3.5 animate-spin" /> Carregando funil...
             </div>
@@ -922,9 +946,21 @@ export default function ComercialFunil() {
                   <>
                     <div className="space-y-1.5">
                       <Label className="text-xs text-slate-300">Motivo da perda</Label>
-                      <Select value={moverMotivo} onValueChange={setMoverMotivo}>
+                      <Select
+                        value={moverMotivo}
+                        onValueChange={setMoverMotivo}
+                        disabled={motivosCarregando || motivos.length === 0}
+                      >
                         <SelectTrigger className="bg-slate-900 border-slate-700 text-xs text-slate-200 h-9">
-                          <SelectValue placeholder="Escolha o motivo" />
+                          <SelectValue
+                            placeholder={
+                              motivosCarregando
+                                ? 'Carregando motivos...'
+                                : motivos.length
+                                  ? 'Escolha o motivo'
+                                  : 'Nenhum motivo disponível'
+                            }
+                          />
                         </SelectTrigger>
                         <SelectContent>
                           {motivos.map((m) => (
@@ -954,7 +990,7 @@ export default function ComercialFunil() {
                 )}
                 <Button
                   onClick={() => void confirmarMover()}
-                  disabled={!moverEtapa || movendo}
+                  disabled={!moverEtapa || movendo || (etapaDestino?.eh_perdido && !moverMotivo)}
                   className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-9"
                 >
                   {movendo ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Mover'}
