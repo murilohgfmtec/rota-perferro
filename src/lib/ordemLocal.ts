@@ -106,19 +106,27 @@ export async function lerOrdemLocal(
     ...(fila?.fotosPreparacao || []).map((arquivo) => ({ nome: arquivo.name, arquivo })),
     ...(fila?.fotosExecucao || []),
   ]
-  await Promise.all(anexos.map(async ({ nome, arquivo }) => {
-    const uri = await new Promise<string | null>((resolve) => {
-      const leitor = new FileReader()
-      leitor.onloadend = () => resolve(typeof leitor.result === 'string' ? leitor.result : null)
-      leitor.readAsDataURL(arquivo)
-    })
-    if (uri) fotos[nome] = uri
-  }))
+  await Promise.all(
+    anexos.map(async ({ nome, arquivo }) => {
+      const uri = await new Promise<string | null>((resolve) => {
+        const leitor = new FileReader()
+        leitor.onloadend = () => resolve(typeof leitor.result === 'string' ? leitor.result : null)
+        leitor.readAsDataURL(arquivo)
+      })
+      if (uri) fotos[nome] = uri
+    }),
+  )
 
   return {
-    ordem, relatorio, equipamentos, fotos, baixadaEm: copia.baixadaEm, pendente: !!fila,
-    estoque: (copia.estoque || []).filter((item) =>
-      item.technician_id === tecnico.id && item.stock_type === 'technician'),
+    ordem,
+    relatorio,
+    equipamentos,
+    fotos,
+    baixadaEm: copia.baixadaEm,
+    pendente: !!fila,
+    estoque: (copia.estoque || []).filter(
+      (item) => item.technician_id === tecnico.id && item.stock_type === 'technician',
+    ),
   }
 }
 

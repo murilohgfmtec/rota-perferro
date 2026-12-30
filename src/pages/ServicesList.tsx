@@ -113,9 +113,11 @@ export default function ServicesList() {
       async function carregarDoAparelho() {
         const copias = await offlineDB.listarOrdens()
         if (!active) return
-        setOrders(copias
-          .filter(({ ordem }) => pertenceAoTecnico(ordem, tecnico, empresaDaLista))
-          .map(({ ordem }) => ordem as unknown as ServiceOrder))
+        setOrders(
+          copias
+            .filter(({ ordem }) => pertenceAoTecnico(ordem, tecnico, empresaDaLista))
+            .map(({ ordem }) => ordem as unknown as ServiceOrder),
+        )
         setListaLocal(true)
       }
       try {
@@ -312,7 +314,9 @@ export default function ServicesList() {
           <div className="bg-[#121926] border border-slate-800 rounded-xl p-12 text-center space-y-3">
             <AlertCircle className="w-8 h-8 text-slate-500 mx-auto" />
             <div className="text-slate-300 font-medium text-sm">
-              {listaLocal ? 'Nenhuma ordem de serviço baixada para esta empresa' : 'Nenhuma ordem de serviço encontrada'}
+              {listaLocal
+                ? 'Nenhuma ordem de serviço baixada para esta empresa'
+                : 'Nenhuma ordem de serviço encontrada'}
             </div>
             <p className="text-xs text-slate-500 max-w-sm mx-auto">
               Ajuste seus filtros de busca ou crie uma nova ordem de serviço para sua equipe de
@@ -387,7 +391,9 @@ export default function ServicesList() {
                   <div className="text-left md:text-right space-y-1 text-xs">
                     <div className="flex items-center md:justify-end gap-1.5 text-slate-300 font-medium">
                       <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                      <span>{order.scheduled_date?.split('-').reverse().join('/') || 'Sem data'}</span>
+                      <span>
+                        {order.scheduled_date?.split('-').reverse().join('/') || 'Sem data'}
+                      </span>
                       {order.scheduled_time && (
                         <span className="text-slate-400">às {order.scheduled_time}</span>
                       )}

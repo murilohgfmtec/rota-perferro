@@ -112,14 +112,16 @@ export default function ServiceReportPrint() {
           setFotosMapa(mapa)
         }
       } catch (erro) {
-        const aberta = ehFalhaDeRede(erro) && await carregarLocal().catch(() => false)
+        const aberta = ehFalhaDeRede(erro) && (await carregarLocal().catch(() => false))
         if (!aberta && ativa) setLoadFailed(true)
       } finally {
         if (ativa) setLoading(false)
       }
     }
     void load()
-    return () => { ativa = false }
+    return () => {
+      ativa = false
+    }
   }, [id, user, isAdmin])
   // Nome sugerido ao salvar em PDF e dica do iPhone (só no app instalado).
   useEffect(() => {

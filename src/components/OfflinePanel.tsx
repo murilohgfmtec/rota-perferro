@@ -118,7 +118,9 @@ export default function OfflinePanel({ empresaDaLista }: { empresaDaLista: strin
       const r = await offlineSync.baixarMinhasOrdens(alvo)
       await atualizarResumo()
       if (r.falhas > 0) {
-        toast.warning(`${r.baixadas} OS guardada(s). ${r.falhas} não puderam ser baixadas; tente novamente com internet.`)
+        toast.warning(
+          `${r.baixadas} OS guardada(s). ${r.falhas} não puderam ser baixadas; tente novamente com internet.`,
+        )
       } else if (r.baixadas === 0) {
         toast.info(`Nenhuma OS de ${rotulo} para baixar.`)
       } else {
@@ -156,7 +158,10 @@ export default function OfflinePanel({ empresaDaLista }: { empresaDaLista: strin
           {!online ? (
             <span>
               <strong>Sem internet.</strong> Você pode abrir as OS já guardadas
-              {guardadas > 0 ? ` (${guardadas} nesta empresa)` : ' — mas nenhuma foi baixada nesta empresa'}.
+              {guardadas > 0
+                ? ` (${guardadas} nesta empresa)`
+                : ' — mas nenhuma foi baixada nesta empresa'}
+              .
             </span>
           ) : pendentes > 0 ? (
             <span>

@@ -657,11 +657,12 @@ function gravarRelatorioComEstoque(e) {
     const itens = JSON.parse(relatorio.getString('items_used') || 'null')
     const secoes = JSON.parse(relatorio.getString('equipment_sections') || 'null')
     // A lista geral espelha as seções. Relatórios antigos podem usar só seções.
-    const linhas = Array.isArray(itens) && itens.length
-      ? itens
-      : Array.isArray(secoes)
-        ? secoes.flatMap((secao) => (Array.isArray(secao?.items_used) ? secao.items_used : []))
-        : []
+    const linhas =
+      Array.isArray(itens) && itens.length
+        ? itens
+        : Array.isArray(secoes)
+          ? secoes.flatMap((secao) => (Array.isArray(secao?.items_used) ? secao.items_used : []))
+          : []
     const totais = new Map()
     for (const item of linhas) {
       if (!item?.catalogItemId) continue
@@ -685,7 +686,10 @@ function gravarRelatorioComEstoque(e) {
       const original = relatorio.original()
       const campos = ['updated', 'technician_id', 'items_used', 'equipment_sections', campoRecibo]
       if (campos.some((campo) => original.getString(campo) !== anterior.getString(campo))) {
-        throw new ApiError(409, 'O relatório mudou durante a gravação. Confira a versão mais recente.')
+        throw new ApiError(
+          409,
+          'O relatório mudou durante a gravação. Confira a versão mais recente.',
+        )
       }
     }
 
@@ -711,10 +715,10 @@ function gravarRelatorioComEstoque(e) {
     }
     // Mão de obra continua no histórico quando a OS muda de técnico, sem
     // transformar esse vínculo em bloqueio para as primeiras peças do novo dono.
-    const temPecasAnteriores = !estado?.tecnico && [...antes.keys()].some(
-      (id) => movimentaEstoque(itemDoCatalogo(id)),
-    )
-    let tecnicoRecibo = estado?.tecnico || (temPecasAnteriores ? anterior.getString('technician_id') : '')
+    const temPecasAnteriores =
+      !estado?.tecnico && [...antes.keys()].some((id) => movimentaEstoque(itemDoCatalogo(id)))
+    let tecnicoRecibo =
+      estado?.tecnico || (temPecasAnteriores ? anterior.getString('technician_id') : '')
 
     if (clienteLegado) {
       // Esses clientes já ajustam o saldo na tela. Nunca amplie a quantidade
@@ -729,17 +733,30 @@ function gravarRelatorioComEstoque(e) {
     } else {
       const os = tx.findRecordById('service_orders', osId)
       const tecnico = os.getString('technician_id')
-      if (!anterior && tx.findRecordsByFilter(
-        'service_reports', 'service_order_id = {:os}', '', 1, 0, { os: osId },
-      ).length) {
-        throw new ApiError(409, 'Esta OS já possui relatório. Reabra a OS e atualize o relatório existente.')
+      if (
+        !anterior &&
+        tx.findRecordsByFilter('service_reports', 'service_order_id = {:os}', '', 1, 0, {
+          os: osId,
+        }).length
+      ) {
+        throw new ApiError(
+          409,
+          'Esta OS já possui relatório. Reabra a OS e atualize o relatório existente.',
+        )
       }
 
       if (pecas.length) {
         const status = os.getString('status')
         const empresas = auth?.getStringSlice('empresas') || []
-        if (!admin && (!auth || auth.id !== tecnico || (empresas.length && !empresas.includes(os.getString('empresa_id'))))) {
-          throw new ForbiddenError('Somente o técnico desta OS ou um administrador pode movimentar suas peças.')
+        if (
+          !admin &&
+          (!auth ||
+            auth.id !== tecnico ||
+            (empresas.length && !empresas.includes(os.getString('empresa_id'))))
+        ) {
+          throw new ForbiddenError(
+            'Somente o técnico desta OS ou um administrador pode movimentar suas peças.',
+          )
         }
         if (status === 'canceled' || (status === 'finished' && !admin)) {
           throw new BadRequestError('A situação desta OS não permite alterar as peças utilizadas.')
@@ -755,17 +772,24 @@ function gravarRelatorioComEstoque(e) {
 
         if (!tecnico) throw new BadRequestError('Atribua um técnico à OS antes de lançar peças.')
         if (tecnicoRecibo && tecnicoRecibo !== tecnico) {
-          throw new BadRequestError('A OS trocou de técnico. Confira o estoque antes de alterar as peças.')
+          throw new BadRequestError(
+            'A OS trocou de técnico. Confira o estoque antes de alterar as peças.',
+          )
         }
         if (!relatorio.collection().fields.getByName(campoRecibo)) {
-          throw new BadRequestError('A configuração de estoque da OS precisa ser atualizada antes da gravação.')
+          throw new BadRequestError(
+            'A configuração de estoque da OS precisa ser atualizada antes da gravação.',
+          )
         }
 
         const nome = catalogo?.getString('name') || 'peça sem vínculo ativo com o catálogo'
         if (delta > 0 && !catalogo) {
-          throw new BadRequestError('Confira o cadastro da peça antes de lançar o consumo: ' + nome + '.')
+          throw new BadRequestError(
+            'Confira o cadastro da peça antes de lançar o consumo: ' + nome + '.',
+          )
         }
-        const filtro = 'catalog_item_id = {:item} && technician_id = {:tecnico} && stock_type = "technician"'
+        const filtro =
+          'catalog_item_id = {:item} && technician_id = {:tecnico} && stock_type = "technician"'
         const saldos = tx.findRecordsByFilter(
           'stock_items',
           recibo ? filtro + ' && id = {:saldo}' : filtro,
@@ -817,9 +841,11 @@ function estornarReciboDeEstoque(e) {
     if (!estornarNoServidor) {
       const auth = e.auth
       const permissoes = auth ? JSON.parse(auth.getString('permissions') || '{}') || {} : {}
-      const clientePodeEstornar = auth && (
-        e.hasSuperuserAuth() || auth.getString('role') === 'admin' || permissoes.stock?.edit === true
-      )
+      const clientePodeEstornar =
+        auth &&
+        (e.hasSuperuserAuth() ||
+          auth.getString('role') === 'admin' ||
+          permissoes.stock?.edit === true)
       estornarNoServidor = Boolean(auth && !clientePodeEstornar)
     }
   } else if (!estornarNoServidor) {
@@ -835,11 +861,17 @@ function estornarReciboDeEstoque(e) {
       // O PATCH pode carregar data, hora e técnico. Rejeita versão concorrente
       // sem substituir esses campos por uma nova gravação parcial de status.
       if (atual.getString('updated') !== e.record.original().getString('updated')) {
-        throw new ApiError(409, 'A ordem mudou durante o cancelamento. Confira a versão mais recente.')
+        throw new ApiError(
+          409,
+          'A ordem mudou durante o cancelamento. Confira a versão mais recente.',
+        )
       }
-      relatorios = atual.getString('status') === 'canceled'
-        ? []
-        : tx.findRecordsByFilter('service_reports', 'service_order_id = {:os}', '', 0, 0, { os: atual.id })
+      relatorios =
+        atual.getString('status') === 'canceled'
+          ? []
+          : tx.findRecordsByFilter('service_reports', 'service_order_id = {:os}', '', 0, 0, {
+              os: atual.id,
+            })
     } else {
       relatorios = [tx.findRecordById('service_reports', e.record.id)]
     }
@@ -852,9 +884,16 @@ function estornarReciboDeEstoque(e) {
       // backend invalida o recibo no cancelamento para impedir novo crédito.
       if (estornarNoServidor) {
         for (const item of recibo.itens) {
-          if (!recibo.tecnico || !item.saldo || !item.catalogo ||
-              !Number.isFinite(item.quantidade) || item.quantidade <= 0) {
-            throw new BadRequestError('Confira o recibo de estoque da OS antes de estornar as peças.')
+          if (
+            !recibo.tecnico ||
+            !item.saldo ||
+            !item.catalogo ||
+            !Number.isFinite(item.quantidade) ||
+            item.quantidade <= 0
+          ) {
+            throw new BadRequestError(
+              'Confira o recibo de estoque da OS antes de estornar as peças.',
+            )
           }
           const saldos = tx.findRecordsByFilter(
             'stock_items',
@@ -866,7 +905,9 @@ function estornarReciboDeEstoque(e) {
           )
           const saldo = saldos[0]
           if (!saldo) {
-            throw new BadRequestError('O saldo original da peça mudou. Confira o estoque antes de estornar a OS.')
+            throw new BadRequestError(
+              'O saldo original da peça mudou. Confira o estoque antes de estornar a OS.',
+            )
           }
           saldo.set('quantity', saldo.getFloat('quantity') + item.quantidade)
           tx.save(saldo)

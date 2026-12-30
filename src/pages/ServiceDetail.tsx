@@ -787,7 +787,8 @@ export default function ServiceDetail() {
             fazem o técnico apertar o errado — foi o que o dono apontou hoje.
           */}
           {podeExecutar &&
-            (order.status === 'in_progress' || order.status === 'paused' ||
+            (order.status === 'in_progress' ||
+              order.status === 'paused' ||
               (modoOffline && (order.status === 'open' || order.status === 'delayed'))) && (
               <Button
                 variant="outline"
@@ -795,7 +796,11 @@ export default function ServiceDetail() {
                 className="border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white text-xs h-9"
               >
                 <Camera className="w-4 h-4 mr-1.5 text-[#81C64D]" />
-                {modoOffline ? 'Executar / Preencher relatório' : report ? 'Anexar Fotos' : 'Anexar Fotos (Checklist & Itens)'}
+                {modoOffline
+                  ? 'Executar / Preencher relatório'
+                  : report
+                    ? 'Anexar Fotos'
+                    : 'Anexar Fotos (Checklist & Itens)'}
               </Button>
             )}
 
@@ -1021,7 +1026,8 @@ export default function ServiceDetail() {
               Quem avisa sobre foto/assinatura faltando é o Anexar Fotos; este
               botão cumpre o que o nome promete.
             */}
-            {!modoOffline && podeExecutar &&
+            {!modoOffline &&
+              podeExecutar &&
               (order.status === 'in_progress' ||
                 order.status === 'paused' ||
                 order.status === 'delayed') && (

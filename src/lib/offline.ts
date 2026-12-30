@@ -64,10 +64,13 @@ export function pertenceAoTecnico(
   empresaId?: string,
 ): boolean {
   const empresa = ordem.empresa_id
-  return ordem.technician_id === tecnico.id &&
-    typeof empresa === 'string' && !!empresa &&
+  return (
+    ordem.technician_id === tecnico.id &&
+    typeof empresa === 'string' &&
+    !!empresa &&
     (!empresaId || empresa === empresaId) &&
     (!tecnico.empresas?.length || tecnico.empresas.includes(empresa))
+  )
 }
 
 function abrirBanco(): Promise<IDBDatabase> {
@@ -140,8 +143,14 @@ export const offlineDB = {
         } satisfies OrdemOffline)
         gravou = true
       }
-      tx.oncomplete = () => { db.close(); resolve(gravou) }
-      tx.onabort = () => { db.close(); reject(tx.error) }
+      tx.oncomplete = () => {
+        db.close()
+        resolve(gravou)
+      }
+      tx.onabort = () => {
+        db.close()
+        reject(tx.error)
+      }
     })
   },
 
@@ -182,8 +191,14 @@ export const offlineDB = {
           tentativas: 0,
         } satisfies ItemFila)
       }
-      tx.oncomplete = () => { db.close(); resolve() }
-      tx.onabort = () => { db.close(); reject(tx.error) }
+      tx.oncomplete = () => {
+        db.close()
+        resolve()
+      }
+      tx.onabort = () => {
+        db.close()
+        reject(tx.error)
+      }
     })
   },
 
