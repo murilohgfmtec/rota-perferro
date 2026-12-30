@@ -37,10 +37,15 @@ export const stockService = {
    * CNPJ fazia o desconto da peça sair de um estoque que não é o que ele tem na
    * mão.
    */
-  async getByTechnician(technicianId: string, _empresaId?: string): Promise<StockItem[]> {
+  async getByTechnician(
+    technicianId: string,
+    _empresaId?: string,
+    signal?: AbortSignal,
+  ): Promise<StockItem[]> {
     return await pb.collection('stock_items').getFullList<StockItem>({
       filter: `technician_id = "${technicianId}"`,
       expand: 'catalog_item_id',
+      signal,
     })
   },
 

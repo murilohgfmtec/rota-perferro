@@ -67,8 +67,6 @@ import {
 } from '@/lib/labels'
 import { useAuth } from '@/contexts/AuthContext'
 import { toast } from 'sonner'
-import { stockService } from '@/services/stock'
-import { returnStockForReport } from '@/lib/stockMovements'
 import { lerOrdemLocal, urlDaFoto } from '@/lib/ordemLocal'
 import { ehFalhaDeRede } from '@/lib/rede'
 import { CloudOff } from 'lucide-react'
@@ -76,7 +74,7 @@ import { CloudOff } from 'lucide-react'
 export default function ServiceDetail() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
-  const { isAdmin, isTechnician, isSales: ehVendedor, canEdit, canDelete } = useAuth()
+  const { user, isAdmin, isTechnician, isSales: ehVendedor, canEdit, canDelete } = useAuth()
 
   /**
    * Quem pode EXECUTAR (iniciar, pausar, retomar, finalizar).
@@ -211,6 +209,9 @@ export default function ServiceDetail() {
       if (!id) return
       try {
         setLoading(true)
+        setOrder(null)
+        setModoOffline(false)
+        if (!navigator.onLine) throw new TypeError('Sem conexão')
         const [ord, allTechs, allClients, allEqs] = await Promise.all([
           serviceOrdersService.getById(id),
           usersService.getTechnicians(),
@@ -265,9 +266,9 @@ export default function ServiceDetail() {
          * 404 (OS apagada) não podem virar "estou offline" — isso esconderia o
          * problema real.
          */
-        if (ehFalhaDeRede(err)) {
+        if (user && ehFalhaDeRede(err)) {
           try {
-            const local = await lerOrdemLocal(id)
+            const local = await lerOrdemLocal(id, user)
             if (local) {
               setOrder(local.ordem)
               setStatus(local.ordem.status)
@@ -300,7 +301,7 @@ export default function ServiceDetail() {
       }
     }
     load()
-  }, [id])
+  }, [id, user])
 
   // Serviço finalizado é imutável para técnicos: só o administrador ou quem tem permissão pode alterar
   const finishedLocked = order?.status === 'finished' && !canEditOS
@@ -404,16 +405,6 @@ export default function ServiceDetail() {
         total_value: parsedValue,
       })
 
-      // Cancelamento pelo modal de edição também devolve peças ao estoque
-      if (editStatus === 'canceled' && order.status !== 'canceled' && report) {
-        try {
-          const techStock = await stockService.getByTechnician(order.technician_id || '')
-          await returnStockForReport(order.technician_id, report, techStock)
-        } catch (err) {
-          console.error('Erro ao devolver peças ao estoque do técnico:', err)
-        }
-      }
-
       // Recarrega a OS com expand completo
       const freshOrder = await serviceOrdersService.getById(id)
       setOrder(freshOrder)
@@ -457,21 +448,6 @@ export default function ServiceDetail() {
     }
   }
 
-  // Cancelar OS: devolve ao estoque do técnico todas as peças/produtos baixadas
-  // pelo relatório desta OS (só quando entra em "cancelado").
-  const handleCancelOrder = async (newStatus: ServiceOrderStatus) => {
-    if (!order) return { id: order.id, status: newStatus } as ServiceOrder
-    if (newStatus === 'canceled' && order.status !== 'canceled' && report) {
-      try {
-        const techStock = await stockService.getByTechnician(order.technician_id || '')
-        await returnStockForReport(order.technician_id, report, techStock)
-      } catch (err) {
-        console.error('Erro ao devolver peças ao estoque do técnico:', err)
-      }
-    }
-    return serviceOrdersService.update(order.id, { status: newStatus })
-  }
-
   // Excluir Ordem de Serviço
   const handleDeleteOrder = async () => {
     if (!order || !id) return
@@ -482,16 +458,6 @@ export default function ServiceDetail() {
 
     setDeletingOrder(true)
     try {
-      // Devolve ao estoque do técnico as peças/produtos baixadas por esta OS
-      if (order.technician_id && report) {
-        try {
-          const techStock = await stockService.getByTechnician(order.technician_id)
-          await returnStockForReport(order.technician_id, report, techStock)
-        } catch (err) {
-          console.error('Erro ao devolver peças ao estoque do técnico:', err)
-        }
-      }
-
       // Se houver relatório vinculado, apagar o relatório primeiro para integridade
       if (report) {
         await serviceReportsService.delete(report.id)
@@ -603,15 +569,6 @@ export default function ServiceDetail() {
     }
     setSaving(true)
     try {
-      // Cancelamento pela barra de ações também devolve peças ao estoque
-      if (status === 'canceled' && order.status !== 'canceled' && report) {
-        try {
-          const techStock = await stockService.getByTechnician(order.technician_id || '')
-          await returnStockForReport(order.technician_id, report, techStock)
-        } catch (err) {
-          console.error('Erro ao devolver peças ao estoque do técnico:', err)
-        }
-      }
       const updated = await serviceOrdersService.update(id, {
         status,
         technician_id: technicianId || undefined,
@@ -829,16 +786,16 @@ export default function ServiceDetail() {
             Finalizar. Dois botões verdes lado a lado, com funções diferentes,
             fazem o técnico apertar o errado — foi o que o dono apontou hoje.
           */}
-          {!modoOffline &&
-            podeExecutar &&
-            (order.status === 'in_progress' || order.status === 'paused') && (
+          {podeExecutar &&
+            (order.status === 'in_progress' || order.status === 'paused' ||
+              (modoOffline && (order.status === 'open' || order.status === 'delayed'))) && (
               <Button
                 variant="outline"
                 onClick={() => navigate(`/servicos/${order.id}/executar`)}
                 className="border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 hover:text-white text-xs h-9"
               >
                 <Camera className="w-4 h-4 mr-1.5 text-[#81C64D]" />
-                {report ? 'Anexar Fotos' : 'Anexar Fotos (Checklist & Itens)'}
+                {modoOffline ? 'Executar / Preencher relatório' : report ? 'Anexar Fotos' : 'Anexar Fotos (Checklist & Itens)'}
               </Button>
             )}
 
@@ -1064,7 +1021,7 @@ export default function ServiceDetail() {
               Quem avisa sobre foto/assinatura faltando é o Anexar Fotos; este
               botão cumpre o que o nome promete.
             */}
-            {podeExecutar &&
+            {!modoOffline && podeExecutar &&
               (order.status === 'in_progress' ||
                 order.status === 'paused' ||
                 order.status === 'delayed') && (

@@ -8,7 +8,9 @@ import type { Equipment, ServiceOrder, ServiceReport } from '@/types/database'
 import { buildReportBodyHtml } from '@/lib/pdfReport'
 import { REPORT_PRINT_CSS } from '@/lib/reportStyles'
 import { fotosLocais } from '@/lib/fotosLocais'
-import { offlineDB } from '@/lib/offline'
+import { lerOrdemLocal } from '@/lib/ordemLocal'
+import { ehFalhaDeRede } from '@/lib/rede'
+import { useAuth } from '@/contexts/AuthContext'
 import { Button } from '@/components/ui/button'
 
 /**
@@ -30,12 +32,14 @@ import { Button } from '@/components/ui/button'
 export default function ServiceReportPrint() {
   const { id } = useParams<{ id: string }>()
   const navigate = useNavigate()
+  const { user, isAdmin } = useAuth()
 
   const [order, setOrder] = useState<ServiceOrder | null>(null)
   const [report, setReport] = useState<ServiceReport | null>(null)
   const [equipments, setEquipments] = useState<Equipment[]>([])
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
+  const [pendente, setPendente] = useState(false)
   // Fotos em data: URI, vindas do aparelho — é o que faz a foto aparecer sem rede.
   const [fotosMapa, setFotosMapa] = useState<Record<string, string>>({})
   // iPhone com o app instalado: o window.print() pode não abrir a impressão
@@ -43,112 +47,80 @@ export default function ServiceReportPrint() {
   const [showIosPrintHint, setShowIosPrintHint] = useState(false)
 
   useEffect(() => {
+    if (!id || !user) return
+    let ativa = true
+    const osId = id
+    const tecnico = user
+
+    async function carregarLocal() {
+      const local = await lerOrdemLocal(osId, tecnico)
+      if (!local?.relatorio || (!isAdmin && local.ordem.status !== 'finished')) return false
+      if (ativa) {
+        setOrder(local.ordem)
+        setReport(local.relatorio)
+        setEquipments(local.equipamentos)
+        setFotosMapa(local.fotos)
+        setPendente(local.pendente)
+      }
+      return true
+    }
+
     async function load() {
-      if (!id) return
+      setLoading(true)
+      setLoadFailed(false)
+      setOrder(null)
+      setPendente(false)
       try {
-        setLoading(true)
-        setLoadFailed(false)
-
-        // SEM REDE: vai direto na cópia do aparelho. Tentar o servidor primeiro
-        // gastaria segundos de espera para depois falhar, e o técnico no cliente
-        // não tem tempo para isso.
-        const semRede = typeof navigator !== 'undefined' && !navigator.onLine
-        let ord: ServiceOrder | null = null
-        let copia = null
-
-        if (semRede) {
-          copia = await offlineDB.lerOrdem(id).catch(() => null)
-          if (copia?.ordem) ord = copia.ordem as unknown as ServiceOrder
-        }
-        if (!ord) {
-          ord = await serviceOrdersService.getById(id)
-          setOrder(ord)
-        } else {
-          setOrder(ord)
+        if (!navigator.onLine) {
+          if (!(await carregarLocal()) && ativa) setLoadFailed(true)
+          return
         }
 
-        // Mesma resolução de equipamentos usada na tela de detalhe da OS:
-        // expand.equipment_ids → equipment_ids → expand.equipment_id → equipment_id
-        let resolved: Equipment[] = []
-        if (Array.isArray(ord.expand?.equipment_ids) && ord.expand.equipment_ids.length > 0) {
-          resolved = ord.expand.equipment_ids
-        } else if (Array.isArray(ord.equipment_ids) && ord.equipment_ids.length > 0) {
+        const ord = await serviceOrdersService.getById(osId)
+        let resolved = ord.expand?.equipment_ids || []
+        if (resolved.length === 0 && ord.equipment_ids?.length) {
           const fetched = await Promise.all(
             ord.equipment_ids.map((eqId) => equipmentsService.getById(eqId).catch(() => null)),
           )
-          resolved = fetched.filter(Boolean) as Equipment[]
-        } else if (ord.expand?.equipment_id) {
+          resolved = fetched.filter((eq): eq is Equipment => !!eq)
+        } else if (resolved.length === 0 && ord.expand?.equipment_id) {
           resolved = [ord.expand.equipment_id]
-        } else if (ord.equipment_id) {
+        } else if (resolved.length === 0 && ord.equipment_id) {
           const single = await equipmentsService.getById(ord.equipment_id).catch(() => null)
           if (single) resolved = [single]
         }
-        setEquipments(resolved)
-
-        // Relatório: da cópia local quando existe (é a versão mais confiável
-        // offline); senão do servidor.
-        let rep: ServiceReport | null = null
-        if (copia?.relatorio) {
-          rep = copia.relatorio as unknown as ServiceReport
-        } else {
-          rep = await serviceReportsService.getByServiceOrder(id)
-        }
-        setReport(rep)
-
-        // Fotos: guarda as do servidor no aparelho e monta o mapa `data:` para o
-        // PDF sair completo mesmo sem internet.
+        const rep = await serviceReportsService.getByServiceOrder(osId)
+        const mapa: Record<string, string> = {}
         if (rep) {
-          const nomes: string[] = []
-          if (Array.isArray(rep.photos)) nomes.push(...rep.photos)
-          if (Array.isArray(rep.preparation_photos)) nomes.push(...rep.preparation_photos)
-          if (Array.isArray((rep as any).equipment_sections)) {
-            for (const sec of (rep as any).equipment_sections) {
-              if (Array.isArray(sec?.photos)) nomes.push(...sec.photos)
-            }
-          }
-
-          const mapa: Record<string, string> = {}
-          for (const nome of Array.from(new Set(nomes))) {
-            // Com rede, aproveita para baixar e guardar no aparelho.
-            if (navigator.onLine) {
-              await fotosLocais
-                .guardarDoServidor(rep.id, nome, serviceReportsService.getFileUrl(rep, nome))
-                .catch(() => false)
-            }
-            const uri = await fotosLocais.comoDataUri(`${rep.id}:${nome}`).catch(() => null)
+          const nomes = new Set([
+            ...(rep.photos || []),
+            ...(rep.preparation_photos || []),
+            ...(rep.equipment_sections || []).flatMap((sec) => sec.photos || []),
+          ])
+          for (const nome of nomes) {
+            await fotosLocais
+              .guardarDoServidor(rep.id, nome, serviceReportsService.getFileUrl(rep, nome))
+              .catch(() => false)
+            const uri = await fotosLocais.comoDataUri(rep.id + ':' + nome).catch(() => null)
             if (uri) mapa[nome] = uri
           }
+        }
+        if (ativa) {
+          setOrder(ord)
+          setEquipments(resolved)
+          setReport(rep)
           setFotosMapa(mapa)
         }
-      } catch {
-        // Falha de rede ao abrir o relatório: tenta o que está no aparelho.
-        const copiaLocal = await offlineDB.lerOrdem(id).catch(() => null)
-        if (copiaLocal?.ordem) {
-          setOrder(copiaLocal.ordem as unknown as ServiceOrder)
-          setReport((copiaLocal.relatorio as unknown as ServiceReport) || null)
-          const mapa: Record<string, string> = {}
-          const rep = copiaLocal.relatorio as unknown as ServiceReport
-          if (rep?.id) {
-            const nomes: string[] = []
-            if (Array.isArray(rep.photos)) nomes.push(...rep.photos)
-            if (Array.isArray(rep.preparation_photos)) nomes.push(...rep.preparation_photos)
-            for (const nome of Array.from(new Set(nomes))) {
-              const uri = await fotosLocais.comoDataUri(`${rep.id}:${nome}`).catch(() => null)
-              if (uri) mapa[nome] = uri
-            }
-          }
-          setFotosMapa(mapa)
-        } else {
-          setLoadFailed(true)
-          setOrder(null)
-        }
+      } catch (erro) {
+        const aberta = ehFalhaDeRede(erro) && await carregarLocal().catch(() => false)
+        if (!aberta && ativa) setLoadFailed(true)
       } finally {
-        setLoading(false)
+        if (ativa) setLoading(false)
       }
     }
-    load()
-  }, [id])
-
+    void load()
+    return () => { ativa = false }
+  }, [id, user, isAdmin])
   // Nome sugerido ao salvar em PDF e dica do iPhone (só no app instalado).
   useEffect(() => {
     const previousTitle = document.title
@@ -257,6 +229,11 @@ export default function ServiceReportPrint() {
           </div>
         ) : (
           <div className="rpt-card bg-white rounded-xl shadow-xl overflow-hidden">
+            {pendente && (
+              <p className="px-4 pt-4 text-sm font-semibold text-slate-900">
+                Relatório gerado offline. Pendente de sincronização.
+              </p>
+            )}
             <div className="rpt-scope" dangerouslySetInnerHTML={{ __html: reportHtml }} />
           </div>
         )}

@@ -22,6 +22,9 @@ import {
 import { useNavigate } from 'react-router-dom'
 import { getServiceTypeLabel, getServiceStatusLabel } from '@/lib/labels'
 import OfflinePanel from '@/components/OfflinePanel'
+import { empresaAtivaIdSincrono } from '@/lib/empresaAtiva'
+import { offlineDB, pertenceAoTecnico } from '@/lib/offline'
+import { ehFalhaDeRede } from '@/lib/rede'
 
 const STATUS_MAP: Record<ServiceOrderStatus, { label: string; bg: string; text: string }> = {
   open: { label: getServiceStatusLabel('open'), bg: 'bg-sky-500/15', text: 'text-sky-400' },
@@ -69,9 +72,23 @@ export default function ServicesList() {
   const [techFilter, setTechFilter] = useState('all')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(false)
+  const [online, setOnline] = useState(navigator.onLine)
+  const [listaLocal, setListaLocal] = useState(false)
+  const empresaDaLista = empresaId || (!online && isTechnician ? empresaAtivaIdSincrono() : '')
 
   useEffect(() => {
-    if (!empresaId || !user?.id) return
+    const atualizar = () => setOnline(navigator.onLine)
+    window.addEventListener('online', atualizar)
+    window.addEventListener('offline', atualizar)
+    return () => {
+      window.removeEventListener('online', atualizar)
+      window.removeEventListener('offline', atualizar)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!empresaDaLista || !user?.id) return
+    const tecnico = user
     let active = true
     setOrders([])
     setTechnicians([])
@@ -79,8 +96,9 @@ export default function ServicesList() {
     setTechFilter('all')
     setLoading(true)
     setLoadError(false)
+    setListaLocal(false)
 
-    if (isAdmin) {
+    if (isAdmin && online) {
       void usersService
         .getTechnicians()
         .then((team) => {
@@ -92,8 +110,20 @@ export default function ServicesList() {
     }
 
     async function load() {
+      async function carregarDoAparelho() {
+        const copias = await offlineDB.listarOrdens()
+        if (!active) return
+        setOrders(copias
+          .filter(({ ordem }) => pertenceAoTecnico(ordem, tecnico, empresaDaLista))
+          .map(({ ordem }) => ordem as unknown as ServiceOrder))
+        setListaLocal(true)
+      }
       try {
-        const rows = await serviceOrdersService.getAll(empresaId, { resolverTecnicos: false })
+        if (!online && isTechnician) {
+          await carregarDoAparelho()
+          return
+        }
+        const rows = await serviceOrdersService.getAll(empresaDaLista, { resolverTecnicos: false })
         if (!active) return
         setOrders(rows)
         if (rows.some((order) => order.technician_id && !order.expand?.technician_id?.name)) {
@@ -101,7 +131,15 @@ export default function ServicesList() {
             if (active) setTechnicianNames(names)
           })
         }
-      } catch {
+      } catch (erro) {
+        if (online && isTechnician && ehFalhaDeRede(erro)) {
+          try {
+            await carregarDoAparelho()
+            return
+          } catch {
+            // O armazenamento local também está indisponível.
+          }
+        }
         if (active) setLoadError(true)
       } finally {
         if (active) setLoading(false)
@@ -111,7 +149,7 @@ export default function ServicesList() {
     return () => {
       active = false
     }
-  }, [empresaId, isAdmin, user?.id])
+  }, [empresaDaLista, isAdmin, isTechnician, online, user])
 
   /**
    * ORDEM DE LEITURA DA LISTA (dono, 02/12/2026): "listar as OS por data de
@@ -169,7 +207,7 @@ export default function ServicesList() {
       // Regra certa: o técnico vê as OS dele; o vendedor ACOMPANHA todas (ele
       // precisa saber se o serviço foi feito para fechar a venda).
       if (isTechnician && !isAdmin && user?.id && o.technician_id !== user.id) return false
-      if (statusFilter !== 'all' && o.status !== statusFilter) return false
+      if (!listaLocal && statusFilter !== 'all' && o.status !== statusFilter) return false
       if (isAdmin && techFilter !== 'all' && o.technician_id !== techFilter) return false
       if (search.trim()) {
         const q = search.toLowerCase()
@@ -208,7 +246,7 @@ export default function ServicesList() {
       </div>
 
       {/* Trabalho sem internet: o que está guardado e o que falta enviar */}
-      <OfflinePanel />
+      <OfflinePanel empresaDaLista={empresaDaLista} />
 
       {/* Filter and Search Bar */}
       <div className="bg-[#121926] border border-slate-800 rounded-xl p-3 sm:p-4 flex flex-col md:flex-row items-center gap-3">
@@ -224,7 +262,8 @@ export default function ServicesList() {
 
         <div className="flex items-center gap-2 w-full md:w-auto">
           <select
-            value={statusFilter}
+            disabled={listaLocal}
+            value={listaLocal ? 'all' : statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
             className="bg-slate-900 border border-slate-700 text-xs rounded-lg px-3 py-2 text-slate-200 focus:outline-none focus:border-[#81C64D] h-11"
           >
@@ -256,16 +295,16 @@ export default function ServicesList() {
 
       {/* Orders List Table / Cards */}
       <div className="space-y-3">
-        {(empresaId ? loading : carregandoEmpresa) ? (
+        {(empresaDaLista ? loading : carregandoEmpresa) ? (
           <div className="bg-[#121926] border border-slate-800 rounded-xl p-8 text-center text-slate-400 text-sm">
             Carregando ordens de serviço...
           </div>
-        ) : !empresaId || loadError ? (
+        ) : !empresaDaLista || loadError ? (
           <div
             role="alert"
             className="bg-[#121926] border border-slate-800 rounded-xl p-8 text-center text-slate-300 text-sm"
           >
-            {!empresaId
+            {!empresaDaLista
               ? 'Não foi possível confirmar a empresa ativa.'
               : 'Não foi possível carregar as ordens de serviço.'}
           </div>
@@ -273,7 +312,7 @@ export default function ServicesList() {
           <div className="bg-[#121926] border border-slate-800 rounded-xl p-12 text-center space-y-3">
             <AlertCircle className="w-8 h-8 text-slate-500 mx-auto" />
             <div className="text-slate-300 font-medium text-sm">
-              Nenhuma ordem de serviço encontrada
+              {listaLocal ? 'Nenhuma ordem de serviço baixada para esta empresa' : 'Nenhuma ordem de serviço encontrada'}
             </div>
             <p className="text-xs text-slate-500 max-w-sm mx-auto">
               Ajuste seus filtros de busca ou crie uma nova ordem de serviço para sua equipe de
@@ -348,7 +387,7 @@ export default function ServicesList() {
                   <div className="text-left md:text-right space-y-1 text-xs">
                     <div className="flex items-center md:justify-end gap-1.5 text-slate-300 font-medium">
                       <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                      <span>{order.scheduled_date.split('-').reverse().join('/')}</span>
+                      <span>{order.scheduled_date?.split('-').reverse().join('/') || 'Sem data'}</span>
                       {order.scheduled_time && (
                         <span className="text-slate-400">às {order.scheduled_time}</span>
                       )}

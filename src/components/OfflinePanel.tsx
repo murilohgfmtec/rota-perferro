@@ -30,7 +30,7 @@ import { toast } from 'sonner'
  * volta e continua com tudo), e o painel diz quantas são, para ninguém achar que
  * perdeu o trabalho.
  */
-export default function OfflinePanel() {
+export default function OfflinePanel({ empresaDaLista }: { empresaDaLista: string }) {
   const { user, isAdmin, isTechnician } = useAuth()
   const { empresaId, rotulo } = useEmpresa()
   const [guardadas, setGuardadas] = useState(0)
@@ -42,7 +42,8 @@ export default function OfflinePanel() {
 
   const atualizarResumo = async () => {
     try {
-      const r = await offlineSync.resumo(empresaId)
+      if (!user?.id) return
+      const r = await offlineSync.resumo(empresaDaLista, user)
       setGuardadas(r.guardadas)
       setOutrasEmpresas(r.deOutrasEmpresas)
       setPendentes(r.pendentes)
@@ -79,7 +80,7 @@ export default function OfflinePanel() {
     // Trocar de empresa recarrega o número: o que está guardado é o mesmo, mas o
     // recorte muda.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [empresaId])
+  }, [empresaDaLista, user?.id])
 
   const enviarPendentes = async (silencioso = false) => {
     if (enviando) return
@@ -95,8 +96,11 @@ export default function OfflinePanel() {
           `${r.conflitos.length} OS alterada(s) no servidor. Suas anotações foram mantidas no aparelho — fale com o administrador antes de reenviar.`,
         )
       }
-      if (r.falhas.length > 0 && !silencioso) {
-        toast.error(`${r.falhas.length} OS não puderam ser enviadas. Nada foi perdido.`)
+      if (r.falhas.length > 0) {
+        toast.error(`${r.falhas.length} OS continuam guardadas no aparelho.`, {
+          id: 'envio-os-offline-pendente',
+          description: r.falhas[0].motivo,
+        })
       }
     } catch {
       if (!silencioso) toast.error('Não foi possível enviar agora. Tente de novo com internet.')
@@ -106,14 +110,16 @@ export default function OfflinePanel() {
   }
 
   const baixar = async () => {
-    if (!user?.id || baixando) return
+    if (!user?.id || !empresaId || baixando) return
     setBaixando(true)
     try {
       // O admin acompanha a equipe, mas baixa as próprias OS; o técnico baixa as dele.
       const alvo = user.id
       const r = await offlineSync.baixarMinhasOrdens(alvo)
       await atualizarResumo()
-      if (r.baixadas === 0) {
+      if (r.falhas > 0) {
+        toast.warning(`${r.baixadas} OS guardada(s). ${r.falhas} não puderam ser baixadas; tente novamente com internet.`)
+      } else if (r.baixadas === 0) {
         toast.info(`Nenhuma OS de ${rotulo} para baixar.`)
       } else {
         toast.success(`${r.baixadas} OS guardada(s) no aparelho. Já pode trabalhar sem sinal.`)
@@ -150,7 +156,7 @@ export default function OfflinePanel() {
           {!online ? (
             <span>
               <strong>Sem internet.</strong> Você pode abrir as OS já guardadas
-              {guardadas > 0 ? ` (${guardadas} de ${rotulo})` : ' — mas nenhuma foi baixada ainda'}.
+              {guardadas > 0 ? ` (${guardadas} nesta empresa)` : ' — mas nenhuma foi baixada nesta empresa'}.
             </span>
           ) : pendentes > 0 ? (
             <span>
@@ -207,7 +213,7 @@ export default function OfflinePanel() {
             size="sm"
             variant="outline"
             onClick={baixar}
-            disabled={baixando}
+            disabled={baixando || !empresaId}
             className="border-slate-700 bg-slate-800 text-slate-200 text-[11px] h-8"
           >
             {baixando ? (

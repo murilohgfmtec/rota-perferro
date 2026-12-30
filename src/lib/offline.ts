@@ -18,6 +18,8 @@
  * sobrescreve escondido.
  */
 
+import type { StockItem } from '@/types/database'
+
 const DBS = 'rota-perferro-offline'
 // ATENÇÃO: a versão do banco é COMPARTILHADA com src/lib/fotosLocais.ts.
 // Se um módulo abrir numa versão menor que a existente, o navegador lança
@@ -34,6 +36,7 @@ export interface OrdemOffline {
   relatorio: Record<string, unknown> | null
   baseUpdated: string
   baixadaEm: string
+  estoque?: StockItem[] | null
 }
 
 export interface ItemFila {
@@ -45,6 +48,26 @@ export interface ItemFila {
   criadoEm: string
   tentativas: number
   ultimoErro?: string
+  revisao?: string
+  statusLocal?: 'in_progress' | 'finished'
+  fotosPreparacao?: File[]
+  fotosExecucao?: Array<{ nome: string; arquivo: File; equipamento?: string }>
+  fotosPreparacaoRemovidas?: string[]
+  fotosExecucaoRemovidas?: string[]
+}
+
+type PerfilOffline = { id: string; empresas?: string[] }
+
+export function pertenceAoTecnico(
+  ordem: Record<string, unknown>,
+  tecnico: PerfilOffline,
+  empresaId?: string,
+): boolean {
+  const empresa = ordem.empresa_id
+  return ordem.technician_id === tecnico.id &&
+    typeof empresa === 'string' && !!empresa &&
+    (!empresaId || empresa === empresaId) &&
+    (!tecnico.empresas?.length || tecnico.empresas.includes(empresa))
 }
 
 function abrirBanco(): Promise<IDBDatabase> {
@@ -98,16 +121,28 @@ export const offlineDB = {
     ordem: Record<string, unknown>,
     relatorio: Record<string, unknown> | null,
     baseUpdated: string,
-  ): Promise<void> {
-    await transacao(LOJA_OS, 'readwrite', (store) =>
-      store.put({
-        id,
-        ordem,
-        relatorio,
-        baseUpdated,
-        baixadaEm: new Date().toISOString(),
-      } satisfies OrdemOffline),
-    )
+    estoque?: StockItem[] | null,
+  ): Promise<boolean> {
+    const db = await abrirBanco()
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([LOJA_OS, LOJA_FILA], 'readwrite')
+      const pendencia = tx.objectStore(LOJA_FILA).get(id + '-relatorio')
+      let gravou = false
+      pendencia.onsuccess = () => {
+        if (pendencia.result) return
+        tx.objectStore(LOJA_OS).put({
+          id,
+          ordem,
+          relatorio,
+          baseUpdated,
+          estoque,
+          baixadaEm: new Date().toISOString(),
+        } satisfies OrdemOffline)
+        gravou = true
+      }
+      tx.oncomplete = () => { db.close(); resolve(gravou) }
+      tx.onabort = () => { db.close(); reject(tx.error) }
+    })
   },
 
   async lerOrdem(id: string): Promise<OrdemOffline | null> {
@@ -116,6 +151,40 @@ export const offlineDB = {
 
   async listarOrdens(): Promise<OrdemOffline[]> {
     return (await transacao<OrdemOffline[]>(LOJA_OS, 'readonly', (s) => s.getAll())) || []
+  },
+
+  async lerOrdemDoTecnico(id: string, tecnico: PerfilOffline, empresaId?: string) {
+    const copia = await this.lerOrdem(id)
+    return copia && pertenceAoTecnico(copia.ordem, tecnico, empresaId) ? copia : null
+  },
+
+  /** Persiste a cópia e a fila juntas antes de confirmar o salvamento local. */
+  async trabalharNaOrdem(
+    copia: OrdemOffline,
+    pendencia: Omit<ItemFila, 'id' | 'criadoEm' | 'tentativas'>,
+  ): Promise<void> {
+    const db = await abrirBanco()
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([LOJA_OS, LOJA_FILA], 'readwrite')
+      const fila = tx.objectStore(LOJA_FILA)
+      const id = pendencia.osId + '-relatorio'
+      const leitura = fila.get(id)
+      leitura.onsuccess = () => {
+        const anterior = leitura.result as ItemFila | undefined
+        tx.objectStore(LOJA_OS).put(copia)
+        fila.put({
+          ...anterior,
+          ...pendencia,
+          statusLocal: pendencia.statusLocal ?? anterior?.statusLocal,
+          id,
+          revisao: crypto.randomUUID(),
+          criadoEm: new Date().toISOString(),
+          tentativas: 0,
+        } satisfies ItemFila)
+      }
+      tx.oncomplete = () => { db.close(); resolve() }
+      tx.onabort = () => { db.close(); reject(tx.error) }
+    })
   },
 
   async removerOrdem(id: string): Promise<void> {
@@ -138,8 +207,20 @@ export const offlineDB = {
     return (await transacao<ItemFila[]>(LOJA_FILA, 'readonly', (s) => s.getAll())) || []
   },
 
-  async removerDaFila(id: string): Promise<void> {
-    await transacao(LOJA_FILA, 'readwrite', (store) => store.delete(id))
+  async removerDaFila(id: string, versao: ItemFila): Promise<boolean> {
+    let removida = false
+    await transacao(LOJA_FILA, 'readwrite', (store) => {
+      const leitura = store.get(id)
+      leitura.addEventListener('success', () => {
+        const atual = leitura.result as ItemFila | undefined
+        if (atual?.criadoEm === versao.criadoEm && atual?.revisao === versao.revisao) {
+          store.delete(id)
+          removida = true
+        }
+      })
+      return leitura
+    })
+    return removida
   },
 
   async marcarErroFila(id: string, erro: string): Promise<void> {

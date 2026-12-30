@@ -189,3 +189,17 @@ Apaguei **nada**, porque a limpeza exige `role='admin'` e eu não tenho a senha 
 - O log do Skip Cloud registrou `Invalid module` na consulta do funil. Os registros continuaram disponíveis no banco.
 - Os callbacks de CRM, clientes e Bling incluem agora as funções necessárias no próprio código do hook. A fonte única fica em `scripts/crm-venda.cjs`. Após editar a fonte, execute `node scripts/embutir-hooks-crm.mjs` e versione os hooks gerados.
 - Execute `node scripts/embutir-hooks-crm.mjs --check` para conferir os blocos e `node --test tests/crm-venda.test.mjs` para validar as regras do fechamento.
+
+## OS baixadas, preparação e PDF sem conexão
+
+- A base do teste foi o commit `6756440`, com o código offline da v0.0.659 servido em produção. O teste usou navegador móvel, técnico padrão e PocketBase descartável.
+- A lista offline abre as cópias da empresa ativa que pertencem ao técnico. A preparação, o relatório e seus anexos são guardados no aparelho, junto com a pendência de envio. A ficha libera o PDF depois da finalização local e o documento indica que a sincronização está pendente.
+- A sincronização confirma o relatório, os anexos e o status no servidor antes de retirar da fila a versão enviada. Relatórios que já estavam duplicados são preservados para revisão.
+- O cenário em `tests/e2e/os-offline.mjs` cobre duas abas, resposta perdida na criação, rascunho com foto de versão anterior e isolamento por empresa e técnico.
+
+## Baixa de estoque no relatório da OS
+
+- A baixa ou devolução de peças da execução é gravada no servidor junto com o relatório. O estoque continua compartilhado entre empresas, com a movimentação limitada ao saldo do técnico atribuído e ao item do catálogo.
+- A migration 0134 permite saldo zero. A migration 0138 guarda em campo interno quais quantidades foram efetivamente baixadas. A edição, o cancelamento pelo app atualizado e a exclusão explícita do relatório só devolvem quantidades com baixa registrada. Registros anteriores sem evidência de baixa exigem conferência para ajuste de saldo.
+- O download guarda uma cópia do estoque do veículo para selecionar peças sem sinal. O saldo atual é conferido no envio. Se não houver quantidade suficiente, o servidor preserva o saldo, a OS e o relatório anteriores, e o aparelho mantém a pendência.
+- A bancada isolada testou o técnico padrão online e offline, o bloqueio da edição direta de estoque, saldo zero, resposta perdida, duas abas e envio após reposição. Os cenários estão em `tests/e2e/os-offline.mjs` e `tests/e2e/estoque-os.mjs`. Nenhuma publicação realizada.
