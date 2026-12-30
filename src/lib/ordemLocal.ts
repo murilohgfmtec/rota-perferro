@@ -22,8 +22,9 @@
  * o técnico baixou antes de sair.
  */
 import { offlineDB } from '@/lib/offline'
+import { empresaAtivaIdSincrono } from '@/lib/empresaAtiva'
 import { fotosLocais } from '@/lib/fotosLocais'
-import type { Equipment, ServiceOrder, ServiceReport } from '@/types/database'
+import type { Equipment, ServiceOrder, ServiceReport, StockItem } from '@/types/database'
 
 export interface OrdemLocal {
   ordem: ServiceOrder
@@ -32,14 +33,21 @@ export interface OrdemLocal {
   /** Fotos do relatório e da preparação, já em `data:` URI, por nome do arquivo. */
   fotos: Record<string, string>
   baixadaEm: string
+  pendente: boolean
+  estoque: StockItem[]
 }
 
 /**
  * Lê a cópia local de uma OS. Devolve `null` quando a OS não foi baixada —
  * e aí a tela precisa dizer isso claramente, e não fingir erro de conexão.
  */
-export async function lerOrdemLocal(osId: string): Promise<OrdemLocal | null> {
-  const copia = await offlineDB.lerOrdem(osId).catch(() => null)
+export async function lerOrdemLocal(
+  osId: string,
+  tecnico: { id: string; empresas?: string[] },
+): Promise<OrdemLocal | null> {
+  const empresaId = empresaAtivaIdSincrono()
+  if (!empresaId) return null
+  const copia = await offlineDB.lerOrdemDoTecnico(osId, tecnico, empresaId).catch(() => null)
   if (!copia) return null
 
   const ordem = copia.ordem as unknown as ServiceOrder
@@ -93,7 +101,25 @@ export async function lerOrdemLocal(osId: string): Promise<OrdemLocal | null> {
     )
   }
 
-  return { ordem, relatorio, equipamentos, fotos, baixadaEm: copia.baixadaEm }
+  const fila = (await offlineDB.listarFila()).find((item) => item.osId === osId)
+  const anexos = [
+    ...(fila?.fotosPreparacao || []).map((arquivo) => ({ nome: arquivo.name, arquivo })),
+    ...(fila?.fotosExecucao || []),
+  ]
+  await Promise.all(anexos.map(async ({ nome, arquivo }) => {
+    const uri = await new Promise<string | null>((resolve) => {
+      const leitor = new FileReader()
+      leitor.onloadend = () => resolve(typeof leitor.result === 'string' ? leitor.result : null)
+      leitor.readAsDataURL(arquivo)
+    })
+    if (uri) fotos[nome] = uri
+  }))
+
+  return {
+    ordem, relatorio, equipamentos, fotos, baixadaEm: copia.baixadaEm, pendente: !!fila,
+    estoque: (copia.estoque || []).filter((item) =>
+      item.technician_id === tecnico.id && item.stock_type === 'technician'),
+  }
 }
 
 /**

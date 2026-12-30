@@ -624,46 +624,269 @@ routerAdd(
     if (!podeVer && ordem.getString('technician_id') === e.auth.id) podeVer = true
     if (!podeVer) return e.forbiddenError('Sem acesso a esta ordem de servico.')
 
-    let rel = null
-    try {
-      const achados = $app.findRecordsByFilter(
-        'service_reports',
-        'service_order_id = {:o}',
-        '',
-        1,
-        0,
-        { o: osId },
-      )
-      rel = achados.length > 0 ? achados[0] : null
-    } catch (_) {
-      rel = null
-    }
-    if (!rel) return e.json(200, { relatorio: null })
-
-    let secoes = null
-    try {
-      const bruto = rel.getString('equipment_sections')
-      secoes = bruto ? JSON.parse(bruto) : null
-    } catch (_) {
-      secoes = null
+    const achados = $app.findRecordsByFilter(
+      'service_reports',
+      'service_order_id = {:o}',
+      '',
+      2,
+      0,
+      { o: osId },
+    )
+    if (achados.length > 1) {
+      return e.json(409, { error: 'Existe mais de um relatório para esta ordem.' })
     }
 
-    return e.json(200, {
-      relatorio: {
-        id: rel.id,
-        service_order_id: rel.getString('service_order_id'),
-        technician_id: rel.getString('technician_id'),
-        started_at: rel.getString('started_at'),
-        completed_at: rel.getString('completed_at'),
-        technical_summary: rel.getString('technical_summary'),
-        customer_name: rel.getString('customer_name'),
-        customer_document: rel.getString('customer_document'),
-        customer_signature: rel.getString('customer_signature'),
-        photos: rel.getStringSlice('photos'),
-        preparation_photos: rel.getStringSlice('preparation_photos'),
-        equipment_sections: secoes,
-      },
-    })
+    return e.json(200, { relatorio: achados.length ? achados[0].publicExport() : null })
   },
   $apis.requireAuth(),
 )
+
+// Relatório e alteração do saldo gravam juntos. O recibo do servidor registra
+// quanto saiu de cada saldo; relatórios antigos não provam que houve uma baixa.
+function gravarRelatorioComEstoque(e) {
+  const app = e.app
+  const auth = e.auth
+  const admin = Boolean(auth && (e.hasSuperuserAuth() || auth.getString('role') === 'admin'))
+  const permissoes = auth ? JSON.parse(auth.getString('permissions') || '{}') || {} : {}
+  const solicitouBaixa = e.requestInfo().query.movimentar_estoque === '1'
+  const clienteLegado = !solicitouBaixa && (admin || permissoes.stock?.edit === true)
+  const campoRecibo = 'stock_movement_receipt'
+
+  function quantidades(relatorio) {
+    if (!relatorio) return new Map()
+    const itens = JSON.parse(relatorio.getString('items_used') || 'null')
+    const secoes = JSON.parse(relatorio.getString('equipment_sections') || 'null')
+    // A lista geral espelha as seções. Relatórios antigos podem usar só seções.
+    const linhas = Array.isArray(itens) && itens.length
+      ? itens
+      : Array.isArray(secoes)
+        ? secoes.flatMap((secao) => (Array.isArray(secao?.items_used) ? secao.items_used : []))
+        : []
+    const totais = new Map()
+    for (const item of linhas) {
+      if (!item?.catalogItemId) continue
+      const quantidade = Number(item.quantity)
+      if (!Number.isFinite(quantidade) || quantidade <= 0) continue
+      totais.set(item.catalogItemId, (totais.get(item.catalogItemId) || 0) + quantidade)
+    }
+    return totais
+  }
+
+  return app.runInTransaction((tx) => {
+    const relatorio = e.record
+    const anterior = relatorio.isNew() ? null : tx.findRecordById('service_reports', relatorio.id)
+    const osId = relatorio.getString('service_order_id')
+    if (anterior) {
+      if (anterior.getString('service_order_id') !== osId) {
+        throw new BadRequestError('O relatório deve permanecer na ordem de serviço de origem.')
+      }
+      // O PATCH do PocketBase já vem mesclado com a versão que leu antes do
+      // hook. Rejeite a versão concorrente para preservar campos omitidos.
+      const original = relatorio.original()
+      const campos = ['updated', 'technician_id', 'items_used', 'equipment_sections', campoRecibo]
+      if (campos.some((campo) => original.getString(campo) !== anterior.getString(campo))) {
+        throw new ApiError(409, 'O relatório mudou durante a gravação. Confira a versão mais recente.')
+      }
+    }
+
+    const antes = quantidades(anterior)
+    const depois = quantidades(relatorio)
+    const pecas = [...new Set([...antes.keys(), ...depois.keys()])].filter(
+      (id) => (antes.get(id) || 0) !== (depois.get(id) || 0),
+    )
+    const estado = anterior ? JSON.parse(anterior.getString(campoRecibo) || 'null') : null
+    const recibos = new Map(
+      (Array.isArray(estado?.itens) ? estado.itens : []).map((item) => [item.catalogo, item]),
+    )
+    const catalogos = new Map()
+    function itemDoCatalogo(id) {
+      if (!catalogos.has(id)) {
+        const achados = tx.findRecordsByFilter('catalog_items', 'id = {:id}', '', 1, 0, { id })
+        catalogos.set(id, achados[0])
+      }
+      return catalogos.get(id)
+    }
+    function movimentaEstoque(item) {
+      return item && ['part', 'product'].includes(item.getString('type'))
+    }
+    // Mão de obra continua no histórico quando a OS muda de técnico, sem
+    // transformar esse vínculo em bloqueio para as primeiras peças do novo dono.
+    const temPecasAnteriores = !estado?.tecnico && [...antes.keys()].some(
+      (id) => movimentaEstoque(itemDoCatalogo(id)),
+    )
+    let tecnicoRecibo = estado?.tecnico || (temPecasAnteriores ? anterior.getString('technician_id') : '')
+
+    if (clienteLegado) {
+      // Esses clientes já ajustam o saldo na tela. Nunca amplie a quantidade
+      // que poderá ser devolvida automaticamente em uma atualização futura.
+      for (const id of pecas) {
+        const recibo = recibos.get(id)
+        const retirada = (antes.get(id) || 0) - (depois.get(id) || 0)
+        if (!recibo || retirada <= 0) continue
+        recibo.quantidade = Math.max(0, recibo.quantidade - retirada)
+        if (!recibo.quantidade) recibos.delete(id)
+      }
+    } else {
+      const os = tx.findRecordById('service_orders', osId)
+      const tecnico = os.getString('technician_id')
+      if (!anterior && tx.findRecordsByFilter(
+        'service_reports', 'service_order_id = {:os}', '', 1, 0, { os: osId },
+      ).length) {
+        throw new ApiError(409, 'Esta OS já possui relatório. Reabra a OS e atualize o relatório existente.')
+      }
+
+      if (pecas.length) {
+        const status = os.getString('status')
+        const empresas = auth?.getStringSlice('empresas') || []
+        if (!admin && (!auth || auth.id !== tecnico || (empresas.length && !empresas.includes(os.getString('empresa_id'))))) {
+          throw new ForbiddenError('Somente o técnico desta OS ou um administrador pode movimentar suas peças.')
+        }
+        if (status === 'canceled' || (status === 'finished' && !admin)) {
+          throw new BadRequestError('A situação desta OS não permite alterar as peças utilizadas.')
+        }
+      }
+
+      for (const id of pecas) {
+        const delta = (depois.get(id) || 0) - (antes.get(id) || 0)
+        const recibo = recibos.get(id)
+        const catalogo = itemDoCatalogo(id)
+        if (delta > 0 && catalogo && !movimentaEstoque(catalogo)) continue
+        if (delta < 0 && !recibo) continue
+
+        if (!tecnico) throw new BadRequestError('Atribua um técnico à OS antes de lançar peças.')
+        if (tecnicoRecibo && tecnicoRecibo !== tecnico) {
+          throw new BadRequestError('A OS trocou de técnico. Confira o estoque antes de alterar as peças.')
+        }
+        if (!relatorio.collection().fields.getByName(campoRecibo)) {
+          throw new BadRequestError('A configuração de estoque da OS precisa ser atualizada antes da gravação.')
+        }
+
+        const nome = catalogo?.getString('name') || 'peça sem vínculo ativo com o catálogo'
+        if (delta > 0 && !catalogo) {
+          throw new BadRequestError('Confira o cadastro da peça antes de lançar o consumo: ' + nome + '.')
+        }
+        const filtro = 'catalog_item_id = {:item} && technician_id = {:tecnico} && stock_type = "technician"'
+        const saldos = tx.findRecordsByFilter(
+          'stock_items',
+          recibo ? filtro + ' && id = {:saldo}' : filtro,
+          '',
+          2,
+          0,
+          recibo ? { item: id, tecnico, saldo: recibo.saldo } : { item: id, tecnico },
+        )
+        if (saldos.length > 1) {
+          throw new BadRequestError('Há mais de um saldo do técnico para: ' + nome + '.')
+        }
+        const saldo = saldos[0]
+        const baixa = delta > 0 ? delta : -Math.min(-delta, recibo.quantidade)
+        if (!saldo || saldo.getFloat('quantity') < baixa) {
+          throw new BadRequestError('Não há saldo disponível para movimentar: ' + nome + '.')
+        }
+
+        saldo.set('quantity', saldo.getFloat('quantity') - baixa)
+        tx.save(saldo)
+        tecnicoRecibo = tecnico
+        const quantidade = (recibo?.quantidade || 0) + baixa
+        if (quantidade > 0) recibos.set(id, { catalogo: id, saldo: saldo.id, quantidade })
+        else recibos.delete(id)
+      }
+      if (tecnico) relatorio.set('technician_id', tecnico)
+    }
+
+    // Em PATCH, o cliente nunca substitui o recibo, mesmo enviando seu nome.
+    relatorio.set(campoRecibo, { tecnico: tecnicoRecibo || '', itens: [...recibos.values()] })
+    e.app = tx
+    try {
+      return e.next()
+    } finally {
+      e.app = app
+    }
+  })
+}
+
+onRecordCreateRequest(gravarRelatorioComEstoque, 'service_reports')
+onRecordUpdateRequest(gravarRelatorioComEstoque, 'service_reports')
+
+// Cancelar mantém o histórico da OS. Excluir remove o relatório. Nos dois
+// casos, só volta para o saldo a quantidade comprovada no recibo do servidor.
+function estornarReciboDeEstoque(e) {
+  const ehCancelamento = e.record.collection().name === 'service_orders'
+  let estornarNoServidor = e.requestInfo().query.movimentar_estoque === '1'
+  if (ehCancelamento) {
+    if (e.record.getString('status') !== 'canceled') return e.next()
+    if (!estornarNoServidor) {
+      const auth = e.auth
+      const permissoes = auth ? JSON.parse(auth.getString('permissions') || '{}') || {} : {}
+      const clientePodeEstornar = auth && (
+        e.hasSuperuserAuth() || auth.getString('role') === 'admin' || permissoes.stock?.edit === true
+      )
+      estornarNoServidor = Boolean(auth && !clientePodeEstornar)
+    }
+  } else if (!estornarNoServidor) {
+    return e.next()
+  }
+
+  const app = e.app
+  return app.runInTransaction((tx) => {
+    const campo = 'stock_movement_receipt'
+    let relatorios
+    if (ehCancelamento) {
+      const atual = tx.findRecordById('service_orders', e.record.id)
+      // O PATCH pode carregar data, hora e técnico. Rejeita versão concorrente
+      // sem substituir esses campos por uma nova gravação parcial de status.
+      if (atual.getString('updated') !== e.record.original().getString('updated')) {
+        throw new ApiError(409, 'A ordem mudou durante o cancelamento. Confira a versão mais recente.')
+      }
+      relatorios = atual.getString('status') === 'canceled'
+        ? []
+        : tx.findRecordsByFilter('service_reports', 'service_order_id = {:os}', '', 0, 0, { os: atual.id })
+    } else {
+      relatorios = [tx.findRecordById('service_reports', e.record.id)]
+    }
+
+    for (const relatorio of relatorios) {
+      const recibo = JSON.parse(relatorio.getString(campo) || 'null')
+      if (!Array.isArray(recibo?.itens) || !recibo.itens.length) continue
+
+      // Um cliente autorizado antigo pode devolver o estoque pela tela. O
+      // backend invalida o recibo no cancelamento para impedir novo crédito.
+      if (estornarNoServidor) {
+        for (const item of recibo.itens) {
+          if (!recibo.tecnico || !item.saldo || !item.catalogo ||
+              !Number.isFinite(item.quantidade) || item.quantidade <= 0) {
+            throw new BadRequestError('Confira o recibo de estoque da OS antes de estornar as peças.')
+          }
+          const saldos = tx.findRecordsByFilter(
+            'stock_items',
+            'id = {:saldo} && catalog_item_id = {:item} && technician_id = {:tecnico} && stock_type = "technician"',
+            '',
+            1,
+            0,
+            { saldo: item.saldo, item: item.catalogo, tecnico: recibo.tecnico },
+          )
+          const saldo = saldos[0]
+          if (!saldo) {
+            throw new BadRequestError('O saldo original da peça mudou. Confira o estoque antes de estornar a OS.')
+          }
+          saldo.set('quantity', saldo.getFloat('quantity') + item.quantidade)
+          tx.save(saldo)
+        }
+      }
+
+      if (ehCancelamento) {
+        relatorio.set(campo, { tecnico: recibo.tecnico, itens: [] })
+        tx.save(relatorio)
+      }
+    }
+
+    e.app = tx
+    try {
+      return e.next()
+    } finally {
+      e.app = app
+    }
+  })
+}
+
+onRecordUpdateRequest(estornarReciboDeEstoque, 'service_orders')
+onRecordDeleteRequest(estornarReciboDeEstoque, 'service_reports')

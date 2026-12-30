@@ -286,6 +286,7 @@ export const serviceOrdersService = {
     const o = await pb.collection('service_orders').update<ServiceOrder>(id, data, {
       expand: EXPAND_FIELDS,
       signal,
+      ...(data.status === 'canceled' ? { query: { movimentar_estoque: '1' } } : {}),
     })
     return comTecnicoResolvido(o, mapa)
   },

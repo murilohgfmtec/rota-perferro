@@ -1,13 +1,21 @@
 import pb from '@/lib/pocketbase/client'
-import { offlineDB } from '@/lib/offline'
+import { offlineDB, pertenceAoTecnico, type ItemFila } from '@/lib/offline'
 import { empresaAtivaIdSincrono } from '@/lib/empresaAtiva'
 import { serviceOrdersService } from '@/services/serviceOrders'
 import { serviceReportsService } from '@/services/serviceReports'
+import { stockService } from '@/services/stock'
 import { equipmentsService } from '@/services/equipments'
 import { questionnaireService } from '@/services/questionnaire'
 import { fotosLocais } from '@/lib/fotosLocais'
 import { buildPreparationTemplate, initPreparationChecklist } from '@/lib/preparation'
-import type { ChecklistItem, Equipment, ServiceReport } from '@/types/database'
+import { comPrazo, PRAZO_GRAVACAO, respostaIncerta } from '@/lib/prazoRequisicao'
+import type {
+  ChecklistItem,
+  Equipment,
+  EquipmentReportSection,
+  ServiceReport,
+  StockItem,
+} from '@/types/database'
 
 /**
  * Sincronização entre o aparelho e o servidor para o trabalho em campo.
@@ -47,46 +55,351 @@ const DEFAULT_CHECKLIST: ChecklistItem[] = [
   { question: 'Teste de sensores, bombas, inversor, swing e motor', type: 'check', isOk: true },
 ]
 
+type TecnicoOffline = { id: string; empresas?: string[] }
+type FotoPendente = { prefixo: string; arquivo: File; equipamento?: string }
+
+let envio: Promise<ResultadoEnvio> | null = null
+
+async function consultarRelatorio(osId: string): Promise<ServiceReport | null> {
+  const resposta = await comPrazo((signal) =>
+    pb.send<{ relatorio: ServiceReport | null }>('/backend/v1/os/relatorio', {
+      method: 'GET',
+      query: { os: osId },
+      signal,
+    }),
+  )
+  if (resposta?.relatorio === null) return null
+  if (resposta?.relatorio?.id && resposta.relatorio.service_order_id === osId)
+    return resposta.relatorio
+  throw new Error('O servidor não confirmou a existência do relatório desta OS.')
+}
+
+function secaoArray(valor: unknown): EquipmentReportSection[] {
+  return Array.isArray(valor) ? valor : []
+}
+
+function semRepeticao(nomes: string[]): string[] {
+  return [...new Set(nomes)]
+}
+
+function nomeLocal(nome: string): boolean {
+  return /^(localexec|localprep)-[a-f0-9-]+\./i.test(nome)
+}
+
+async function prefixoFoto(nome: string, arquivoLegado?: File): Promise<string> {
+  // As fotos novas têm um UUID no nome. Para as antigas, o nome (foto-1.jpg)
+  // podia se repetir, então inclui os bytes na chave.
+  const chave =
+    nomeLocal(nome) || !arquivoLegado
+      ? new TextEncoder().encode(nome)
+      : await new Blob([nome, '\0', arquivoLegado]).arrayBuffer()
+  const digest = await crypto.subtle.digest('SHA-256', chave)
+  const hash = [...new Uint8Array(digest).subarray(0, 12)]
+    .map((n) => n.toString(16).padStart(2, '0'))
+    .join('')
+  return 'offline_' + hash
+}
+
+async function prepararFoto(
+  arquivo: File,
+  nome: string,
+  equipamento?: string,
+): Promise<FotoPendente> {
+  // O PocketBase acrescenta um sufixo aleatório ao nome enviado.
+  const prefixo = await prefixoFoto(nome, arquivo)
+  const extensao = /\.[a-z0-9]{2,5}$/i.exec(arquivo.name)?.[0] || '.jpg'
+  return {
+    prefixo,
+    arquivo: new File([arquivo], prefixo + extensao, { type: arquivo.type }),
+    equipamento,
+  }
+}
+
+function nomeDeUpload(prefixo: string, nome: string): boolean {
+  return nome.startsWith(prefixo + '_') || nome.startsWith(prefixo + '.')
+}
+
+function fotoNoServidor(foto: FotoPendente, nomes: string[] = []): string | undefined {
+  return nomes.find((nome) => nomeDeUpload(foto.prefixo, nome))
+}
+
+async function nomesParaRemover(removidas: string[], fotos: string[] = []): Promise<string[]> {
+  const resultado: string[] = []
+  for (const nome of removidas) {
+    if (nomeLocal(nome)) {
+      const prefixo = await prefixoFoto(nome)
+      resultado.push(...fotos.filter((arquivo) => nomeDeUpload(prefixo, arquivo)))
+    } else {
+      resultado.push(nome)
+    }
+  }
+  return semRepeticao(resultado)
+}
+
+function comparar(valor: unknown, esperado: unknown): boolean {
+  if (valor === esperado) return true
+  if (Array.isArray(esperado)) {
+    return (
+      Array.isArray(valor) &&
+      valor.length === esperado.length &&
+      esperado.every((v, i) => comparar(valor[i], v))
+    )
+  }
+  if (!esperado || typeof esperado !== 'object' || !valor || typeof valor !== 'object') return false
+  return Object.entries(esperado).every(
+    ([chave, v]) => v === undefined || comparar((valor as Record<string, unknown>)[chave], v),
+  )
+}
+
+function dataRelatorio(valor: unknown): number {
+  const texto = String(valor).trim()
+  // O formulário grava o ISO de UTC sem o sufixo Z em algumas versões.
+  // A comparação deve funcionar também quando o campo do servidor retorna com Z.
+  const utcSemFuso = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/
+  return Date.parse(utcSemFuso.test(texto) ? texto.replace(' ', 'T') + 'Z' : texto)
+}
+
+function relatorioConfere(relatorio: ServiceReport, esperado: Partial<ServiceReport>): boolean {
+  return Object.entries(esperado).every(([chave, valor]) => {
+    if (valor === undefined) return true
+    const real = relatorio[chave as keyof ServiceReport]
+    if (real === valor) return true
+    if (chave === 'started_at' || chave === 'completed_at') {
+      if (!valor) return !real
+      return dataRelatorio(real) === dataRelatorio(valor)
+    }
+    return comparar(real, valor)
+  })
+}
+
+async function confirmarGravacao<T>(
+  gravar: () => Promise<unknown>,
+  consultar: () => Promise<T>,
+  confere: (registro: T) => boolean,
+): Promise<T> {
+  let falha: unknown
+  try {
+    await gravar()
+  } catch (erro) {
+    if (!respostaIncerta(erro)) throw erro
+    falha = erro
+  }
+  const registro = await consultar()
+  if (confere(registro)) return registro
+  throw falha || new Error('O servidor não confirmou a gravação. O trabalho continua no aparelho.')
+}
+
+function mesmaVersao(atual: ItemFila, anterior: ItemFila): boolean {
+  return (
+    atual.id === anterior.id &&
+    atual.criadoEm === anterior.criadoEm &&
+    atual.revisao === anterior.revisao
+  )
+}
+
+async function enviarFila(baixar: (id: string) => Promise<void>): Promise<ResultadoEnvio> {
+  const resultado: ResultadoEnvio = { enviados: 0, conflitos: [], falhas: [] }
+  const tecnico = pb.authStore.record as TecnicoOffline | null
+  if (!tecnico?.id || !pb.authStore.isValid) return resultado
+
+  for (const item of await offlineDB.listarFila()) {
+    const osId = item.osId
+    const copia = await offlineDB.lerOrdemDoTecnico(osId, tecnico)
+    // Um aparelho compartilhado pode ter uma fila de outra pessoa.
+    if (!copia) continue
+    const pertence = () => pb.authStore.isValid && pb.authStore.record?.id === tecnico.id
+    const versaoAtual = async () => (await offlineDB.listarFila()).some((i) => mesmaVersao(i, item))
+    const lerOS = () => comPrazo((signal) => serviceOrdersService.getById(osId, signal))
+    const lerRelatorio = () => consultarRelatorio(osId)
+    try {
+      if (!pertence()) break
+      if (!(await versaoAtual())) continue
+      const atual = await lerOS()
+      if (atual.technician_id !== tecnico.id || atual.empresa_id !== copia.ordem.empresa_id) {
+        resultado.conflitos.push({
+          osId,
+          motivo: 'A OS mudou de empresa ou de técnico. O trabalho continua no aparelho.',
+        })
+        continue
+      }
+
+      const { _finalizar, _fotosPorEquip, equipment_sections, ...campos } = item.payload
+      const dados = {
+        ...campos,
+        service_order_id: osId,
+        technician_id: tecnico.id,
+      } as Partial<ServiceReport>
+      const status = item.statusLocal || (_finalizar ? 'finished' : undefined)
+      const conflito = Boolean(item.baseUpdated && atual.updated !== item.baseUpdated)
+      if (conflito && atual.status !== status) {
+        resultado.conflitos.push({
+          osId,
+          motivo: 'A OS foi alterada no servidor. O trabalho continua no aparelho.',
+        })
+        continue
+      }
+
+      let relatorio = await lerRelatorio()
+      const removidas = await nomesParaRemover(item.fotosExecucaoRemovidas || [], relatorio?.photos)
+      const preparacaoRemovidas = await nomesParaRemover(
+        item.fotosPreparacaoRemovidas || [],
+        relatorio?.preparation_photos,
+      )
+      const secoes = secaoArray(equipment_sections)
+      const porEquip = _fotosPorEquip as Record<string, number> | undefined
+      const usaFotosLegadas = item.fotosExecucao === undefined
+      const fotosLegadas = usaFotosLegadas ? await fotosLocais.novasDaOrdem(osId) : []
+      const equipamentosLegados = secoes.flatMap((secao) =>
+        Array<string>(porEquip?.[secao.equipment_id] || 0).fill(secao.equipment_id),
+      )
+      const fotosExecucao =
+        item.fotosExecucao ||
+        fotosLegadas.map((arquivo, i) => ({
+          arquivo,
+          nome: arquivo.name,
+          equipamento: secoes.length === 1 ? secoes[0].equipment_id : equipamentosLegados[i],
+        }))
+      const novas = await Promise.all(
+        fotosExecucao.map((foto) => prepararFoto(foto.arquivo, foto.nome, foto.equipamento)),
+      )
+      const novasPreparacao = await Promise.all(
+        (item.fotosPreparacao || []).map((arquivo) => prepararFoto(arquivo, arquivo.name)),
+      )
+      const fotosLocaisNaSecao = new Set(fotosExecucao.map((foto) => foto.nome))
+
+      function secoesComFotos(relatorio: ServiceReport | null) {
+        return secoes.map((secao) => ({
+          ...secao,
+          photos: semRepeticao([
+            ...(secao.photos || []).filter(
+              (nome) => !removidas.includes(nome) && !fotosLocaisNaSecao.has(nome),
+            ),
+            ...novas
+              .filter((foto) => foto.equipamento === secao.equipment_id)
+              .flatMap((foto) => fotoNoServidor(foto, relatorio?.photos) || []),
+          ]),
+        }))
+      }
+      function contemAnexos(relatorio: ServiceReport) {
+        return (
+          novas.every((foto) => fotoNoServidor(foto, relatorio.photos)) &&
+          novasPreparacao.every((foto) => fotoNoServidor(foto, relatorio.preparation_photos)) &&
+          removidas.every((nome) => !relatorio.photos?.includes(nome)) &&
+          preparacaoRemovidas.every((nome) => !relatorio.preparation_photos?.includes(nome))
+        )
+      }
+
+      const camposComSecoes = {
+        ...dados,
+        ...(equipment_sections !== undefined
+          ? { equipment_sections: secoesComFotos(relatorio) }
+          : {}),
+      }
+      const relatorioConfirmado =
+        relatorio && relatorioConfere(relatorio, camposComSecoes) && contemAnexos(relatorio)
+
+      if (!relatorioConfirmado) {
+        if (conflito || atual.status === 'finished' || atual.status === 'canceled') {
+          resultado.conflitos.push({
+            osId,
+            motivo:
+              'O servidor não confirmou este relatório e a OS já mudou de estado. O trabalho continua no aparelho.',
+          })
+          continue
+        }
+        if (!pertence() || !(await versaoAtual())) continue
+        const anterior = relatorio
+        relatorio = await confirmarGravacao(
+          () =>
+            comPrazo((signal) => {
+              const opcoes = {
+                signal,
+                movimentarEstoque: true,
+                newPhotos: novas
+                  .filter((foto) => !fotoNoServidor(foto, anterior?.photos))
+                  .map((foto) => foto.arquivo),
+                newPreparationPhotos: novasPreparacao
+                  .filter((foto) => !fotoNoServidor(foto, anterior?.preparation_photos))
+                  .map((foto) => foto.arquivo),
+                deletedPhotos: removidas.filter((nome) => anterior?.photos?.includes(nome)),
+                deletedPreparationPhotos: preparacaoRemovidas.filter((nome) =>
+                  anterior?.preparation_photos?.includes(nome),
+                ),
+              }
+              return anterior
+                ? serviceReportsService.update(anterior.id, camposComSecoes, opcoes)
+                : serviceReportsService.create({ ...camposComSecoes, id: osId }, opcoes)
+            }, PRAZO_GRAVACAO),
+          lerRelatorio,
+          (registro) =>
+            Boolean(
+              registro && relatorioConfere(registro, camposComSecoes) && contemAnexos(registro),
+            ),
+        )
+      }
+
+      if (!relatorio) throw new Error('O servidor não confirmou a gravação do relatório.')
+      if (equipment_sections !== undefined) {
+        const vinculos = { equipment_sections: secoesComFotos(relatorio) }
+        if (!relatorioConfere(relatorio, vinculos)) {
+          if (!pertence() || !(await versaoAtual())) continue
+          const idRelatorio = relatorio.id
+          await confirmarGravacao(
+            () =>
+              comPrazo(
+                (signal) => serviceReportsService.update(idRelatorio, vinculos, { signal }),
+                PRAZO_GRAVACAO,
+              ),
+            lerRelatorio,
+            (registro) =>
+              Boolean(registro && relatorioConfere(registro, vinculos) && contemAnexos(registro)),
+          )
+        }
+      }
+      if (status && atual.status !== status) {
+        if (!pertence() || !(await versaoAtual())) continue
+        await confirmarGravacao(
+          () =>
+            comPrazo(
+              (signal) => serviceOrdersService.update(osId, { status }, signal),
+              PRAZO_GRAVACAO,
+            ),
+          lerOS,
+          (ordem) =>
+            ordem.status === status &&
+            ordem.technician_id === tecnico.id &&
+            ordem.empresa_id === atual.empresa_id,
+        )
+      }
+
+      if (await offlineDB.removerDaFila(item.id, item)) {
+        resultado.enviados += 1
+        await fotosLocais.limparNovas(osId).catch(() => {})
+        if (pertence()) await baixar(osId).catch(() => {})
+      }
+    } catch (erro) {
+      const motivo = erro instanceof Error ? erro.message : 'Não foi possível enviar o relatório.'
+      resultado.falhas.push({ osId, motivo })
+    }
+  }
+  return resultado
+}
+
 export const offlineSync = {
   /**
    * Baixa a OS e monta a cópia local COMPLETA para uso sem sinal:
    * OS + relatório + questionário resolvido de cada equipamento + preparação.
    */
-  async baixarOrdem(ordemId: string): Promise<void> {
-    const ordem = await serviceOrdersService.getById(ordemId)
-    /**
-     * RELATÓRIO — lido pela ROTA, não pela coleção (18/12/2026).
-     *
-     * DEFEITO MEDIDO: o técnico recebia 403 ao ler a coleção de relatórios, mesmo
-     * na OS em que é o responsável. O download então gravava a cópia SEM o `id`
-     * e SEM as fotos — e o PDF offline saía sem imagem, que é a prova do serviço.
-     *
-     * A rota `/backend/v1/os/relatorio` faz a mesma checagem de permissão do lado
-     * do servidor (admin, quem tem service_orders.view, ou o técnico da OS) e
-     * devolve o registro completo, com `photos` e `equipment_sections`.
-     *
-     * Mantenho a coleção como PRIMEIRA tentativa: para admin e vendedor ela
-     * funciona e é o caminho normal. A rota só assume quando a coleção recusa.
-     */
-    let relatorio = await serviceReportsService.getByServiceOrder(ordemId).catch(() => null)
-    if (!relatorio) {
-      try {
-        const baseUrl = import.meta.env.VITE_POCKETBASE_URL || ''
-        const resp = await fetch(
-          `${baseUrl}/backend/v1/os/relatorio?os=${encodeURIComponent(ordemId)}`,
-          {
-            headers: { Authorization: pb.authStore.token },
-          },
-        )
-        if (resp.ok) {
-          const corpo = (await resp.json()) as { relatorio?: Record<string, unknown> | null }
-          if (corpo?.relatorio) {
-            relatorio = corpo.relatorio as unknown as typeof relatorio
-          }
-        }
-      } catch {
-        /* sem a rota: segue com o que a coleção devolveu (pode ser nulo) */
-      }
+  async baixarOrdem(ordemId: string, estoqueBaixado?: StockItem[] | null): Promise<void> {
+    if ((await offlineDB.listarFila()).some((item) => item.osId === ordemId)) return
+    const ordem = await comPrazo((signal) => serviceOrdersService.getById(ordemId, signal))
+    const relatorio = await consultarRelatorio(ordemId)
+    let estoque = estoqueBaixado
+    if (estoque === undefined && pb.authStore.record?.id === ordem.technician_id) {
+      estoque = await comPrazo(
+        (signal) => stockService.getByTechnician(ordem.technician_id, undefined, signal),
+        10_000,
+      ).catch(() => null)
     }
 
     // Equipamentos da OS (o expand pode vir vazio em OS antiga)
@@ -163,13 +476,12 @@ export const offlineSync = {
 
     // Preparação: usa a salva no relatório ou resolve o template para já vir pronto
     let preparacao: ChecklistItem[] = []
-    let prepTemplate = null
+    const tpl = await questionnaireService.resolvePreparation(ordem.service_type)
+    const prepTemplate = buildPreparationTemplate(tpl, ordem.service_type)
     if (relatorio && Array.isArray((relatorio as any).checklist_preparation)) {
       preparacao = (relatorio as any).checklist_preparation
     }
     if (preparacao.length === 0) {
-      const tpl = await questionnaireService.resolvePreparation(ordem.service_type)
-      prepTemplate = buildPreparationTemplate(tpl, ordem.service_type)
       preparacao = initPreparationChecklist(prepTemplate)
     }
 
@@ -178,14 +490,18 @@ export const offlineSync = {
       service_order_id: ordem.id,
       equipment_sections: secoes,
       checklist_preparation: preparacao,
+      _preparation_template: prepTemplate,
     }
 
-    await offlineDB.salvarOrdem(
+    const copiada = await offlineDB.salvarOrdem(
       ordem.id,
       ordem as unknown as Record<string, unknown>,
       relatorioLocal as unknown as Record<string, unknown>,
       ordem.updated || '',
+      estoque,
     )
+
+    if (copiada === false) return
 
     // Fotos: baixa agora, com rede, para o PDF sair completo no cliente.
     // Sem isto o relatório impresso offline fica sem imagem, e a foto é prova
@@ -221,6 +537,10 @@ export const offlineSync = {
     let falhas = 0
 
     const ordens = await serviceOrdersService.getByTechnician(technicianId)
+    const estoque = await comPrazo(
+      (signal) => stockService.getByTechnician(technicianId, undefined, signal),
+      10_000,
+    ).catch(() => null)
 
     // Em série de propósito: poucas OS e um erro numa não derruba as outras.
     //
@@ -237,7 +557,7 @@ export const offlineSync = {
         if (!Number.isFinite(quando) || quando < limiteFinalizadas) continue
       }
       try {
-        await this.baixarOrdem(ordem.id)
+        await this.baixarOrdem(ordem.id, estoque)
         baixadas += 1
       } catch {
         falhas += 1
@@ -253,124 +573,16 @@ export const offlineSync = {
    * Antes de cada envio confere se o servidor mudou a OS depois da cópia:
    * se mudou, NÃO sobrescreve — devolve como conflito para a pessoa decidir.
    */
-  async enviarPendentes(): Promise<ResultadoEnvio> {
-    const fila = await offlineDB.listarFila()
-    const resultado: ResultadoEnvio = { enviados: 0, conflitos: [], falhas: [] }
-
-    for (const item of fila) {
-      try {
-        const atual = await serviceOrdersService.getById(item.osId)
-
-        if (item.baseUpdated && atual.updated && atual.updated !== item.baseUpdated) {
-          resultado.conflitos.push({
-            osId: item.osId,
-            motivo:
-              'Esta OS foi alterada no servidor depois que você baixou. Suas anotações continuam no aparelho — escolha o que vale antes de enviar.',
-          })
-          await offlineDB.marcarErroFila(item.id, 'conflito: OS alterada no servidor')
-          continue
-        }
-
-        // `_finalizar` é um sinal nosso, não um campo do banco: sai do payload.
-        const { _finalizar, _fotosPorEquip, ...dadosRelatorio } = item.payload as Record<
-          string,
-          unknown
-        >
-
-        // FOTOS tiradas offline: saem do aparelho agora que há rede.
-        // Vão pelo multipart do relatório, que é o único caminho que o
-        // PocketBase aceita para arquivo.
-        const fotosNovas = await fotosLocais.novasDaOrdem(item.osId).catch(() => [])
-
-        const relatorioExistente = await serviceReportsService.getByServiceOrder(item.osId)
-        if (relatorioExistente) {
-          await serviceReportsService.update(
-            relatorioExistente.id,
-            dadosRelatorio as never,
-            fotosNovas.length > 0 ? { newPhotos: fotosNovas } : undefined,
-          )
-        } else {
-          await serviceReportsService.create(
-            dadosRelatorio as never,
-            fotosNovas.length > 0 ? { newPhotos: fotosNovas } : undefined,
-          )
-        }
-
-        // Confirmadas no servidor: apaga a cópia local das fotos.
-        if (fotosNovas.length > 0) {
-          await fotosLocais.limparNovas(item.osId).catch(() => {})
-
-          // As fotos chegaram, mas o PocketBase gerou nomes novos para elas e o
-          // vínculo com o equipamento (equipment_sections[].photos) aponta para
-          // nomes antigos. Sem este passo a foto aparece só no bloco geral do
-          // PDF, e não na seção do aparelho a que pertence.
-          try {
-            const atualizado = await serviceReportsService.getByServiceOrder(item.osId)
-            if (atualizado && Array.isArray(atualizado.photos)) {
-              const existentes = new Set<string>()
-              for (const sec of (atualizado as any).equipment_sections || []) {
-                for (const p of sec.photos || []) existentes.add(p)
-              }
-              const semDono = (atualizado.photos as string[]).filter((p) => !existentes.has(p))
-
-              if (semDono.length > 0) {
-                const equipsDoRelatorio = (dadosRelatorio as any).equipment_sections || []
-                const secoes = equipsDoRelatorio.map((sec: any) => ({
-                  ...sec,
-                  photos: Array.from(
-                    new Set([
-                      ...(sec.photos || []),
-                      ...(equipsDoRelatorio.length === 1 ? semDono : []),
-                    ]),
-                  ),
-                }))
-                // OS com um único equipamento: a foto é claramente dele.
-                // Com vários, o técnico escolheu o aparelho ao tirar a foto, e
-                // essa informação está no payload original (`_fotosPorEquip`).
-                const porEquip = _fotosPorEquip as Record<string, number> | undefined
-                if (porEquip && equipsDoRelatorio.length > 1) {
-                  let cursor = 0
-                  for (const sec of secoes) {
-                    const qtd = porEquip[sec.equipment_id] || 0
-                    if (qtd > 0) {
-                      sec.photos = Array.from(
-                        new Set([...(sec.photos || []), ...semDono.slice(cursor, cursor + qtd)]),
-                      )
-                      cursor += qtd
-                    }
-                  }
-                }
-                await serviceReportsService.update(atualizado.id, {
-                  equipment_sections: secoes,
-                } as never)
-              }
-            }
-          } catch {
-            /* o vínculo é melhor-esforço: a foto já está salva no relatório */
-          }
-        }
-
-        // Finalizou offline: marca a OS como concluída depois de gravar o relatório.
-        if (_finalizar) {
-          await serviceOrdersService.update(item.osId, { status: 'finished' } as never)
-        }
-
-        // Atualiza a cópia local com o estado novo do servidor
-        try {
-          await this.baixarOrdem(item.osId)
-        } catch {
-          /* sem rede de novo: a fila já foi limpa, a cópia fica como está */
-        }
-        await offlineDB.removerDaFila(item.id)
-        resultado.enviados += 1
-      } catch (err) {
-        const motivo = err instanceof Error ? err.message : 'falha ao enviar'
-        resultado.falhas.push({ osId: item.osId, motivo })
-        await offlineDB.marcarErroFila(item.id, motivo)
-      }
-    }
-
-    return resultado
+  enviarPendentes(): Promise<ResultadoEnvio> {
+    if (envio) return envio
+    const enviar = () => enviarFila((osId) => this.baixarOrdem(osId))
+    const locks = navigator.locks
+    envio = (locks ? locks.request('rota-perferro-envio-offline', enviar) : enviar()).finally(
+      () => {
+        envio = null
+      },
+    )
+    return envio
   },
 
   /**
@@ -388,15 +600,24 @@ export const offlineSync = {
    * A cópia local guarda a OS inteira, então o `empresa_id` está disponível sem
    * ir à rede — que é justamente o ponto: este número é lido SEM sinal.
    */
-  async resumo(empresaId?: string): Promise<{
+  async resumo(
+    empresaId?: string,
+    tecnico?: TecnicoOffline,
+  ): Promise<{
     guardadas: number
     pendentes: number
     deOutrasEmpresas: number
   }> {
-    const ordens = await offlineDB.listarOrdens()
-    const pendentes = await offlineDB.contarPendentes()
-
+    const ordens = (await offlineDB.listarOrdens()).filter(
+      (item) => !tecnico || pertenceAoTecnico(item.ordem, tecnico),
+    )
     const id = empresaId !== undefined ? empresaId : empresaAtivaIdSincrono()
+    const visiveis = new Set(
+      ordens.filter((item) => !id || item.ordem.empresa_id === id).map((item) => item.id),
+    )
+    const pendentes = (await offlineDB.listarFila()).filter(
+      (item) => !tecnico || visiveis.has(item.osId),
+    ).length
 
     // Sem empresa conhecida, conta tudo: esconder o que está no aparelho faria
     // o técnico sair para a rua achando que baixou nada.

@@ -27,7 +27,6 @@ import { equipmentsService } from '@/services/equipments'
 import { getServiceTypeLabel, getServiceStatusLabel, equipmentKindNoun } from '@/lib/labels'
 import { validateImageFile, compressImage, type ProcessedImage } from '@/lib/imageCompressor'
 import { PreparationChecklistModal } from '@/components/PreparationChecklistModal'
-import { applyStockDeltas } from '@/lib/stockMovements'
 import {
   buildPreparationTemplate,
   initPreparationChecklist,
@@ -37,6 +36,8 @@ import {
 } from '@/lib/preparation'
 import { EquipmentExecutionCard } from '@/components/EquipmentExecutionCard'
 import { offlineDB } from '@/lib/offline'
+import { empresaAtivaIdSincrono } from '@/lib/empresaAtiva'
+import { lerOrdemLocal } from '@/lib/ordemLocal'
 import { offlineSync } from '@/lib/offlineSync'
 import { fotosLocais } from '@/lib/fotosLocais'
 import { ehFalhaDeRede } from '@/lib/rede'
@@ -118,6 +119,7 @@ export default function ExecuteService() {
   const [erroCarregamento, setErroCarregamento] = useState('')
   // true quando os dados vieram da cópia guardada no aparelho (sem internet)
   const [modoOffline, setModoOffline] = useState(false)
+  const [fotosGuardadas, setFotosGuardadas] = useState<Record<string, string>>({})
   const [submitting, setSubmitting] = useState(false)
   const [avisoGravacao, setAvisoGravacao] = useState('')
   const gravacaoEmCurso = useRef(false)
@@ -177,6 +179,7 @@ export default function ExecuteService() {
       checklists: Record<string, ChecklistItem[]>,
       nomesTpl: Record<string, string>,
       prepTpl: QuestionnaireTemplate | null,
+      estoque: StockItem[] | null,
     ) {
       try {
         if (!navigator.onLine) return
@@ -222,6 +225,7 @@ export default function ExecuteService() {
           ord as unknown as Record<string, unknown>,
           relatorioLocal as unknown as Record<string, unknown>,
           ord.updated || '',
+          estoque,
         )
       } catch {
         /* guardar cópia é conveniência: falhar aqui não pode quebrar a tela */
@@ -233,7 +237,18 @@ export default function ExecuteService() {
       try {
         setLoading(true)
         setErroCarregamento('')
+        if (!navigator.onLine) {
+          if (!(await abrirDaCopiaLocal())) {
+            setErroCarregamento('Esta OS não está guardada no aparelho.')
+          }
+          return
+        }
         const ord = await serviceOrdersService.getById(id)
+        if ((await offlineDB.listarFila().catch(() => [])).some((item) => item.osId === id) &&
+          await abrirDaCopiaLocal()) {
+          void offlineSync.enviarPendentes().catch(() => {})
+          return
+        }
         setOrder(ord)
 
         // Resolve equipments
@@ -359,10 +374,11 @@ export default function ExecuteService() {
 
         // Fetch technician's current inventory
         const techIdToQuery = ord.technician_id || user?.id
-        if (techIdToQuery) {
-          const items = await stockService.getByTechnician(techIdToQuery)
-          setTechStock(items)
-        }
+        const estoque = techIdToQuery
+          ? await comPrazo((signal) => stockService.getByTechnician(techIdToQuery, undefined, signal), 10_000)
+              .catch(() => null)
+          : null
+        setTechStock(estoque || [])
 
         /**
          * SERVIÇOS DO CATÁLOGO (mão de obra) — 02/12/2026.
@@ -394,6 +410,7 @@ export default function ExecuteService() {
           initialEqChecklists,
           initialEqTplNames,
           effectivePrepTpl,
+          user?.id === ord.technician_id ? estoque : null,
         )
       } catch (err) {
         // SEM INTERNET NÃO É ERRO: tenta abrir pela cópia guardada no aparelho.
@@ -411,19 +428,20 @@ export default function ExecuteService() {
 
     /** Abre a OS a partir da cópia local. Devolve false se não houver cópia. */
     async function abrirDaCopiaLocal(): Promise<boolean> {
-      if (!id) return false
-      let copia = null
+      if (!id || !user) return false
+      let copia
       try {
-        copia = await offlineDB.lerOrdem(id)
+        copia = await lerOrdemLocal(id, user)
       } catch {
         return false
       }
       if (!copia) return false
 
-      const ord = copia.ordem as unknown as ServiceOrder
-      const rep = (copia.relatorio as unknown as ServiceReport) || null
+      const ord = copia.ordem
+      const rep = copia.relatorio
       setOrder(ord)
       setModoOffline(true)
+      setFotosGuardadas(copia.fotos)
 
       // Equipamentos: a cópia guarda o expand; se faltar, reconstrói pelas seções.
       let equips: Equipment[] = []
@@ -457,10 +475,17 @@ export default function ExecuteService() {
       setEquipmentTplNames(nomes)
 
       // Preparação
-      const prepTpl = (rep as any)?._preparation_template || null
-      if (prepTpl) setPreparationTemplate(prepTpl)
       const prepSalva = readPreparationChecklist(rep)
-      if (prepSalva.length > 0) setPreparationChecklist(prepSalva)
+      const prepGuardado = (rep as (ServiceReport & { _preparation_template?: QuestionnaireTemplate }) | null)?._preparation_template
+      const prepTpl = buildPreparationTemplate(prepGuardado || null, ord.service_type)
+      setPreparationTemplate(!prepGuardado && prepSalva.length > 0
+        ? { ...prepTpl, questions: prepSalva.map((item, index) => ({
+            ...item,
+            id: String(index),
+            type: item.type || 'check',
+          })) }
+        : prepTpl)
+      setPreparationChecklist(prepSalva.length > 0 ? prepSalva : initPreparationChecklist(prepTpl))
 
       if (rep) {
         setExistingReport(rep)
@@ -496,8 +521,7 @@ export default function ExecuteService() {
         setStartedAt(nowStr)
       }
 
-      // Estoque não está disponível offline: a lista fica vazia e a tela avisa.
-      setTechStock([])
+      setTechStock(copia.estoque)
       return true
     }
 
@@ -561,10 +585,8 @@ export default function ExecuteService() {
    * MÃO DE OBRA: entra no relatório como item de serviço (02/12/2026).
    *
    * `quantity: 1` porque a tela e o PDF calculam preço × quantidade — o dono
-   * pediu sem campo de quantidade na interface. `deductedFromStock: false` é o
-   * que impede a baixa: `applyStockDeltas` nem chega a considerar serviço
-   * (type 'service' é filtrado em stockMovements), mas o campo deixa a
-   * intenção registrada no JSON do relatório.
+   * pediu sem campo de quantidade na interface. O servidor confere o tipo no
+   * catálogo e só movimenta peças e produtos.
    */
   const handleAddMaoDeObra = (servico: { id: string; name: string; price?: number }) => {
     const novo: UsedItem = {
@@ -580,7 +602,7 @@ export default function ExecuteService() {
   }
 
   // Remoção no formulário é apenas local: o estoque é ajustado pelo DELTA
-  // quando o relatório é salvo (applyStockDeltas), não a cada clique.
+  // quando o relatório é salvo no servidor, não a cada clique.
 
   // Manipulação de fotos do relatório (captura, compressão e exclusão) vinculando ao equipamento
   const handlePhotoSelect = async (
@@ -616,15 +638,6 @@ export default function ExecuteService() {
           setNewPhotos((prev) => [...prev, processed])
           addedCount++
 
-          // Guarda a foto no APARELHO imediatamente. Sem isso a foto vive só na
-          // memória da tela: se o técnico fechar o app, ou se estiver sem sinal,
-          // ela se perde e nunca chega ao servidor.
-          try {
-            const indice = Date.now() + addedCount
-            await fotosLocais.guardarNova(id!, indice, processed.file)
-          } catch {
-            /* sem armazenamento local: segue o fluxo normal com rede */
-          }
         } catch (compressErr) {
           const msg =
             compressErr instanceof Error
@@ -713,8 +726,15 @@ export default function ExecuteService() {
         deletedPreparationPhotos: preparationDeletedPhotos,
       }
 
+      if (modoOffline || !navigator.onLine) {
+        await salvarNoAparelho(prepPayload, 'in_progress')
+        setStartedAt(prepPayload.started_at || '')
+        setPreparationModalOpen(false)
+        return
+      }
+
       const savedRep = await comPrazo(
-        (signal) => existingReport
+        (signal) => existingReport?.id
           ? serviceReportsService.update(existingReport.id, prepPayload, { ...saveOptions, signal })
           : serviceReportsService.create(prepPayload, { ...saveOptions, signal }),
         PRAZO_GRAVACAO,
@@ -764,88 +784,104 @@ export default function ExecuteService() {
     await doFinalizeReport(markFinished)
   }
 
-  /**
-   * Salva o relatório no APARELHO quando não há rede.
-   *
-   * Por que existe: sem isto, "Salvar Rascunho" offline não fazia nada e não
-   * avisava — o técnico achava que tinha salvado e perdia o serviço inteiro.
-   *
-   * O que faz:
-   *  1. guarda o relatório na cópia local (abrir a OS de novo mostra o conteúdo);
-   *  2. enfileira o envio, com o `baseUpdated` da cópia, para detectar se a OS
-   *     mudou no servidor nesse meio-tempo;
-   *  3. avisa em texto claro que está salvo no aparelho e ainda não enviado.
-   *
-   * Fotos tiradas offline NÃO sobem por aqui: o arquivo fica no aparelho e o
-   * envio acontece na sincronização (as fotos dependem de rede de qualquer
-   * forma). O aviso diz isso ao técnico em vez de fingir que subiu.
-   */
   const salvarNoAparelho = async (
     payload: Partial<ServiceReport>,
-    secoes: any[],
-    marcarFinalizada: boolean,
+    statusLocal?: 'in_progress' | 'finished',
   ) => {
-    if (!id || !order) return
-    try {
-      const copia = await offlineDB.lerOrdem(id)
-      const relatorioLocal = {
-        ...(copia?.relatorio || {}),
-        ...payload,
-        equipment_sections: secoes,
-        // Marca que este conteúdo veio do aparelho e ainda não subiu.
-        _offlinePendente: true,
-      }
+    const empresaId = empresaAtivaIdSincrono()
+    if (!id || !order || !user || !empresaId) throw new Error('OS sem identificação local')
+    const copia = await offlineDB.lerOrdemDoTecnico(id, user, empresaId)
+    if (!copia) throw new Error('Cópia da OS indisponível para este técnico')
 
-      await offlineDB.salvarOrdem(
-        id,
-        (copia?.ordem || (order as unknown as Record<string, unknown>)) as Record<string, unknown>,
-        relatorioLocal as Record<string, unknown>,
-        copia?.baseUpdated || order.updated || '',
-      )
+    const anterior = (await offlineDB.listarFila()).find((item) => item.osId === id)
+    const fotosPreparacao = (anterior?.fotosPreparacao || [])
+      .filter((arquivo) => !preparationDeletedPhotos.includes(arquivo.name))
+      .concat(preparationNewPhotos.map(({ file }) =>
+        new File([file], 'localprep-' + crypto.randomUUID() + '.jpg', { type: file.type })))
+    const fotosLegadas = anterior && !anterior.fotosExecucao
+      ? await fotosLocais.novasDaOrdem(id)
+      : []
+    const porEquipamento = anterior?.payload._fotosPorEquip as Record<string, number> | undefined
+    const equipamentoLegado = Object.entries(porEquipamento || {})
+      .flatMap(([equipamento, quantidade]) => Array<string>(quantidade).fill(equipamento))
+    const fotosExecucao = (anterior?.fotosExecucao || fotosLegadas.map((arquivo, indice) => ({
+      nome: arquivo.name,
+      arquivo,
+      equipamento: equipamentoLegado[indice] || (orderEquipments.length === 1 ? orderEquipments[0].id : undefined),
+    })))
+      .filter(({ nome }) => !deletedPhotos.includes(nome))
+      .concat(newPhotos.map(({ file, equipmentId }) => {
+        const nome = 'localexec-' + crypto.randomUUID() + '.jpg'
+        return { nome, arquivo: new File([file], nome, { type: file.type }), equipamento: equipmentId }
+      }))
+    const prepRemovidas = [...new Set([
+      ...(anterior?.fotosPreparacaoRemovidas || []),
+      ...preparationDeletedPhotos,
+    ])]
+    const execRemovidas = [...new Set([
+      ...(anterior?.fotosExecucaoRemovidas || []),
+      ...deletedPhotos,
+    ])]
 
-      const temFotosNovas = newPhotos.length > 0
-
-      // A qual equipamento pertence cada foto nova, na ordem em que foram
-      // tiradas. Sem isso, ao enviar, o sistema não sabe em qual seção do
-      // relatório encaixar a imagem — e ela apareceria só no bloco geral.
-      const fotosPorEquip: Record<string, number> = {}
-      for (const p of newPhotos) {
-        const chave = p.equipmentId || orderEquipments[0]?.id || '_sem'
-        fotosPorEquip[chave] = (fotosPorEquip[chave] || 0) + 1
-      }
-
-      // UMA entrada por OS: o envio manda o relatório e, se o técnico finalizou
-      // offline, o status junto. Duas entradas separadas fariam a segunda
-      // parecer "conflito", porque a primeira já muda o `updated` no servidor.
-      await offlineDB.enfileirar({
-        osId: id,
-        tipo: 'relatorio',
-        payload: {
-          ...payload,
-          equipment_sections: secoes,
-          _finalizar: marcarFinalizada,
-          _fotosPorEquip: fotosPorEquip,
-        } as Record<string, unknown>,
-        baseUpdated: copia?.baseUpdated || order.updated || '',
-      })
-
-      setExistingReport((prev) => (prev ? prev : (relatorioLocal as unknown as ServiceReport)))
-
-      toast.success(
-        'Salvo no aparelho. Ainda não foi enviado — o sistema envia sozinho quando a internet voltar.' +
-          (temFotosNovas ? ' As fotos vão junto nesse envio.' : ''),
-        { duration: temFotosNovas ? 9000 : 7000 },
-      )
-    } catch {
-      toast.error(
-        'Não foi possível salvar no aparelho. Anote o que fez antes de sair desta tela para não perder.',
-        { duration: 10000 },
-      )
-    } finally {
-      setSubmitting(false)
+    const dados = { ...anterior?.payload, ...payload }
+    const relatorioBase = copia.relatorio as unknown as ServiceReport | null
+    const secoes = payload.equipment_sections || relatorioBase?.equipment_sections || []
+    const secoesLocais = secoes.map((secao) => ({
+      ...secao,
+      photos: [...new Set([
+        ...(secao.photos || []).filter((nome) => !deletedPhotos.includes(nome) && !nome.startsWith('localexec-')),
+        ...fotosExecucao.filter((foto) => foto.equipamento === secao.equipment_id).map(({ nome }) => nome),
+      ])],
+    }))
+    const relatorioLocal = {
+      ...copia.relatorio,
+      ...payload,
+      equipment_sections: secoesLocais,
+      preparation_photos: [
+        ...(relatorioBase?.preparation_photos || [])
+          .filter((nome) => !preparationDeletedPhotos.includes(nome) && !nome.startsWith('localprep-')),
+        ...fotosPreparacao.map(({ name }) => name),
+      ],
+      photos: [
+        ...(relatorioBase?.photos || []).filter((nome) => !deletedPhotos.includes(nome) && !nome.startsWith('localexec-')),
+        ...fotosExecucao.map(({ nome }) => nome),
+      ],
+      _offlinePendente: true,
     }
+    const ordemLocal = statusLocal ? { ...copia.ordem, status: statusLocal } : copia.ordem
+    await offlineDB.trabalharNaOrdem({ ...copia, ordem: ordemLocal, relatorio: relatorioLocal }, {
+      osId: id,
+      tipo: 'relatorio',
+      payload: {
+        ...dados,
+        ...(payload.equipment_sections ? {
+          equipment_sections: payload.equipment_sections.map((secao) => ({
+            ...secao,
+            photos: (secao.photos || []).filter((nome) => !nome.startsWith('localexec-')),
+          })),
+        } : {}),
+      },
+      baseUpdated: copia.baseUpdated,
+      statusLocal,
+      fotosPreparacao,
+      fotosExecucao,
+      fotosPreparacaoRemovidas: prepRemovidas,
+      fotosExecucaoRemovidas: execRemovidas,
+    })
+    const salvo = relatorioLocal as unknown as ServiceReport
+    setOrder(ordemLocal as unknown as ServiceOrder)
+    setExistingReport(salvo)
+    setExistingPhotos(salvo.photos || [])
+    setPreparationExistingPhotos(salvo.preparation_photos || [])
+    setEquipmentPhotoMapping(Object.fromEntries(secoesLocais.map((secao) => [secao.equipment_id, secao.photos])))
+    setNewPhotos([])
+    setPreparationNewPhotos([])
+    setDeletedPhotos([])
+    setPreparationDeletedPhotos([])
+    const atual = await lerOrdemLocal(id, user).catch(() => null)
+    if (atual) setFotosGuardadas(atual.fotos)
+    toast.success('Salvo no aparelho. Ainda não foi enviado — o sistema envia quando a internet voltar.')
   }
-
   // Submit and finalize report
   const doFinalizeReport = async (markFinished: boolean) => {
     if (!order || !id) return
@@ -908,8 +944,9 @@ export default function ExecuteService() {
       }
 
       // SEM INTERNET: guarda no aparelho e avisa. Não perde o que foi digitado.
-      if (!navigator.onLine) {
-        await salvarNoAparelho(reportPayload, equipmentSections, markFinished)
+      if (modoOffline || !navigator.onLine) {
+        await salvarNoAparelho(reportPayload, markFinished ? 'finished' : undefined)
+        if (markFinished) navigate('/servicos/' + id)
         return
       }
 
@@ -917,10 +954,11 @@ export default function ExecuteService() {
       const saveOptions = {
         newPhotos: newPhotos.map((p) => p.file),
         deletedPhotos: deletedPhotos,
+        movimentarEstoque: true,
       }
 
       savedReport = await comPrazo(
-        (signal) => existingReport
+        (signal) => existingReport?.id
           ? serviceReportsService.update(existingReport.id, reportPayload, { ...saveOptions, signal })
           : serviceReportsService.create(reportPayload, { ...saveOptions, signal }),
         PRAZO_GRAVACAO,
@@ -1011,20 +1049,6 @@ export default function ExecuteService() {
       setDeletedPhotos([])
       setNewPhotos([])
 
-      // Estoque do técnico: baixa/devolução consciente de DELTA entre o estado
-      // ANTERIOR do relatório e o novo — só peças/produtos, nunca serviços.
-      // Salvar rascunho várias vezes ou reabrir a OS não baixa duas vezes.
-      if (order.technician_id) {
-        await applyStockDeltas(order.technician_id, existingReport, usedItems, techStock)
-        // Atualiza o saldo local exibido na tela
-        try {
-          const fresh = await stockService.getByTechnician(order.technician_id)
-          setTechStock(fresh)
-        } catch {
-          /* ignore */
-        }
-      }
-
       // If finishing, mark OS status as 'finished'
       if (markFinished) {
         await salvarStatusDeExecucao(order, 'finished')
@@ -1054,7 +1078,7 @@ export default function ExecuteService() {
       let detailedMsg = 'Erro ao salvar relatório de execução.'
       if (err && typeof err === 'object') {
         const errorObj = err as {
-          response?: { data?: Record<string, { message?: string }> }
+          response?: { message?: string; data?: Record<string, { message?: string }> }
           data?: { data?: Record<string, { message?: string }> }
           message?: string
         }
@@ -1066,8 +1090,9 @@ export default function ExecuteService() {
           if (parts.length > 0) {
             detailedMsg = `Erro ao salvar: ${parts.join(' | ')}`
           }
-        } else if (errorObj.message) {
-          detailedMsg = `Erro ao salvar: ${errorObj.message}`
+        }
+        if (detailedMsg === 'Erro ao salvar relatório de execução.') {
+          detailedMsg = errorObj.response?.message || errorObj.message || detailedMsg
         }
       }
       toast.error(detailedMsg)
@@ -1243,8 +1268,9 @@ export default function ExecuteService() {
           <CloudOff className="w-4 h-4 shrink-0 mt-0.5" />
           <div>
             <strong>Aberto pela cópia do aparelho (sem internet).</strong> Você pode preencher
-            normalmente; o envio acontece quando a rede voltar. O estoque do veículo não está
-            disponível offline.
+            normalmente. {techStock.length > 0
+              ? 'O estoque exibido é o da última cópia. O saldo será conferido no envio.'
+              : 'Nenhum saldo do veículo foi guardado nesta cópia.'}
           </div>
         </div>
       )}
@@ -1399,7 +1425,7 @@ export default function ExecuteService() {
           {preparationExistingPhotos.length > 0 && existingReport && (
             <div className="flex flex-wrap gap-2 pt-1">
               {preparationExistingPhotos.map((photoName) => {
-                const url = serviceReportsService.getFileUrl(existingReport, photoName)
+                const url = fotosGuardadas[photoName] || serviceReportsService.getFileUrl(existingReport, photoName)
                 return (
                   <button
                     key={photoName}
@@ -1558,18 +1584,9 @@ export default function ExecuteService() {
               {/* BUSCA + LISTA COMPLETA do estoque (pedido do dono, 02/12/2026).
                   A busca sozinha escondia o que o técnico tem no veículo. */}
               <SeletorPecaEstoque
-                itens={techStock as any}
+                itens={techStock}
                 valor={selectedStockId}
-                onEscolher={(id) => {
-                  setSelectedStockId(id)
-                  if (id) {
-                    const itemFound = techStock.find((s) => s.id === id)
-                    const defPrice = itemFound?.expand?.catalog_item_id?.price
-                    setCustomPriceToAdd(defPrice !== undefined ? String(defPrice) : '0')
-                  } else {
-                    setCustomPriceToAdd('')
-                  }
-                }}
+                onEscolher={setSelectedStockId}
               />
             </div>
 
@@ -1737,7 +1754,7 @@ export default function ExecuteService() {
               {existingPhotos.map((photoName) => {
                 const marcadaParaExcluir = deletedPhotos.includes(photoName)
                 const url = existingReport
-                  ? serviceReportsService.getFileUrl(existingReport, photoName)
+                  ? fotosGuardadas[photoName] || serviceReportsService.getFileUrl(existingReport, photoName)
                   : ''
                 return (
                   <div
@@ -1999,7 +2016,7 @@ export default function ExecuteService() {
               ) : (
                 <>
                   <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                  Finalizar Serviço & Baixar Estoque
+                  {modoOffline ? 'Finalizar e guardar no aparelho' : 'Finalizar Serviço & Baixar Estoque'}
                 </>
               )}
             </Button>
@@ -2018,7 +2035,7 @@ export default function ExecuteService() {
             (p) => !preparationDeletedPhotos.includes(p),
           )}
           getExistingPhotoUrl={(filename) =>
-            existingReport ? serviceReportsService.getFileUrl(existingReport, filename) : ''
+            fotosGuardadas[filename] || (existingReport ? serviceReportsService.getFileUrl(existingReport, filename) : '')
           }
           onRemoveExistingPhoto={(filename) =>
             setPreparationDeletedPhotos((prev) =>

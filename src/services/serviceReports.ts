@@ -3,6 +3,7 @@ import type { ServiceReport } from '@/types/database'
 
 export interface SaveReportOptions {
   signal?: AbortSignal
+  movimentarEstoque?: boolean
   /** Novos arquivos para adicionar ao campo 'photos' (multi-file) */
   newPhotos?: File[]
   /** Nomes de arquivos existentes no PocketBase que o usuário deseja remover ('photos-') */
@@ -50,11 +51,16 @@ export const serviceReportsService = {
   },
 
   async delete(id: string): Promise<boolean> {
-    return await pb.collection('service_reports').delete(id)
+    return await pb.collection('service_reports').delete(id, {
+      query: { movimentar_estoque: '1' },
+    })
   },
 
   async create(data: Partial<ServiceReport>, options?: SaveReportOptions): Promise<ServiceReport> {
-    const request = { signal: options?.signal }
+    const request = {
+      signal: options?.signal,
+      ...(options?.movimentarEstoque ? { query: { movimentar_estoque: '1' } } : {}),
+    }
     if (!hasAnyFiles(options)) {
       return await pb.collection('service_reports').create<ServiceReport>(data, request)
     }
@@ -88,7 +94,10 @@ export const serviceReportsService = {
     data: Partial<ServiceReport>,
     options?: SaveReportOptions,
   ): Promise<ServiceReport> {
-    const request = { signal: options?.signal }
+    const request = {
+      signal: options?.signal,
+      ...(options?.movimentarEstoque ? { query: { movimentar_estoque: '1' } } : {}),
+    }
     if (!hasAnyFiles(options)) {
       return await pb.collection('service_reports').update<ServiceReport>(id, data, request)
     }
