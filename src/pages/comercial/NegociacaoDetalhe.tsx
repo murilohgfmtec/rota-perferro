@@ -120,6 +120,7 @@ export default function NegociacaoDetalhe() {
   const [movendo, setMovendo] = useState(false)
   const [movimentoIncerto, setMovimentoIncerto] = useState<{ id: string; aviso: string }>()
   const movimentoEmCurso = useRef(false)
+  const observacaoVenda = useRef<AbortController | null>(null)
   const etapaDestino = etapas.find((e) => e.id === moverEtapa)
   const fecharVenda = moverAberto && !!etapaDestino?.eh_ganho && dados?.negociacao.status !== 'ganha'
   const fechamento = useFechamentoVenda(fecharVenda ? id : undefined)
@@ -151,7 +152,10 @@ export default function NegociacaoDetalhe() {
   )
 
   useEffect(() => {
+    const observacao = new AbortController()
+    observacaoVenda.current = observacao
     carregar()
+    return () => observacao.abort()
   }, [carregar])
 
   const registrar = async () => {
@@ -198,13 +202,15 @@ export default function NegociacaoDetalhe() {
     if (!id || !moverEtapa || movimentoEmCurso.current || movimentoIncerto?.id === id) return
     if (fecharVenda && !fechamento.pronto) return
     movimentoEmCurso.current = true
+    const observacao = observacaoVenda.current?.signal
     setMovendo(true)
     try {
       const r = await crmService.moverNegociacao(id, moverEtapa, {
         motivo_perda_id: moverMotivo || undefined,
         motivo_perda_texto: moverTexto || undefined,
         ...(fecharVenda ? { fechamento: fechamento.envio } : {}),
-      })
+      }, observacao)
+      if (observacao?.aborted) return
       if (!r.ok) {
         const aviso = r.erro || 'Não foi possível mover.'
         if (r.incerto) setMovimentoIncerto({ id, aviso })
@@ -215,8 +221,28 @@ export default function NegociacaoDetalhe() {
       setMoverEtapa('')
       setMoverMotivo('')
       setMoverTexto('')
-      toast.success('Etapa atualizada.')
-      carregar(false)
+      if (fecharVenda && etapaDestino) {
+        const pedido = r.confirmacao
+        setDados((atual) => atual?.negociacao.id === id ? {
+          ...atual,
+          etapa: etapaDestino,
+          negociacao: {
+            ...atual.negociacao,
+            etapa: etapaDestino.nome,
+            etapa_id: etapaDestino.id,
+            status: 'ganha',
+            pedido_bling: pedido?.pedido_bling || atual.negociacao.pedido_bling,
+            pedido_bling_status: pedido?.pedido_estado === 'atencao' ? 'indeterminado' : 'envio',
+          },
+        } : atual)
+        toast.success('Venda realizada.')
+        void Promise.resolve(r.envioBling).then(() => {
+          if (!observacao?.aborted) carregar(false)
+        })
+      } else {
+        toast.success('Etapa atualizada.')
+        carregar(false)
+      }
     } finally {
       movimentoEmCurso.current = false
       setMovendo(false)
@@ -351,6 +377,16 @@ export default function NegociacaoDetalhe() {
                 </div>
               </div>
             </div>
+
+            {n.status === 'ganha' && (
+              <p className="mt-2.5 pt-2.5 border-t border-slate-800 text-[11px] text-slate-300">
+                {n.pedido_bling
+                  ? `Pedido Bling nº ${n.pedido_bling}`
+                  : n.pedido_bling_status === 'indeterminado' || n.pedido_bling_status === 'erro'
+                    ? `Confira na conta do Bling da negociação se já existe um pedido com a referência “Venda Rota ${n.id}”.`
+                    : 'Pedido Bling aguardando confirmação.'}
+              </p>
+            )}
 
             {(n.contato_nome || n.contato_telefone) && (
               <div className="mt-2.5 pt-2.5 border-t border-slate-800 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-300">

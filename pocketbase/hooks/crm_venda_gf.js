@@ -46,7 +46,7 @@ onRecordAfterUpdateSuccess((e) => {
 
     // ---------- 3) é da GF? ----------
     const empresaId = neg.getString('empresa_id')
-    if (!empresaId) return // sem empresa: o hook da Perferro trata
+    if (!empresaId) return
 
     let empresa = null
     try {
@@ -68,6 +68,109 @@ onRecordAfterUpdateSuccess((e) => {
       return // Perferro ou outra: não é deste hook
     }
     const LOJA_GF = 204479969
+
+    // CRM inline: podeEnviarBling, enviarPedidoBlingProtegido
+    function podeEnviarBling(app, negociacaoId) {
+      try {
+        return !consultarEnvioBling(app, negociacaoId)
+      } catch (erro) {
+        const mensagem = 'A proteção contra pedidos duplicados do Bling precisa ser verificada antes do envio.'
+        app.logger().error('CRM: trava de envio Bling indisponível', 'negociacao', negociacaoId, 'erro', String(erro))
+        try { registrarErroEnvioBling(app, negociacaoId, mensagem, '') } catch (_) {}
+        return false
+      }
+    }
+
+    function consultarEnvioBling(app, negociacaoId) {
+      const [registro] = app.findRecordsByFilter(
+        'bling_escritas', 'chave_envio_crm = {:chave}', '', 1, 0, { chave: chaveEnvioBling(negociacaoId) },
+      )
+      return registro || null
+    }
+
+    function chaveEnvioBling(negociacaoId) {
+      return 'crm:venda:' + negociacaoId
+    }
+
+    function registrarErroEnvioBling(app, negociacaoId, mensagem, numero) {
+      app.runInTransaction((tx) => {
+        const neg = tx.findRecordById('crm_negociacoes', negociacaoId)
+        if (neg.getString('pedido_bling')) return
+        if (!numero && neg.getString('pedido_bling_erro') === mensagem) return
+        if (numero) neg.set('pedido_bling', numero)
+        neg.set('pedido_bling_erro', mensagem)
+        tx.save(neg)
+      })
+    }
+
+    function enviarPedidoBlingProtegido(app, neg, tipo, payload, enviar) {
+      const referencia = 'Venda Rota ' + neg.id
+      payload.observacoesInternas = (referencia + ' · ' + (payload.observacoesInternas || '')).slice(0, 1000)
+      const corpoDoEnvio = JSON.stringify(payload)
+      const id = reservarEnvioBling(app, neg, tipo, payload, referencia)
+      if (!id) return null
+
+      let resposta
+      let erroTransporte = false
+      try {
+        resposta = enviar(corpoDoEnvio)
+      } catch (_) {
+        erroTransporte = true
+      }
+      let corpo = {}
+      try { corpo = resposta?.json || {} } catch (_) {}
+      const codigo = Number(resposta?.statusCode || 0)
+      const ok = codigo >= 200 && codigo < 300
+      const criado = ok ? corpo.data || {} : {}
+      const numero = String(criado.numero || '').trim()
+      const erroBling = corpo.error || {}
+      const validacao = [400, 422].includes(codigo) && erroBling.type === 'VALIDATION_ERROR'
+      const rejeitado = validacao || codigo === 401 || codigo === 403
+      const mensagem = numero ? '' : rejeitado
+        ? ('Bling recusou o pedido (' + codigo + '): ' + (erroBling.message || erroBling.description || 'confira os dados e a autorização.')).slice(0, 900)
+        : 'Pedido sem confirmação do Bling' + (erroTransporte ? ' por falha de comunicação' : codigo ? ' (HTTP ' + codigo + ')' : '') +
+          '. Confira a conta original do Bling pela referência ' + referencia + ' antes de reenviar.'
+      const reg = app.findRecordById('bling_escritas', id)
+      reg.set('status', numero ? 'criado' : rejeitado ? 'erro' : 'indeterminado')
+      reg.set('bling_id', String(criado.id || ''))
+      reg.set('bling_numero', numero)
+      reg.set('erro', mensagem)
+      app.save(reg)
+      // Mantém a chave ao salvar a negociação, pois esse salvamento chama os hooks
+      // de venda novamente. Só uma rejeição anterior à criação permite liberar.
+      registrarErroEnvioBling(app, neg.id, mensagem, numero)
+      if (rejeitado) {
+        reg.set('chave_envio_crm', '')
+        app.save(reg)
+      }
+      return { ok: !!numero, numero, mensagem }
+    }
+
+    function reservarEnvioBling(app, neg, tipo, payload, referencia) {
+      let id = ''
+      app.runInTransaction((tx) => {
+        const atual = tx.findRecordById('crm_negociacoes', neg.id)
+        if (atual.getString('status') !== 'ganha' || atual.getString('pedido_bling') ||
+            atual.getString('empresa_id') !== neg.getString('empresa_id') ||
+            consultarEnvioBling(tx, neg.id)) return
+        const col = tx.findCollectionByNameOrId('bling_escritas')
+        if (!col.fields.getByName('chave_envio_crm')) throw new Error('Trava de envio Bling não instalada.')
+        const reg = new Record(col)
+        reg.set('chave_envio_crm', chaveEnvioBling(neg.id))
+        reg.set('tipo', tipo)
+        reg.set('referencia', referencia)
+        reg.set('status', 'enviando')
+        reg.set('criado_em', new Date().toISOString())
+        reg.set('usuario_nome', 'Automático (Venda Realizada)')
+        reg.set('confirmado_pelo_usuario', true)
+        reg.set('payload', payload)
+        tx.save(reg)
+        id = reg.id
+      })
+      return id
+    }
+    // Fim CRM inline
+    if (!podeEnviarBling(e.app, neg.id)) return
 
     // ---------- 4) cliente ----------
     const clientId = neg.getString('client_id')
@@ -318,83 +421,20 @@ onRecordAfterUpdateSuccess((e) => {
       })
     }
 
-    const resposta = $http.send({
-      url: BASE + '/pedidos/vendas',
-      method: 'POST',
-      headers: {
-        Authorization: 'Bearer ' + token,
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-      timeout: 40,
-    })
-
-    const ok = resposta && resposta.statusCode >= 200 && resposta.statusCode < 300
-    const corpo = (resposta && resposta.json) || {}
-    /**
-     * O PEDIDO QUE O BLING ACABOU DE CRIAR (19/12/2026).
-     *
-     * DEFEITO MEDIDO: o resto do hook usava `criado.numero` e `criado` NUNCA
-     * foi declarada neste arquivo (a variável do log de auditoria se chama
-     * `criadoAudit`). Resultado: ReferenceError na PRIMEIRA linha depois do
-     * POST — o pedido já existia no Bling e a execução morria ali. Consequência
-     * medida em três lugares: `pedido_bling` da negociação não era gravado, a
-     * OS não nascia e a OP de instalação não nascia. O erro caía no catch do
-     * topo e só virava linha de log ('venda GF -> pedido falhou').
-     *
-     * Sem id/numero na resposta o objeto fica vazio DE PROPÓSITO: o campo
-     * `pedido_bling` tem de ficar vazio a gravar um id interno (R-12).
-     */
-    const criado = (corpo && corpo.data) || {}
-
-    try {
-      const col = $app.findCollectionByNameOrId('bling_escritas')
-      const reg = new Record(col)
-      reg.set('tipo', 'pedido_gf')
-      reg.set('referencia', 'venda-realizada-gf')
-      reg.set('status', ok ? 'criado' : 'erro')
-      const criadoAudit = ok ? corpo.data || {} : {}
-      reg.set('bling_id', String(criadoAudit.id || ''))
-      reg.set('bling_numero', String(criadoAudit.numero || ''))
-      if (!ok) {
-        let msg = 'Bling GF recusou (' + (resposta ? resposta.statusCode : '?') + ')'
-        try {
-          const err = corpo.error || {}
-          msg += ' ' + (err.message || '') + ' ' + (err.description || '')
-        } catch (_) {}
-        reg.set('erro', msg.slice(0, 1000))
-      }
-      reg.set('criado_em', new Date().toISOString())
-      reg.set('usuario_nome', 'Automatico (Venda Realizada GF)')
-      reg.set('confirmado_pelo_usuario', true)
-      try {
-        reg.set('payload', payload)
-      } catch (_) {}
-      $app.save(reg)
-    } catch (_) {}
-
-    if (!ok) {
-      let msg = 'Bling da GF recusou o pedido (' + (resposta ? resposta.statusCode : '?') + ')'
-      try {
-        const err = corpo.error || {}
-        msg += ': ' + (err.message || err.description || '')
-      } catch (_) {}
-      registrarErro(msg)
-      return
-    }
-
-    // R-12 (18/12/2026): guardar o NUMERO, nunca o id interno. Medido: 4
-    // negociacoes tinham id interno e nenhuma delas era achavel pelo numero.
-    // Sem numero na resposta, o campo fica vazio de proposito (e o erro explica).
-    const numeroParaGuardar = String(criado.numero || '')
-    neg.set('pedido_bling', numeroParaGuardar)
-    neg.set('pedido_bling_erro', '')
-    try {
-      $app.save(neg)
-    } catch (_) {}
-
-    // OP e OS locais são tratadas pelo gatilho comum de venda.
+    const resultado = enviarPedidoBlingProtegido(e.app, neg, 'pedido_gf', payload, (body) =>
+      $http.send({
+        url: BASE + '/pedidos/vendas',
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+        body,
+        timeout: 40,
+      }),
+    )
+    if (!resultado) return
 
     // ---------- 12) histórico ----------
     try {
@@ -404,11 +444,9 @@ onRecordAfterUpdateSuccess((e) => {
       inter.set('tipo', 'etapa')
       inter.set(
         'texto',
-        'Pedido criado no Bling da GF (Em aberto): ' +
-          String(criado.numero || '') +
-          ' · ' +
-          nomeUnidade +
-          '.',
+        resultado.ok
+          ? 'Pedido criado no Bling da GF (Em aberto): ' + resultado.numero + ' · ' + nomeUnidade + '.'
+          : resultado.mensagem,
       )
       inter.set('quando', new Date().toISOString())
       $app.save(inter)

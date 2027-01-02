@@ -176,6 +176,39 @@ routerAdd(
     const respId = neg.getString('responsavel_id')
     const motivoId = neg.getString('motivo_perda_id')
 
+    // CRM inline: estadoPedidoBling
+    function estadoPedidoBling(app, neg) {
+      const numero = neg.getString('pedido_bling')
+      const erro = neg.getString('pedido_bling_erro')
+      if (numero) return { numero, erro: '', status: 'criado' }
+      try {
+        const envio = consultarEnvioBling(app, neg.id)
+        if (envio) {
+          const confirmado = envio.getString('bling_numero')
+          if (confirmado) return { numero: confirmado, erro: '', status: 'criado' }
+          const status = envio.getString('status')
+          if (status === 'enviando' && Date.now() - Date.parse(envio.getString('criado_em')) < 120000) {
+            return { numero: '', erro: '', status: 'envio' }
+          }
+          const indefinido = 'Confira a conta original do Bling pela referência ' + envio.getString('referencia') + ' antes de reenviar.'
+          return { numero: '', erro: envio.getString('erro') || indefinido, status: status === 'erro' ? 'erro' : 'indeterminado' }
+        }
+      } catch (_) {}
+      return { numero: '', erro, status: erro ? 'erro' : 'aguardando' }
+    }
+
+    function consultarEnvioBling(app, negociacaoId) {
+      const [registro] = app.findRecordsByFilter(
+        'bling_escritas', 'chave_envio_crm = {:chave}', '', 1, 0, { chave: chaveEnvioBling(negociacaoId) },
+      )
+      return registro || null
+    }
+
+    function chaveEnvioBling(negociacaoId) {
+      return 'crm:venda:' + negociacaoId
+    }
+    // Fim CRM inline
+    const pedido = estadoPedidoBling(e.app, neg)
     return e.json(200, {
       negociacao: {
         id: neg.id,
@@ -188,7 +221,9 @@ routerAdd(
         descricao: neg.getString('descricao'),
         previsao_fechamento: neg.getString('previsao_fechamento'),
         ultima_interacao: neg.getString('ultima_interacao'),
-        pedido_bling: neg.getString('pedido_bling'),
+        pedido_bling: pedido.numero,
+        pedido_bling_erro: pedido.erro,
+        pedido_bling_status: pedido.status,
         motivo_perda: motivoId ? nome('crm_motivos_perda', motivoId, 'nome') : '',
         motivo_perda_texto: neg.getString('motivo_perda_texto'),
         responsavel_id: respId,

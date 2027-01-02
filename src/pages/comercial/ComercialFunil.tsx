@@ -304,15 +304,18 @@ export default function ComercialFunil() {
    * deixaria o total somando as três, que foi o erro que o dono cobrou.
    */
   const { empresaId, carregando: carregandoEmpresa } = useEmpresa()
+  const observacaoVenda = useRef<AbortController | null>(null)
 
-  const carregar = useCallback(async () => {
+  const carregar = useCallback(async (comIndicador = true) => {
     const carga = ++ultimaCarga.current
     if (!podeVendas || !empresaId) {
       setCarregando(false)
       return
     }
-    setCarregando(true)
-    setErro('')
+    if (comIndicador) {
+      setCarregando(true)
+      setErro('')
+    }
     try {
       const [et, neg] = await Promise.all([
         crmService.etapas(),
@@ -322,7 +325,7 @@ export default function ComercialFunil() {
       setEtapas(et)
       setNegociacoes(neg)
     } catch (e) {
-      if (carga === ultimaCarga.current) {
+      if (carga === ultimaCarga.current && comIndicador) {
         setErro(e instanceof Error ? e.message : 'Não foi possível carregar o funil.')
       }
     } finally {
@@ -331,8 +334,11 @@ export default function ComercialFunil() {
   }, [empresaId, podeVendas])
 
   useEffect(() => {
+    const observacao = new AbortController()
+    observacaoVenda.current = observacao
     void carregar()
     return () => {
+      observacao.abort()
       ultimaCarga.current++
     }
   }, [carregar])
@@ -472,21 +478,48 @@ export default function ComercialFunil() {
       return toast.error('Escolha o motivo da perda.')
     }
     movimentosEmCurso.current.add(id)
+    const observacao = observacaoVenda.current?.signal
     setMovendo(true)
     try {
       const r = await crmService.moverNegociacao(moverNeg.id, moverEtapa, {
         motivo_perda_id: moverMotivo || undefined,
         motivo_perda_texto: moverTexto || undefined,
         ...(fecharVenda ? { fechamento: fechamento.envio } : {}),
-      })
+      }, observacao)
+      if (observacao?.aborted) return
       if (r.incerto) {
         movimentosIncertos.current.add(id)
         setAvisoMovimento(r.erro || 'Não foi possível confirmar a movimentação.')
       }
       if (!r.ok) throw new Error(r.erro || 'Não foi possível mover.')
-      toast.success(`Movida para ${etapa.nome}.`)
       setMoverNeg(null)
-      carregar()
+      if (fecharVenda) {
+        ultimaCarga.current++
+        setCarregando(false)
+        setNegociacoes((atual) => atual.map((negociacao) => negociacao.id === id
+          ? {
+              ...negociacao,
+              etapa: etapa.nome,
+              etapa_id: etapa.id,
+              status: 'ganha',
+              pedido_bling: r.confirmacao?.pedido_bling || negociacao.pedido_bling,
+            }
+          : negociacao))
+        setEtapasFechadas((atual) => ({ ...atual, [etapa.id]: false }))
+        toast.success('Venda realizada.', {
+          description: r.confirmacao?.pedido_estado === 'pendente'
+            ? 'O pedido do Bling ainda está sendo confirmado.'
+            : r.confirmacao?.pedido_estado === 'atencao'
+              ? 'O pedido do Bling precisa de conferência nos detalhes da negociação.'
+              : undefined,
+        })
+        void Promise.resolve(r.envioBling).then(() => {
+          if (!observacao?.aborted) void carregar(false)
+        })
+      } else {
+        toast.success(`Movida para ${etapa.nome}.`)
+        void carregar()
+      }
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Não foi possível mover.')
     } finally {

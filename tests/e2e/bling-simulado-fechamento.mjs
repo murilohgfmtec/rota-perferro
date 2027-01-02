@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 
 export async function blingSimulado() {
   const pedidos = []
+  const cenarios = new Map()
   const servidor = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1')
     const conta = req.headers.authorization?.replace('Bearer qa-', '')
@@ -24,6 +25,12 @@ export async function blingSimulado() {
       const payload = JSON.parse(Buffer.concat(chunks).toString())
       const numero = 9200 + pedidos.length
       pedidos.push({ conta, payload, numero })
+      const controle = cenarios.get(String(payload.observacoes || ''))
+      if (controle) {
+        controle.receber()
+        await controle.resposta
+        if (controle.perder) return res.destroy()
+      }
       return devolver(201, { id: 420000 + pedidos.length, numero })
     }
     return devolver(404, null)
@@ -32,7 +39,17 @@ export async function blingSimulado() {
   return {
     pedidos,
     url: 'http://127.0.0.1:' + servidor.address().port,
-    fechar: () => new Promise(resolve => servidor.close(resolve)),
+    controlarResposta(titulo, perder = false) {
+      let receber, liberar
+      const recebido = new Promise((resolve) => { receber = resolve })
+      const resposta = new Promise((resolve) => { liberar = resolve })
+      cenarios.set(titulo, { receber, resposta, perder, liberar })
+      return { recebido, liberar }
+    },
+    fechar: () => new Promise(resolve => {
+      for (const controle of cenarios.values()) controle.liberar()
+      servidor.close(resolve)
+    }),
   }
 }
 

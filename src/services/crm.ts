@@ -18,6 +18,26 @@ export interface DadosFechamentoVenda {
   selecionados: string[]
 }
 
+export type EstadoPedidoVenda = 'aberto' | 'pendente' | 'atencao'
+
+interface ConfirmacaoVenda {
+  id: string
+  etapa_id: string
+  status: Negociacao['status']
+  fluxo_confirmado: boolean
+  pedido_bling: string
+  pedido_estado: EstadoPedidoVenda
+}
+
+interface ResultadoMovimento {
+  ok: boolean
+  erro?: string
+  exigeMotivo?: boolean
+  incerto?: boolean
+  confirmacao?: ConfirmacaoVenda
+  envioBling?: Promise<unknown>
+}
+
 /**
  * Serviço do módulo comercial (CRM).
  *
@@ -292,6 +312,7 @@ export interface DetalheNegociacao {
     responsavel: string
     motivo_perda: string
     criado_por_nome: string
+    pedido_bling_status?: 'aguardando' | 'envio' | 'indeterminado' | 'erro' | 'criado'
   }
   etapa: {
     id: string
@@ -407,8 +428,99 @@ async function gravarCrm(caminho: string, dados: unknown) {
     })
     if (res.status >= 500) throw new Error('Resposta do servidor indisponível.')
     const corpo = res.ok ? await res.json() : await res.json().catch(() => ({}))
-    return { ok: res.ok, corpo }
+    return { ok: res.ok, corpo, status: res.status }
   }, PRAZO_GRAVACAO)
+}
+
+function esperarConsultaDeVenda(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    function encerrar() {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', encerrar)
+      resolve()
+    }
+    const timer = setTimeout(encerrar, ms)
+    signal.addEventListener('abort', encerrar, { once: true })
+  })
+}
+
+async function lerConfirmacaoDeVenda(id: string, signal: AbortSignal) {
+  const leitura = new AbortController()
+  const interromper = () => leitura.abort()
+  signal.addEventListener('abort', interromper, { once: true })
+  const tempo = setTimeout(interromper, 3_000)
+  try {
+    if (signal.aborted) return null
+    const res = await comAuth(
+      `${baseUrl}/backend/v1/crm/negociacoes/${encodeURIComponent(id)}/confirmacao`,
+      { signal: leitura.signal, cache: 'no-store' },
+    )
+    if ([401, 403, 404].includes(res.status)) return 'indisponivel'
+    return res.ok ? await res.json() as ConfirmacaoVenda : null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(tempo)
+    signal.removeEventListener('abort', interromper)
+  }
+}
+
+async function gravarEConfirmarVenda(
+  id: string,
+  etapaId: string,
+  fechamento: FechamentoVenda,
+  tela?: AbortSignal,
+): Promise<ResultadoMovimento> {
+  const controle = new AbortController()
+  const interromper = () => controle.abort()
+  tela?.addEventListener('abort', interromper, { once: true })
+  const prazo = setTimeout(interromper, 20_000)
+  const pendente: ResultadoMovimento = {
+    ok: false,
+    incerto: true,
+    erro: 'A confirmação ainda não chegou. Confira a etapa no funil antes de tentar novamente.',
+  }
+  const identidade = pb.authStore.record?.id
+  const observar = async () => {
+    let intervalo = 500
+    while (!controle.signal.aborted && pb.authStore.record?.id === identidade) {
+      await esperarConsultaDeVenda(intervalo, controle.signal)
+      if (controle.signal.aborted || pb.authStore.record?.id !== identidade) break
+      const venda = await lerConfirmacaoDeVenda(id, controle.signal)
+      if (venda === 'indisponivel') {
+        await esperarConsultaDeVenda(20_000, controle.signal)
+        break
+      }
+      if (venda?.id === id && venda.etapa_id === etapaId && venda.status === 'ganha' && venda.fluxo_confirmado) {
+        return { ok: true, confirmacao: venda }
+      }
+      intervalo = Math.min(intervalo + 500, 2_500)
+    }
+    return pendente
+  }
+  try {
+    if (tela?.aborted) return pendente
+    // O POST começa uma única vez. Confirmar por leitura encerra a espera na
+    // tela, mas não interrompe o envio ao Bling que está em curso no servidor.
+    const gravacao = gravarCrm(`negociacoes/${encodeURIComponent(id)}/mover`, {
+      etapa_id: etapaId,
+      fechamento,
+    }).then(({ ok, corpo, status }) => {
+      if (ok && corpo.ok === true) return { ok: true }
+      if ([408, 429].includes(status)) return null
+      if (!ok) return { ok: false, erro: corpo.error || corpo.message || 'Não foi possível confirmar a venda.' }
+      return null
+    }).catch(() => null)
+    const leitura = observar().then((resultado) =>
+      resultado.ok ? { ...resultado, envioBling: gravacao } : resultado,
+    )
+    return await Promise.race([leitura, gravacao.then((resultado) => resultado ?? leitura)])
+  } finally {
+    clearTimeout(prazo)
+    controle.abort()
+    tela?.removeEventListener('abort', interromper)
+  }
 }
 
 export const crmService = {
@@ -781,7 +893,9 @@ export const crmService = {
     id: string,
     etapaId: string,
     extra?: { motivo_perda_id?: string; motivo_perda_texto?: string; fechamento?: FechamentoVenda },
-  ): Promise<{ ok: boolean; erro?: string; exigeMotivo?: boolean; incerto?: boolean }> {
+    tela?: AbortSignal,
+  ): Promise<ResultadoMovimento> {
+    if (extra?.fechamento) return gravarEConfirmarVenda(id, etapaId, extra.fechamento, tela)
     try {
       const { ok, corpo } = await gravarCrm(`negociacoes/${id}/mover`, {
         etapa_id: etapaId,

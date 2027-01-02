@@ -7,6 +7,11 @@ const funcoes = new Map(
   Array.from(fonte.matchAll(/^function (\w+)\([\s\S]*?^}/gm), ([codigo, nome]) => [nome, codigo]),
 )
 const dependencias = {
+  consultarEnvioBling: ['chaveEnvioBling'],
+  podeEnviarBling: ['consultarEnvioBling', 'registrarErroEnvioBling'],
+  reservarEnvioBling: ['consultarEnvioBling', 'chaveEnvioBling'],
+  enviarPedidoBlingProtegido: ['reservarEnvioBling', 'registrarErroEnvioBling'],
+  estadoPedidoBling: ['consultarEnvioBling'],
   lerOrcamento: ['orcamentoAtual', 'catalogoDoItem', 'classificarPorTexto', 'equipamentoInstalavel'],
   validarVenda: ['lerOrcamento', 'documentoValido'],
   prepararFechamento: ['contextoFechamento'],
@@ -50,4 +55,4 @@ for (const arquivo of await readdir(hooks)) {
   if (verificar) throw new Error('Bloco CRM desatualizado em ' + arquivo)
   await writeFile(url, atualizado)
 }
-if (total !== 11) throw new Error('Quantidade inesperada de blocos CRM: ' + total)
+if (total !== 15) throw new Error('Quantidade inesperada de blocos CRM: ' + total)

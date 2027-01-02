@@ -33,7 +33,7 @@ async function importarSchema(pb) {
     'users', 'empresa', 'clients', 'catalog_items', 'equipments', 'stock_items',
     'service_orders', 'service_reports', 'questionnaire_templates', 'feriados', 'crm_revendedores',
     'crm_etapas', 'crm_origens', 'crm_motivos_perda', 'crm_negociacoes', 'crm_negociacao_equipamentos',
-    'crm_interacoes', 'crm_tarefas', 'crm_propostas', 'crm_relatorios', 'bling_config',
+    'crm_interacoes', 'crm_tarefas', 'crm_propostas', 'crm_relatorios', 'bling_config', 'bling_escritas',
     'producao_ordens', 'consertos', 'conserto_etapas', 'conserto_ciencia',
   ]
   const ids = new Map(incluir.map((nome, i) => [nome, 'qalocal' + String(i).padStart(8, '0')]))
@@ -79,13 +79,31 @@ const origemHooks = path.join(raiz, 'pocketbase/hooks')
 const argumentos = ['--dir=' + db, '--hooksDir=' + hooks, '--migrationsDir=' + migracoes, '--automigrate=false']
 
 let simulacao, servidor, web, browser
+async function iniciarServidor() {
+  servidor = spawn(executavel, ['serve', ...argumentos, '--http=' + dbAddress, '--origins=' + appUrl], { stdio: 'ignore' })
+  for (let i = 0; i < 60; i++) {
+    const resposta = await fetch(dbUrl + '/api/health').catch(() => null)
+    if (resposta?.ok) return
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  throw new Error('O PocketBase local não respondeu.')
+}
+
+async function pararServidor() {
+  if (!servidor || servidor.exitCode !== null || servidor.signalCode !== null) return
+  await new Promise((resolve) => {
+    servidor.once('exit', resolve)
+    servidor.kill()
+  })
+}
+
 try {
   await mkdir(hooks)
   await mkdir(migracoes)
   simulacao = await blingSimulado()
   for (const nome of [
     'empresa_por_usuario', 'equipe', 'os_conflito', 'os_regras',
-    'crm_negociacoes', 'crm_negociacao_detalhe', 'crm_propostas', 'crm_fluxo', 'crm_fluxo_gatilho',
+    'crm_negociacoes', 'crm_negociacao_detalhe', 'crm_confirmacao_venda', 'crm_propostas', 'crm_fluxo', 'crm_fluxo_gatilho',
     'crm_agenda', 'crm_tarefas', 'crm_agendar', 'producao_ordens',
   ]) {
     const fonte = await readFile(path.join(origemHooks, nome + '.js'), 'utf8')
@@ -99,16 +117,16 @@ try {
 
   const inicializar = spawnSync(executavel, ['superuser', 'create', 'root@rota.example', senha, ...argumentos])
   assert.equal(inicializar.status, 0, 'Não foi possível iniciar a base descartável.')
-  servidor = spawn(executavel, ['serve', ...argumentos, '--http=' + dbAddress, '--origins=' + appUrl], { stdio: 'ignore' })
-  let resposta
-  for (let i = 0; i < 60 && !resposta?.ok; i++) {
-    resposta = await fetch(dbUrl + '/api/health').catch(() => null)
-    if (!resposta?.ok) await new Promise((resolve) => setTimeout(resolve, 100))
-  }
-  assert.ok(resposta?.ok, 'O PocketBase local não respondeu.')
+  await iniciarServidor()
   const pb = new PocketBase(dbUrl)
   await pb.collection('_superusers').authWithPassword('root@rota.example', senha)
   await importarSchema(pb)
+  await pararServidor()
+  const mig = '0139_trava_envio_bling_crm.js'
+  await writeFile(path.join(migracoes, mig), await readFile(path.join(raiz, 'pocketbase/migrations', mig)))
+  const schema = spawnSync(executavel, ['migrate', 'up', ...argumentos], { encoding: 'utf8' })
+  assert.equal(schema.status, 0, schema.stderr || schema.stdout || 'A migration da trava não foi aplicada.')
+  await iniciarServidor()
   const criarUsuario = (email, name, role) => pb.collection('users').create({ email, name, role, active: true, password: senha, passwordConfirm: senha })
   await criarUsuario(emailAdmin, 'Administrador QA', 'admin')
   const tech = await criarUsuario('tecnico@rota.example', 'Técnico QA', 'technician')
@@ -140,17 +158,13 @@ try {
   }
   await verificarFechamento({
     browser, pb, vendedor, signIn, salesEmail, appUrl, origins: new Set([dbUrl, appUrl]), empresas, tech,
-    pedidos: simulacao.pedidos, caminhoVisual: process.env.ROTA_QA_CAPTURA_VENDA,
+    pedidos: simulacao.pedidos, controlarResposta: simulacao.controlarResposta,
+    caminhoVisual: process.env.ROTA_QA_CAPTURA_VENDA,
   })
 } finally {
   await browser?.close()
   if (web) await new Promise((resolve) => web.httpServer.close(resolve))
-  if (servidor && servidor.exitCode === null && servidor.signalCode === null) {
-    await new Promise((resolve) => {
-      servidor.once('exit', resolve)
-      servidor.kill()
-    })
-  }
+  await pararServidor()
   await simulacao?.fechar()
   assert.equal(path.dirname(pasta), prefixo)
   await rm(pasta, { recursive: true, maxRetries: 4, retryDelay: 150 })
