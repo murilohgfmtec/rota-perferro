@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
+import CamposFechamentoVenda, { useFechamentoVenda } from './CamposFechamentoVenda'
 import {
   crmService,
   type DetalheNegociacao,
@@ -119,6 +120,9 @@ export default function NegociacaoDetalhe() {
   const [movendo, setMovendo] = useState(false)
   const [movimentoIncerto, setMovimentoIncerto] = useState<{ id: string; aviso: string }>()
   const movimentoEmCurso = useRef(false)
+  const etapaDestino = etapas.find((e) => e.id === moverEtapa)
+  const fecharVenda = moverAberto && !!etapaDestino?.eh_ganho && dados?.negociacao.status !== 'ganha'
+  const fechamento = useFechamentoVenda(fecharVenda ? id : undefined)
 
   const carregar = useCallback(
     (comIndicador = true) => {
@@ -192,12 +196,14 @@ export default function NegociacaoDetalhe() {
 
   const mover = async () => {
     if (!id || !moverEtapa || movimentoEmCurso.current || movimentoIncerto?.id === id) return
+    if (fecharVenda && !fechamento.pronto) return
     movimentoEmCurso.current = true
     setMovendo(true)
     try {
       const r = await crmService.moverNegociacao(id, moverEtapa, {
         motivo_perda_id: moverMotivo || undefined,
         motivo_perda_texto: moverTexto || undefined,
+        ...(fecharVenda ? { fechamento: fechamento.envio } : {}),
       })
       if (!r.ok) {
         const aviso = r.erro || 'Não foi possível mover.'
@@ -245,7 +251,6 @@ export default function NegociacaoDetalhe() {
 
   const n = dados.negociacao
   const podeCriarOs = n.status === 'ganha' || dados.etapa.eh_ganho
-  const etapaDestino = etapas.find((e) => e.id === moverEtapa)
   const osDoMesmoCliente = dados.equipamentos
 
   return (
@@ -584,7 +589,7 @@ export default function NegociacaoDetalhe() {
 
       {/* ---------- modal de mover ---------- */}
       <Dialog open={moverAberto} onOpenChange={setMoverAberto}>
-        <DialogContent className="bg-[#121926] border-slate-800 text-white max-w-sm">
+        <DialogContent className="max-h-[90dvh] overflow-y-auto bg-[#121926] border-slate-800 text-white max-w-md">
           <DialogHeader>
             <DialogTitle className="text-sm">Mover negociação</DialogTitle>
           </DialogHeader>
@@ -633,12 +638,18 @@ export default function NegociacaoDetalhe() {
               </div>
             )}
 
+            {fecharVenda && (
+              <CamposFechamentoVenda fechamento={fechamento} ocupado={movendo} grupo="venda-detalhe" />
+            )}
             <Button
               onClick={mover}
-              disabled={!moverEtapa || movendo || movimentoIncerto?.id === id}
+              disabled={!moverEtapa || movendo || movimentoIncerto?.id === id ||
+                (etapaDestino?.eh_perdido && !moverMotivo) || (fecharVenda && !fechamento.pronto)}
               className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-9"
             >
-              {movendo ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Mover'}
+              {movendo ? (
+                <><Loader2 className="mr-2 w-4 h-4 animate-spin" /> {fecharVenda ? 'Confirmando venda…' : 'Movendo…'}</>
+              ) : fecharVenda ? 'Confirmar venda' : 'Mover'}
             </Button>
             {movimentoIncerto?.id === id && movimentoIncerto && (
               <p role="status" className="text-xs text-amber-300">

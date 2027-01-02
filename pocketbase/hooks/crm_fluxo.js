@@ -190,6 +190,10 @@ routerAdd(
     ) {
       return e.forbiddenError('Sem permissão para processar esta venda.')
     }
+    const empresas = e.auth.getStringSlice('empresas')
+    if (e.auth.getString('role') !== 'admin' && empresas.length && !empresas.includes(neg.getString('empresa_id'))) {
+      return e.forbiddenError('Sem permissão para processar esta empresa.')
+    }
     if (neg.getString('status') !== 'ganha') {
       return e.json(400, { error: 'A negociação precisa estar em Venda Realizada.' })
     }
@@ -228,10 +232,10 @@ routerAdd(
                 'Informe uma quantidade válida no orçamento para “' + item.nome + '”.',
               )
             }
-            if (item.tipo !== 'part') continue
+            if (item.tipo === 'service' || item.instalavel) continue
             if (!item.catalogo) {
               throw new BadRequestError(
-                'Vincule a peça “' + item.nome + '” ao catálogo para conferir o estoque.',
+                'Vincule o item “' + item.nome + '” ao catálogo para conferir o estoque.',
               )
             }
             const atual = demanda.get(item.catalogo)
@@ -254,9 +258,7 @@ routerAdd(
               0,
             )
             if (saldo + 1e-9 < item.quantidade) {
-              faltas.push(
-                item.nome + ' (necessário ' + item.quantidade + ', disponível ' + saldo + ')',
-              )
+              faltas.push(item.nome + ' (necessário ' + item.quantidade + ', disponível ' + saldo + ')')
             }
           }
           if (faltas.length)
@@ -270,12 +272,12 @@ routerAdd(
           return (Array.isArray(itens) ? itens : []).map((linha) => {
             const item = linha || {}
             const catalogo = catalogoDoItem(app, item)
+            const tipo = catalogo?.getString('type') || classificarPorTexto(item)
             return {
               catalogo: catalogo?.id || '',
-              nome: String(
-                item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome',
-              ),
-              tipo: catalogo?.getString('type') || classificarPorTexto(item),
+              nome: String(item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome'),
+              tipo,
+              instalavel: tipo === 'product' && equipamentoInstalavel(catalogo, item),
               quantidade: Number(item.quantidade),
             }
           })
@@ -304,9 +306,7 @@ routerAdd(
           const nome = String(item.descricao || item.modelo || '').trim()
           if (!codigo && !nome) return null
           const regs = codigo
-            ? app.findRecordsByFilter('catalog_items', 'code = {:valor}', '', 2, 0, {
-                valor: codigo,
-              })
+            ? app.findRecordsByFilter('catalog_items', 'code = {:valor}', '', 2, 0, { valor: codigo })
             : app.findRecordsByFilter('catalog_items', 'name = {:valor}', '', 2, 0, { valor: nome })
           return regs.length === 1 ? regs[0] : null
         }
@@ -318,14 +318,10 @@ routerAdd(
             .replace(/[\u0300-\u036f]/g, '')
             .trim()
 
-          if (
-            /mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(
-              texto,
-            )
-          ) {
+          if (/mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)) {
             return 'service'
           }
-          if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack/.test(texto)) {
+          if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack|\bequipamentos?\b/.test(texto)) {
             return 'product'
           }
           if (
@@ -336,6 +332,23 @@ routerAdd(
             return 'part'
           }
           return ''
+        }
+
+        function equipamentoInstalavel(catalogo, item) {
+          const nome = catalogo?.getString('name') || item.descricao || item.modelo || ''
+          const modelo = catalogo?.getString('model') || item.modelo || ''
+          const codigo = catalogo?.getString('code') || item.produto_codigo || item.codigo || ''
+          const normalizar = (valor) => String(valor).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+          const componente = /\b(?:filtro|motor|peca|kit|refil|placa|bomba|suporte|tampa|correia|acessorio|componente)\b/
+          const nomeNormalizado = normalizar(nome)
+          const descreveEquipamentoCompleto = /^(?:climatizador|exaustor|equipamento)\b/.test(nomeNormalizado)
+          if (componente.test(normalizar(codigo)) || (componente.test(nomeNormalizado) && !descreveEquipamentoCompleto)) {
+            return false
+          }
+          const identificaModelo = (valor) => /(?:^|\b)(?:cp|ex)\s*-?\s*\d/i.test(String(valor))
+          if (identificaModelo(codigo) || identificaModelo(modelo)) return true
+          return classificarPorTexto({ descricao: nome }) === 'product' ||
+            classificarPorTexto({ descricao: modelo }) === 'product'
         }
 
         function documentoValido(valor) {
@@ -357,6 +370,7 @@ routerAdd(
         // Fim CRM inline
         validarVenda(e.app, neg)
         neg.set('ultima_interacao', new Date().toISOString())
+        neg.set('fechamento_local', '{}')
         e.app.save(neg)
         neg = e.app.findRecordById('crm_negociacoes', id)
       } catch (erro) {

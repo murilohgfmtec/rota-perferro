@@ -7,8 +7,10 @@ const funcoes = new Map(
   Array.from(fonte.matchAll(/^function (\w+)\([\s\S]*?^}/gm), ([codigo, nome]) => [nome, codigo]),
 )
 const dependencias = {
-  lerOrcamento: ['orcamentoAtual', 'catalogoDoItem', 'classificarPorTexto'],
+  lerOrcamento: ['orcamentoAtual', 'catalogoDoItem', 'classificarPorTexto', 'equipamentoInstalavel'],
   validarVenda: ['lerOrcamento', 'documentoValido'],
+  prepararFechamento: ['contextoFechamento'],
+  contextoFechamento: ['orcamentoAtual'],
 }
 const hooks = new URL('../pocketbase/hooks/', import.meta.url)
 const verificar = process.argv.includes('--check')
@@ -48,4 +50,4 @@ for (const arquivo of await readdir(hooks)) {
   if (verificar) throw new Error('Bloco CRM desatualizado em ' + arquivo)
   await writeFile(url, atualizado)
 }
-if (total !== 8) throw new Error('Quantidade inesperada de blocos CRM: ' + total)
+if (total !== 11) throw new Error('Quantidade inesperada de blocos CRM: ' + total)

@@ -195,12 +195,10 @@ routerAdd(
         .replace(/[\u0300-\u036f]/g, '')
         .trim()
 
-      if (
-        /mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)
-      ) {
+      if (/mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)) {
         return 'service'
       }
-      if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack/.test(texto)) {
+      if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack|\bequipamentos?\b/.test(texto)) {
         return 'product'
       }
       if (
@@ -414,12 +412,15 @@ routerAdd(
       return e.json(400, { error: 'Cliente não encontrado.' })
     }
     let etapaId = String(body.etapa_id || '')
+    if (etapaId && e.app.findRecordById('crm_etapas', etapaId).getBool('eh_ganho')) {
+      return e.json(400, { error: 'Crie a negociação em uma etapa aberta e use o fechamento da venda.' })
+    }
     if (!etapaId) {
       let primeira = null
       try {
         const achadas = $app.findRecordsByFilter(
           'crm_etapas',
-          'ativo = true && eh_perdido = false',
+          'ativo = true && eh_perdido = false && eh_ganho = false',
           'ordem',
           1,
           0,
@@ -552,6 +553,138 @@ routerAdd(
 )
 
 routerAdd(
+  'GET',
+  '/backend/v1/crm/negociacoes/{id}/fechamento',
+  (e) => {
+    if (!e.auth?.id) return e.unauthorizedError('auth required')
+    // CRM inline: podeFecharCrm, contextoFechamento, lerOrcamento
+    function podeFecharCrm(auth, negociacao) {
+      if (auth.getString('role') === 'admin') return true
+      const empresas = auth.getStringSlice('empresas')
+      const permissoes = JSON.parse(auth.getString('permissions') || 'null')
+      return (!empresas.length || empresas.includes(negociacao.getString('empresa_id'))) &&
+        (negociacao.getString('responsavel_id') === auth.id || permissoes?.crm?.edit === true)
+    }
+
+    function contextoFechamento(app, negociacao, itens) {
+      const proposta = orcamentoAtual(app, negociacao)
+      const equipamentoId = (vinculo) => vinculo.getString('equipment_id')
+      const cliente = negociacao.getString('client_id')
+      const equipamentos = cliente ? app.findRecordsByFilter('equipments', 'client_id = {:id}', 'name,id', 0, 0, { id: cliente })
+        .map((reg) => ({ id: reg.id, nome: reg.getString('name'), codigo: reg.getString('code') })) : []
+      const disponiveis = new Set(equipamentos.map((equipamento) => equipamento.id))
+      const selecionados = app.findRecordsByFilter('crm_negociacao_equipamentos', 'negociacao_id = {:id}', '', 0, 0, { id: negociacao.id })
+        .map(equipamentoId).filter((id) => disponiveis.has(id))
+      return {
+        referencia_orcamento: proposta ? $security.sha256(JSON.stringify([
+          proposta.id,
+          proposta.getString('versao'),
+          proposta.getString('updated') || proposta.getString('criado_em'),
+          proposta.getString('itens'),
+        ])) : '',
+        produtos: itens.flatMap((item, indice) => item.instalavel ? [{ indice, nome: item.nome, quantidade: item.quantidade }] : []),
+        tem_servico: itens.some((item) => item.tipo === 'service'),
+        equipamentos,
+        selecionados: [...new Set(selecionados)],
+      }
+    }
+
+    function orcamentoAtual(app, negociacao) {
+      const [proposta] = app.findRecordsByFilter(
+        'crm_propostas',
+        'negociacao_id = {:id}',
+        '-versao,-criado_em',
+        1,
+        0,
+        { id: negociacao.id },
+      )
+      return proposta
+    }
+
+    function lerOrcamento(app, negociacao) {
+      const proposta = orcamentoAtual(app, negociacao)
+      const bruto = proposta?.getString('itens')
+      const itens = bruto ? JSON.parse(bruto) : []
+      return (Array.isArray(itens) ? itens : []).map((linha) => {
+        const item = linha || {}
+        const catalogo = catalogoDoItem(app, item)
+        const tipo = catalogo?.getString('type') || classificarPorTexto(item)
+        return {
+          catalogo: catalogo?.id || '',
+          nome: String(item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome'),
+          tipo,
+          instalavel: tipo === 'product' && equipamentoInstalavel(catalogo, item),
+          quantidade: Number(item.quantidade),
+        }
+      })
+    }
+
+    function catalogoDoItem(app, item) {
+      if (item.catalog_item_id) {
+        const regs = app.findRecordsByFilter('catalog_items', 'id = {:id}', '', 1, 0, {
+          id: String(item.catalog_item_id),
+        })
+        if (regs.length) return regs[0]
+      }
+      const codigo = String(item.produto_codigo || item.codigo || '').trim()
+      const nome = String(item.descricao || item.modelo || '').trim()
+      if (!codigo && !nome) return null
+      const regs = codigo
+        ? app.findRecordsByFilter('catalog_items', 'code = {:valor}', '', 2, 0, { valor: codigo })
+        : app.findRecordsByFilter('catalog_items', 'name = {:valor}', '', 2, 0, { valor: nome })
+      return regs.length === 1 ? regs[0] : null
+    }
+
+    function classificarPorTexto(item) {
+      const texto = String(item.descricao || item.modelo || item.descricao_completa || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .trim()
+
+      if (/mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)) {
+        return 'service'
+      }
+      if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack|\bequipamentos?\b/.test(texto)) {
+        return 'product'
+      }
+      if (
+        /bomba|inversor|correia|rolamento|placa evaporativa|motor|helice|cubo|eixo|cabo|polia|swing/.test(
+          texto,
+        )
+      ) {
+        return 'part'
+      }
+      return ''
+    }
+
+    function equipamentoInstalavel(catalogo, item) {
+      const nome = catalogo?.getString('name') || item.descricao || item.modelo || ''
+      const modelo = catalogo?.getString('model') || item.modelo || ''
+      const codigo = catalogo?.getString('code') || item.produto_codigo || item.codigo || ''
+      const normalizar = (valor) => String(valor).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+      const componente = /\b(?:filtro|motor|peca|kit|refil|placa|bomba|suporte|tampa|correia|acessorio|componente)\b/
+      const nomeNormalizado = normalizar(nome)
+      const descreveEquipamentoCompleto = /^(?:climatizador|exaustor|equipamento)\b/.test(nomeNormalizado)
+      if (componente.test(normalizar(codigo)) || (componente.test(nomeNormalizado) && !descreveEquipamentoCompleto)) {
+        return false
+      }
+      const identificaModelo = (valor) => /(?:^|\b)(?:cp|ex)\s*-?\s*\d/i.test(String(valor))
+      if (identificaModelo(codigo) || identificaModelo(modelo)) return true
+      return classificarPorTexto({ descricao: nome }) === 'product' ||
+        classificarPorTexto({ descricao: modelo }) === 'product'
+    }
+    // Fim CRM inline
+    const id = e.request.pathValue('id')
+    const [neg] = e.app.findRecordsByFilter('crm_negociacoes', 'id = {:id}', '', 1, 0, { id })
+    if (!neg) return e.notFoundError('Negociação não encontrada.')
+    if (!podeFecharCrm(e.auth, neg)) return e.forbiddenError('Sem permissão para fechar esta negociação.')
+    return e.json(200, contextoFechamento(e.app, neg, lerOrcamento(e.app, neg)))
+  },
+  $apis.requireAuth(),
+)
+
+routerAdd(
   'POST',
   '/backend/v1/crm/negociacoes/{id}/mover',
   (e) => {
@@ -567,11 +700,16 @@ routerAdd(
     } catch (_) {
       return e.json(404, { error: 'Negociação não encontrada.' })
     }
-    const role = e.auth.getString('role')
-    const dono = neg.getString('responsavel_id') === userId
-    const podeMover =
-      role === 'admin' || dono || e.auth.getBool('permissions', 'crm', 'edit') === true
-    if (!podeMover) return e.forbiddenError('Sem permissão para mover esta negociação.')
+    // CRM inline: podeFecharCrm
+    function podeFecharCrm(auth, negociacao) {
+      if (auth.getString('role') === 'admin') return true
+      const empresas = auth.getStringSlice('empresas')
+      const permissoes = JSON.parse(auth.getString('permissions') || 'null')
+      return (!empresas.length || empresas.includes(negociacao.getString('empresa_id'))) &&
+        (negociacao.getString('responsavel_id') === auth.id || permissoes?.crm?.edit === true)
+    }
+    // Fim CRM inline
+    if (!podeFecharCrm(e.auth, neg)) return e.forbiddenError('Sem permissão para mover esta negociação.')
     let etapa = null
     try {
       etapa = $app.findRecordById('crm_etapas', novaEtapaId)
@@ -600,6 +738,15 @@ routerAdd(
     neg.set('etapa_id', novaEtapaId)
     neg.set('ultima_interacao', new Date().toISOString())
     if (ehGanho) {
+      if (body.fechamento !== undefined && (!body.fechamento || typeof body.fechamento !== 'object' || Array.isArray(body.fechamento))) {
+        return e.json(400, { error: 'Informe as decisões de fechamento em formato válido.' })
+      }
+      if (neg.getString('status') === 'ganha' && neg.getString('fluxo_em') && etapaAnteriorId === novaEtapaId) {
+        return e.json(200, { ok: true, etapa: { id: novaEtapaId, nome: etapa.getString('nome') }, status: 'ganha' })
+      }
+      const fechamento = { ...body.fechamento }
+      if (body.referencia_orcamento !== undefined) fechamento.referencia_orcamento = body.referencia_orcamento
+      neg.set('fechamento_local', JSON.stringify(fechamento))
       neg.set('status', 'ganha')
     } else if (ehPerdido) {
       neg.set('status', 'perdida')
@@ -680,10 +827,10 @@ onRecordUpdate((e) => {
             'Informe uma quantidade válida no orçamento para “' + item.nome + '”.',
           )
         }
-        if (item.tipo !== 'part') continue
+        if (item.tipo === 'service' || item.instalavel) continue
         if (!item.catalogo) {
           throw new BadRequestError(
-            'Vincule a peça “' + item.nome + '” ao catálogo para conferir o estoque.',
+            'Vincule o item “' + item.nome + '” ao catálogo para conferir o estoque.',
           )
         }
         const atual = demanda.get(item.catalogo)
@@ -720,12 +867,12 @@ onRecordUpdate((e) => {
       return (Array.isArray(itens) ? itens : []).map((linha) => {
         const item = linha || {}
         const catalogo = catalogoDoItem(app, item)
+        const tipo = catalogo?.getString('type') || classificarPorTexto(item)
         return {
           catalogo: catalogo?.id || '',
-          nome: String(
-            item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome',
-          ),
-          tipo: catalogo?.getString('type') || classificarPorTexto(item),
+          nome: String(item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome'),
+          tipo,
+          instalavel: tipo === 'product' && equipamentoInstalavel(catalogo, item),
           quantidade: Number(item.quantidade),
         }
       })
@@ -766,12 +913,10 @@ onRecordUpdate((e) => {
         .replace(/[\u0300-\u036f]/g, '')
         .trim()
 
-      if (
-        /mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)
-      ) {
+      if (/mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)) {
         return 'service'
       }
-      if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack/.test(texto)) {
+      if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack|\bequipamentos?\b/.test(texto)) {
         return 'product'
       }
       if (
@@ -782,6 +927,23 @@ onRecordUpdate((e) => {
         return 'part'
       }
       return ''
+    }
+
+    function equipamentoInstalavel(catalogo, item) {
+      const nome = catalogo?.getString('name') || item.descricao || item.modelo || ''
+      const modelo = catalogo?.getString('model') || item.modelo || ''
+      const codigo = catalogo?.getString('code') || item.produto_codigo || item.codigo || ''
+      const normalizar = (valor) => String(valor).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+      const componente = /\b(?:filtro|motor|peca|kit|refil|placa|bomba|suporte|tampa|correia|acessorio|componente)\b/
+      const nomeNormalizado = normalizar(nome)
+      const descreveEquipamentoCompleto = /^(?:climatizador|exaustor|equipamento)\b/.test(nomeNormalizado)
+      if (componente.test(normalizar(codigo)) || (componente.test(nomeNormalizado) && !descreveEquipamentoCompleto)) {
+        return false
+      }
+      const identificaModelo = (valor) => /(?:^|\b)(?:cp|ex)\s*-?\s*\d/i.test(String(valor))
+      if (identificaModelo(codigo) || identificaModelo(modelo)) return true
+      return classificarPorTexto({ descricao: nome }) === 'product' ||
+        classificarPorTexto({ descricao: modelo }) === 'product'
     }
 
     function documentoValido(valor) {

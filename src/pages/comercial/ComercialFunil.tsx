@@ -5,6 +5,7 @@ import pb from '@/lib/pocketbase/client'
 import { crmService, type EtapaFunil, type Negociacao } from '@/services/crm'
 import { useEmpresa } from '@/contexts/EmpresaContext'
 import ConsertosFunil from './ConsertosFunil'
+import CamposFechamentoVenda, { useFechamentoVenda } from './CamposFechamentoVenda'
 import { consertosService, type AvisoConserto } from '@/services/consertos'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -291,6 +292,9 @@ export default function ComercialFunil() {
   const [avisoMovimento, setAvisoMovimento] = useState('')
   const movimentosEmCurso = useRef(new Set<string>())
   const movimentosIncertos = useRef(new Set<string>())
+  const etapaDestino = etapas.find((e) => e.id === moverEtapa)
+  const fecharVenda = !!etapaDestino?.eh_ganho && !!moverNeg && moverNeg.status !== 'ganha'
+  const fechamento = useFechamentoVenda(fecharVenda ? moverNeg?.id : undefined)
 
   /**
    * EMPRESA ATIVA (dono, 18/12/2026): "aplique o filtro em todas as telas".
@@ -463,6 +467,7 @@ export default function ComercialFunil() {
     if (movimentosEmCurso.current.has(id) || movimentosIncertos.current.has(id)) return
     const etapa = etapas.find((e) => e.id === moverEtapa)
     if (!etapa) return
+    if (fecharVenda && !fechamento.pronto) return
     if (etapa.eh_perdido && !moverMotivo) {
       return toast.error('Escolha o motivo da perda.')
     }
@@ -472,6 +477,7 @@ export default function ComercialFunil() {
       const r = await crmService.moverNegociacao(moverNeg.id, moverEtapa, {
         motivo_perda_id: moverMotivo || undefined,
         motivo_perda_texto: moverTexto || undefined,
+        ...(fecharVenda ? { fechamento: fechamento.envio } : {}),
       })
       if (r.incerto) {
         movimentosIncertos.current.add(id)
@@ -495,7 +501,7 @@ export default function ComercialFunil() {
     if (!neg || neg.etapa_id === etapaId) return
     const etapa = etapas.find((e) => e.id === etapaId)
     if (!etapa) return
-    if (etapa.eh_perdido) {
+    if (etapa.eh_perdido || (etapa.eh_ganho && neg.status !== 'ganha')) {
       setMoverNeg(neg)
       setMoverEtapa(etapaId)
       setMoverMotivo('')
@@ -521,8 +527,6 @@ export default function ComercialFunil() {
       movimentosEmCurso.current.delete(negId)
     }
   }
-
-  const etapaDestino = etapas.find((e) => e.id === moverEtapa)
 
   /**
    * AVISO DE ENTRADA — "ao entrar um aviso de que existe avaliações para fazer
@@ -966,7 +970,7 @@ export default function ComercialFunil() {
           </Dialog>
 
           <Dialog open={!!moverNeg} onOpenChange={(v) => !v && setMoverNeg(null)}>
-            <DialogContent className="bg-[#121926] border-slate-700 text-slate-100 max-w-md">
+            <DialogContent className="max-h-[90dvh] overflow-y-auto bg-[#121926] border-slate-700 text-slate-100 max-w-md">
               <DialogHeader>
                 <DialogTitle className="text-sm font-bold">Mover negociação</DialogTitle>
               </DialogHeader>
@@ -1027,11 +1031,8 @@ export default function ComercialFunil() {
                     </div>
                   </>
                 )}
-                {etapaDestino?.eh_ganho && (
-                  <p className="text-[11px] text-emerald-300 bg-emerald-950/30 border border-emerald-900/50 rounded p-2">
-                    Esta etapa marca a venda como ganha. O pedido no Bling é criado automaticamente,
-                    se os itens tiverem vínculo com o catálogo.
-                  </p>
+                {fecharVenda && (
+                  <CamposFechamentoVenda fechamento={fechamento} ocupado={movendo} grupo="venda-funil" />
                 )}
                 <Button
                   onClick={() => void confirmarMover()}
@@ -1039,11 +1040,13 @@ export default function ComercialFunil() {
                     !moverEtapa ||
                     movendo ||
                     Boolean(moverNeg && movimentosIncertos.current.has(moverNeg.id)) ||
-                    (etapaDestino?.eh_perdido && !moverMotivo)
+                    (etapaDestino?.eh_perdido && !moverMotivo) || (fecharVenda && !fechamento.pronto)
                   }
                   className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-9"
                 >
-                  {movendo ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Mover'}
+                  {movendo ? (
+                    <><Loader2 className="mr-2 w-4 h-4 animate-spin" /> {fecharVenda ? 'Confirmando venda…' : 'Movendo…'}</>
+                  ) : fecharVenda ? 'Confirmar venda' : 'Mover'}
                 </Button>
                 {moverNeg && movimentosIncertos.current.has(moverNeg.id) && (
                   <p role="status" className="text-xs text-amber-300">

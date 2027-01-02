@@ -128,7 +128,9 @@ Mostrar o que será apagado e pedir confirmação · não apagar OS com relatór
 
 ### R-21 · O orçamento define as ordens da venda
 
-Toda venda realizada segue o fluxo de pedido do Bling. Itens físicos geram uma OP no Rota e itens de serviço geram uma OS. Um orçamento misto gera as duas ordens.
+Toda venda realizada segue o fluxo de pedido em aberto no Bling da empresa da negociação. Itens físicos geram uma OP no Rota. Para equipamentos, o vendedor decide se cadastra no cliente uma unidade por equipamento vendido e abre uma OS de instalação vinculada a essas unidades.
+
+Se o orçamento incluir serviço, o vendedor seleciona um ou mais equipamentos do cliente. Se o cliente ainda não tiver equipamento, o vendedor informa os dados de um novo. Em vendas mistas, o vendedor também pode indicar os equipamentos que serão cadastrados pela própria venda. A OS já nasce com os equipamentos vinculados. Um orçamento somente de serviço não gera OP.
 
 Antes do fechamento, o cliente precisa de CPF ou CNPJ válido. Para peças e revenda, some as quantidades repetidas por item de catálogo e confira o estoque geral compartilhado. Estoque de técnico não entra nessa conta. Quantidade insuficiente mantém a negociação na etapa anterior.
 
