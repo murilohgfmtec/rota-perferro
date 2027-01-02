@@ -211,3 +211,10 @@ Apaguei **nada**, porque a limpeza exige `role='admin'` e eu não tenho a senha 
 - A decisão usa a versão do orçamento exibida ao vendedor. A venda, os equipamentos e as ordens locais são salvos juntos. O pedido em aberto segue a conta e a unidade fiscal do Bling da empresa da negociação.
 - A opção de instalação usa os modelos e termos de equipamento reconhecidos no catálogo. Produtos genéricos entram no fechamento com OP, pedido e validação do estoque geral.
 - A bancada isolada de `tests/e2e/fechamento-venda.mjs` verificou os pedidos na Perferro, GF PR e GF MT com o Bling simulado. Para repetir, execute `node scripts/qa-fechamento.mjs` com `ROTA_QA_POCKETBASE_BIN` apontando para o PocketBase local e Playwright instalado. `ROTA_QA_PLAYWRIGHT` aceita o caminho do Playwright da bancada quando ele está fora das dependências do projeto. Nenhuma publicação realizada.
+
+## Confirmação local da venda e envio ao Bling
+
+- O funil consulta a confirmação local durante o envio único do fechamento. Assim que o servidor confirma a gravação da venda e das ordens, a tela atualiza o cartão e permite acompanhar o pedido pelo detalhe da negociação.
+- A migration 0139 cria uma chave única por negociação em `bling_escritas`. O Rota reserva a tentativa antes de enviar à conta do Bling e conserva a reserva se a resposta se perder ou não confirmar o número.
+- Em caso inconclusivo, confira o pedido na conta de origem pela referência interna `Venda Rota <id>`. Vincule o número existente quando for encontrado. A reserva só deve ser liberada para novo envio se houver evidência de que o Bling não criou o pedido.
+- A bancada com Bling simulado verificou a atualização do funil com resposta retida, a perda de resposta após aceitação e o bloqueio de novos envios. As APIs e o pacote da prévia ainda precisam de verificação antes de qualquer publicação.

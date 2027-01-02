@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 export async function verificarFechamento({
-  browser, pb, vendedor, signIn, salesEmail, appUrl, origins, empresas, tech, pedidos, caminhoVisual,
+  browser, pb, vendedor, signIn, salesEmail, appUrl, origins, empresas, tech, pedidos, controlarResposta, caminhoVisual,
 }) {
   for (const url of [appUrl, pb.baseURL, vendedor.baseURL]) {
     assert.equal(new URL(url).hostname, '127.0.0.1', 'A bancada de fechamento só aceita serviços locais.')
@@ -53,7 +53,7 @@ export async function verificarFechamento({
   const uri = ({ neg }) => '/backend/v1/crm/negociacoes/' + neg.id
   const info = (caso) => vendedor.send(uri(caso) + '/fechamento')
   const fechar = (caso, fechamento) => vendedor.send(uri(caso) + '/mover', {
-    method: 'POST', body: { etapa_id: finalizada.id, fechamento },
+    method: 'POST', body: { etapa_id: finalizada.id, fechamento }, requestKey: null,
   })
   const aparelhos = (caso) => equipamentos.getFullList({
     filter: pb.filter('client_id = {:id}', { id: caso.cliente.id }),
@@ -89,6 +89,7 @@ export async function verificarFechamento({
   }
 
   const vendaProduto = await preparar('Equipamento instalado QA', contas[0], [item(produto, 2)])
+  const respostaLenta = controlarResposta(vendaProduto.nome)
   assert.equal((await info(vendaProduto)).produtos[0].quantidade, 2)
   await assert.rejects(() => fechar(vendaProduto), { status: 400 })
   assert.equal((await aparelhos(vendaProduto)).length, 0)
@@ -97,6 +98,16 @@ export async function verificarFechamento({
   await context.route('**/*', (route) => origins.has(new URL(route.request().url()).origin) ? route.continue() : route.abort())
   try {
     const pagina = await signIn(context, salesEmail)
+    let respostaDaVendaTerminou = false
+    let confirmacoesDaTela = 0
+    pagina.on('request', (req) => {
+      if (req.method() === 'POST' && req.url().endsWith(uri(vendaProduto) + '/mover')) confirmacoesDaTela++
+    })
+    pagina.on('response', (res) => {
+      if (res.request().method() === 'POST' && res.url().endsWith(uri(vendaProduto) + '/mover')) {
+        respostaDaVendaTerminou = true
+      }
+    })
     await pagina.evaluate((id) => localStorage.setItem('rota.empresa_ativa', id), contas[0].empresa.id)
     await pagina.goto(appUrl + '/comercial/funil')
     const cartao = pagina.getByText(vendaProduto.nome, { exact: true }).filter({ visible: true })
@@ -111,8 +122,26 @@ export async function verificarFechamento({
     assert.equal(await confirmar.isDisabled(), true)
     await sim.check()
     await confirmar.click()
-    await dialogo.waitFor({ state: 'hidden' })
+    await dialogo.waitFor({ state: 'hidden', timeout: 5_000 })
+    await pagina.getByText('Venda realizada.', { exact: true }).waitFor()
+    assert.equal(respostaDaVendaTerminou, false)
+    assert.equal(confirmacoesDaTela, 1)
+    assert.equal((await negociacoes.getOne(vendaProduto.neg.id)).status, 'ganha')
+    await pagina.getByRole('button', { name: /Venda Realizada QA/ }).first().waitFor()
+    await cartao.waitFor()
+
+    await respostaLenta.recebido
+    await fechar(vendaProduto, { criar_equipamentos: true })
+    await negociacoes.update(vendaProduto.neg.id, { descricao: vendaProduto.nome })
+    assert.equal(pedidos.filter(({ payload }) => payload.observacoes === vendaProduto.nome).length, 1)
+    const respostaFinal = pagina.waitForResponse((res) =>
+      res.request().method() === 'POST' && res.url().endsWith(uri(vendaProduto) + '/mover'),
+    )
+    respostaLenta.liberar()
+    await respostaFinal
+    console.log('✓ Funil mostrou a venda enquanto o POST aguardava o Bling; nova tentativa não enviou outro pedido')
   } finally {
+    respostaLenta.liberar()
     await context.close()
   }
 
@@ -160,6 +189,66 @@ export async function verificarFechamento({
   assert.deepEqual(new Set(osServico.equipment_ids), new Set([a.id, b.id]))
   assert.equal(osServico.empresa_id, empresas.mt.id)
   console.log('✓ Serviço com dois equipamentos: uma OS vinculada, pedido GF MT e nenhuma OP; seleção de outro cliente bloqueada')
+
+  const vendaSemResposta = await preparar('Pedido aceito com conexão perdida QA', contas[2], [item(produto, 1)])
+  const respostaPerdida = controlarResposta(vendaSemResposta.nome, true)
+  const primeiraTentativa = fechar(vendaSemResposta, { criar_equipamentos: true })
+  await respostaPerdida.recebido
+  await fechar(vendaSemResposta, { criar_equipamentos: true })
+  respostaPerdida.liberar()
+  await primeiraTentativa
+  await negociacoes.update(vendaSemResposta.neg.id, { descricao: vendaSemResposta.nome })
+  const confirmacaoSemPedido = await vendedor.send(uri(vendaSemResposta) + '/confirmacao')
+  assert.equal(confirmacaoSemPedido.fluxo_confirmado, true)
+  assert.equal(confirmacaoSemPedido.pedido_estado, 'atencao')
+  assert.equal(confirmacaoSemPedido.pedido_bling, '')
+  const recibo = await pb.collection('bling_escritas').getFirstListItem(
+    pb.filter('chave_envio_crm = {:chave}', { chave: 'crm:venda:' + vendaSemResposta.neg.id }),
+  )
+  assert.equal(recibo.status, 'indeterminado')
+  const enviosSemResposta = pedidos.filter(({ payload }) => payload.observacoes === vendaSemResposta.nome)
+  assert.equal(enviosSemResposta.length, 1)
+  assert.equal(enviosSemResposta[0].conta, 'gf')
+  assert.match(enviosSemResposta[0].payload.observacoesInternas, new RegExp(vendaSemResposta.neg.id))
+  console.log('✓ Pedido aceito sem resposta: venda preservada, envio em conferência e novo POST bloqueado')
+
+  const vendaErroGateway = await preparar('Venda gravada com resposta 502 QA', contas[0], [item(produto, 1)])
+  const contextoGateway = await browser.newContext({ serviceWorkers: 'block' })
+  await contextoGateway.route('**/*', (route) => origins.has(new URL(route.request().url()).origin) ? route.continue() : route.abort())
+  let liberarLeituras
+  const aguardarGateway = new Promise((resolve) => { liberarLeituras = resolve })
+  let postsGateway = 0
+  try {
+    const pagina = await signIn(contextoGateway, salesEmail)
+    await pagina.route('**' + uri(vendaErroGateway) + '/confirmacao', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      await aguardarGateway
+      await route.fallback().catch(() => {})
+    })
+    await pagina.route('**' + uri(vendaErroGateway) + '/mover', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback()
+      postsGateway++
+      const gravada = await route.fetch({ maxRetries: 0 })
+      assert.ok(gravada.ok())
+      await route.fulfill({ response: gravada, status: 502, json: { error: 'Falha simulada no gateway' } })
+      liberarLeituras()
+    })
+    await pagina.goto(appUrl + '/comercial/negociacao/' + vendaErroGateway.neg.id)
+    await pagina.getByRole('button', { name: 'Mover etapa' }).click()
+    const dialogo = pagina.getByRole('dialog', { name: 'Mover negociação' })
+    await dialogo.getByRole('combobox').first().click()
+    await pagina.getByRole('option', { name: finalizada.nome }).click()
+    await dialogo.getByRole('radio', { name: 'Sim, cadastrar e criar OS de instalação' }).check()
+    await dialogo.getByRole('button', { name: 'Confirmar venda' }).click()
+    await dialogo.waitFor({ state: 'hidden', timeout: 5_000 })
+    await pagina.getByText('Venda realizada.', { exact: true }).waitFor()
+    assert.equal(postsGateway, 1)
+    await validarVenda(vendaErroGateway, true)
+    console.log('✓ Resposta 502 do Rota após gravar: leitura confirmou a venda sem repetir pedido ou gravação')
+  } finally {
+    liberarLeituras()
+    await contextoGateway.close()
+  }
 
   const servicoNovo = await preparar('Serviço com cadastro QA', contas[0], [item(servico, 1)])
   await assert.rejects(() => fechar(servicoNovo, { novo_equipamento: { nome: ' ' } }), { status: 400 })
@@ -225,9 +314,19 @@ export async function verificarFechamento({
   assert.equal((await aparelhos(revendaInsumo)).length, 0)
   console.log('✓ Produto genérico: estoque validado, OP e pedido GF PR, sem cadastro nem instalação')
 
+  const semConta = await pb.collection('empresa').create({ apelido: 'Empresa sem conta fiscal QA', ativa: true })
+  const vendaSemConta = await preparar('Venda com conta fiscal desconhecida QA', { empresa: semConta }, [item(produto, 1)])
+  await fechar(vendaSemConta, { criar_equipamentos: false })
+  const confirmacaoSemConta = await vendedor.send(uri(vendaSemConta) + '/confirmacao')
+  assert.equal(confirmacaoSemConta.fluxo_confirmado, true)
+  assert.equal(confirmacaoSemConta.pedido_estado, 'atencao')
+  assert.equal(pedidos.some(({ payload }) => payload.observacoes === vendaSemConta.nome), false)
+  console.log('✓ Empresa sem conta fiscal identificada preservou a venda sem mandar pedido à Perferro')
+
   const vendaForaDaEmpresa = await preparar('Peça fora da empresa QA', contas[2], [item(peca, 1)])
   await pb.collection('users').update(vendedor.authStore.record.id, { empresas: [empresas.perferro.id] })
   await assert.rejects(() => info(vendaForaDaEmpresa), { status: 403 })
+  await assert.rejects(() => vendedor.send(uri(vendaForaDaEmpresa) + '/confirmacao'), { status: 403 })
   await assert.rejects(() => fechar(vendaForaDaEmpresa, {}), { status: 403 })
   await assert.rejects(() => vendedor.collection('crm_negociacoes').update(vendaForaDaEmpresa.neg.id, {
     etapa_id: finalizada.id, status: 'ganha',
