@@ -1032,7 +1032,11 @@ export default function ComercialFunil() {
                   </>
                 )}
                 {fecharVenda && (
-                  <CamposFechamentoVenda fechamento={fechamento} ocupado={movendo} grupo="venda-funil" />
+                  <CamposFechamentoVenda
+                    fechamento={fechamento}
+                    ocupado={movendo}
+                    grupo="venda-funil"
+                  />
                 )}
                 <Button
                   onClick={() => void confirmarMover()}
@@ -1040,13 +1044,21 @@ export default function ComercialFunil() {
                     !moverEtapa ||
                     movendo ||
                     Boolean(moverNeg && movimentosIncertos.current.has(moverNeg.id)) ||
-                    (etapaDestino?.eh_perdido && !moverMotivo) || (fecharVenda && !fechamento.pronto)
+                    (etapaDestino?.eh_perdido && !moverMotivo) ||
+                    (fecharVenda && !fechamento.pronto)
                   }
                   className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-9"
                 >
                   {movendo ? (
-                    <><Loader2 className="mr-2 w-4 h-4 animate-spin" /> {fecharVenda ? 'Confirmando venda…' : 'Movendo…'}</>
-                  ) : fecharVenda ? 'Confirmar venda' : 'Mover'}
+                    <>
+                      <Loader2 className="mr-2 w-4 h-4 animate-spin" />{' '}
+                      {fecharVenda ? 'Confirmando venda…' : 'Movendo…'}
+                    </>
+                  ) : fecharVenda ? (
+                    'Confirmar venda'
+                  ) : (
+                    'Mover'
+                  )}
                 </Button>
                 {moverNeg && movimentosIncertos.current.has(moverNeg.id) && (
                   <p role="status" className="text-xs text-amber-300">

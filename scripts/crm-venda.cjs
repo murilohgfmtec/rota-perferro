@@ -8,7 +8,9 @@ function classificarPorTexto(item) {
   if (/mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)) {
     return 'service'
   }
-  if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack|\bequipamentos?\b/.test(texto)) {
+  if (
+    /^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack|\bequipamentos?\b/.test(texto)
+  ) {
     return 'product'
   }
   if (
@@ -70,17 +72,30 @@ function equipamentoInstalavel(catalogo, item) {
   const nome = catalogo?.getString('name') || item.descricao || item.modelo || ''
   const modelo = catalogo?.getString('model') || item.modelo || ''
   const codigo = catalogo?.getString('code') || item.produto_codigo || item.codigo || ''
-  const normalizar = (valor) => String(valor).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
-  const componente = /\b(?:filtro|motor|peca|kit|refil|placa|bomba|suporte|tampa|correia|acessorio|componente)\b/
+  const normalizar = (valor) =>
+    String(valor)
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+  const componente =
+    /\b(?:filtro|motor|peca|kit|refil|placa|bomba|suporte|tampa|correia|acessorio|componente)\b/
   const nomeNormalizado = normalizar(nome)
-  const descreveEquipamentoCompleto = /^(?:climatizador|exaustor|equipamento)\b/.test(nomeNormalizado)
-  if (componente.test(normalizar(codigo)) || (componente.test(nomeNormalizado) && !descreveEquipamentoCompleto)) {
+  const descreveEquipamentoCompleto = /^(?:climatizador|exaustor|equipamento)\b/.test(
+    nomeNormalizado,
+  )
+  if (
+    componente.test(normalizar(codigo)) ||
+    (componente.test(nomeNormalizado) && !descreveEquipamentoCompleto)
+  ) {
     return false
   }
   const identificaModelo = (valor) => /(?:^|\b)(?:cp|ex)\s*-?\s*\d/i.test(String(valor))
   if (identificaModelo(codigo) || identificaModelo(modelo)) return true
-  return classificarPorTexto({ descricao: nome }) === 'product' ||
+  return (
+    classificarPorTexto({ descricao: nome }) === 'product' ||
     classificarPorTexto({ descricao: modelo }) === 'product'
+  )
 }
 
 function lerOrcamento(app, negociacao) {
@@ -231,27 +246,42 @@ function podeFecharCrm(auth, negociacao) {
   if (auth.getString('role') === 'admin') return true
   const empresas = auth.getStringSlice('empresas')
   const permissoes = JSON.parse(auth.getString('permissions') || 'null')
-  return (!empresas.length || empresas.includes(negociacao.getString('empresa_id'))) &&
+  return (
+    (!empresas.length || empresas.includes(negociacao.getString('empresa_id'))) &&
     (negociacao.getString('responsavel_id') === auth.id || permissoes?.crm?.edit === true)
+  )
 }
 
 function contextoFechamento(app, negociacao, itens) {
   const proposta = orcamentoAtual(app, negociacao)
   const equipamentoId = (vinculo) => vinculo.getString('equipment_id')
   const cliente = negociacao.getString('client_id')
-  const equipamentos = cliente ? app.findRecordsByFilter('equipments', 'client_id = {:id}', 'name,id', 0, 0, { id: cliente })
-    .map((reg) => ({ id: reg.id, nome: reg.getString('name'), codigo: reg.getString('code') })) : []
+  const equipamentos = cliente
+    ? app
+        .findRecordsByFilter('equipments', 'client_id = {:id}', 'name,id', 0, 0, { id: cliente })
+        .map((reg) => ({ id: reg.id, nome: reg.getString('name'), codigo: reg.getString('code') }))
+    : []
   const disponiveis = new Set(equipamentos.map((equipamento) => equipamento.id))
-  const selecionados = app.findRecordsByFilter('crm_negociacao_equipamentos', 'negociacao_id = {:id}', '', 0, 0, { id: negociacao.id })
-    .map(equipamentoId).filter((id) => disponiveis.has(id))
+  const selecionados = app
+    .findRecordsByFilter('crm_negociacao_equipamentos', 'negociacao_id = {:id}', '', 0, 0, {
+      id: negociacao.id,
+    })
+    .map(equipamentoId)
+    .filter((id) => disponiveis.has(id))
   return {
-    referencia_orcamento: proposta ? $security.sha256(JSON.stringify([
-      proposta.id,
-      proposta.getString('versao'),
-      proposta.getString('updated') || proposta.getString('criado_em'),
-      proposta.getString('itens'),
-    ])) : '',
-    produtos: itens.flatMap((item, indice) => item.instalavel ? [{ indice, nome: item.nome, quantidade: item.quantidade }] : []),
+    referencia_orcamento: proposta
+      ? $security.sha256(
+          JSON.stringify([
+            proposta.id,
+            proposta.getString('versao'),
+            proposta.getString('updated') || proposta.getString('criado_em'),
+            proposta.getString('itens'),
+          ]),
+        )
+      : '',
+    produtos: itens.flatMap((item, indice) =>
+      item.instalavel ? [{ indice, nome: item.nome, quantidade: item.quantidade }] : [],
+    ),
     tem_servico: itens.some((item) => item.tipo === 'service'),
     equipamentos,
     selecionados: [...new Set(selecionados)],
@@ -262,39 +292,59 @@ function prepararFechamento(app, negociacao, itens, decisao) {
   const contexto = contextoFechamento(app, negociacao, itens)
   const { produtos, tem_servico, equipamentos } = contexto
   const opcoes = decisao || {}
-  if (opcoes.referencia_orcamento !== undefined && opcoes.referencia_orcamento !== contexto.referencia_orcamento) {
+  if (
+    opcoes.referencia_orcamento !== undefined &&
+    opcoes.referencia_orcamento !== contexto.referencia_orcamento
+  ) {
     throw new BadRequestError('O orçamento mudou. Abra a confirmação de venda novamente.')
   }
   if (produtos.length && typeof opcoes.criar_equipamentos !== 'boolean') {
-    throw new BadRequestError('Informe se os equipamentos vendidos devem ser cadastrados e instalados.')
+    throw new BadRequestError(
+      'Informe se os equipamentos vendidos devem ser cadastrados e instalados.',
+    )
   }
   const criar = produtos.length > 0 && opcoes.criar_equipamentos === true
   const usarNovos = opcoes.usar_equipamentos_da_venda === true
   const ids = opcoes.equipamentos_ids ?? []
   const novo = opcoes.novo_equipamento
-  if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string') ||
-      ids.length !== new Set(ids).size || ids.length > 99) {
+  if (
+    !Array.isArray(ids) ||
+    ids.some((id) => typeof id !== 'string') ||
+    ids.length !== new Set(ids).size ||
+    ids.length > 99
+  ) {
     throw new BadRequestError('Selecione até 99 equipamentos distintos.')
   }
   const disponiveis = new Set(equipamentos.map((equipamento) => equipamento.id))
   if (ids.some((id) => !disponiveis.has(id))) {
-    throw new BadRequestError('Os equipamentos selecionados devem pertencer ao cliente da negociação.')
+    throw new BadRequestError(
+      'Os equipamentos selecionados devem pertencer ao cliente da negociação.',
+    )
   }
   if (tem_servico) {
     if (usarNovos && (!criar || novo || ids.length)) {
-      throw new BadRequestError('Para usar os equipamentos da venda, confirme o cadastro e escolha somente essa opção.')
+      throw new BadRequestError(
+        'Para usar os equipamentos da venda, confirme o cadastro e escolha somente essa opção.',
+      )
     }
     if (!usarNovos && (equipamentos.length ? !ids.length || novo : !novo || ids.length)) {
-      throw new BadRequestError(equipamentos.length
-        ? 'Selecione os equipamentos do cliente que vão receber o serviço.'
-        : 'Cadastre um equipamento para executar o serviço.')
+      throw new BadRequestError(
+        equipamentos.length
+          ? 'Selecione os equipamentos do cliente que vão receber o serviço.'
+          : 'Cadastre um equipamento para executar o serviço.',
+      )
     }
   } else if (usarNovos || novo || ids.length) {
     throw new BadRequestError('Só selecione equipamentos para um serviço no orçamento.')
   }
-  if (criar && (produtos.some((item) => !Number.isInteger(item.quantidade)) ||
-      produtos.reduce((total, item) => total + item.quantidade, 0) > 99)) {
-    throw new BadRequestError('Informe quantidades inteiras para cadastrar até 99 equipamentos nesta venda.')
+  if (
+    criar &&
+    (produtos.some((item) => !Number.isInteger(item.quantidade)) ||
+      produtos.reduce((total, item) => total + item.quantidade, 0) > 99)
+  ) {
+    throw new BadRequestError(
+      'Informe quantidades inteiras para cadastrar até 99 equipamentos nesta venda.',
+    )
   }
   const cadastro = {}
   if (novo) {
@@ -303,7 +353,8 @@ function prepararFechamento(app, negociacao, itens, decisao) {
         throw new BadRequestError('Informe dados válidos para o novo equipamento.')
       }
       cadastro[chave] = String(novo[chave] || '').trim()
-      if (cadastro[chave].length > 250) throw new BadRequestError('Limite de 250 caracteres por campo do equipamento.')
+      if (cadastro[chave].length > 250)
+        throw new BadRequestError('Limite de 250 caracteres por campo do equipamento.')
     }
     if (!cadastro.nome) throw new BadRequestError('Informe o nome do novo equipamento.')
   }

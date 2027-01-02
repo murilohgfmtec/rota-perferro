@@ -6,7 +6,14 @@ export interface FechamentoVenda {
   referencia_orcamento?: string
   criar_equipamentos?: boolean
   equipamentos_ids?: string[]
-  novo_equipamento?: { nome: string; tipo?: string; marca?: string; modelo?: string; serie?: string; local?: string }
+  novo_equipamento?: {
+    nome: string
+    tipo?: string
+    marca?: string
+    modelo?: string
+    serie?: string
+    local?: string
+  }
   usar_equipamentos_da_venda?: boolean
 }
 
@@ -766,11 +773,18 @@ export const crmService = {
   },
 
   async dadosFechamento(id: string): Promise<DadosFechamentoVenda> {
-    const { ok, corpo } = await consultarCrm(`negociacoes/${encodeURIComponent(id)}/fechamento`, 15_000)
+    const { ok, corpo } = await consultarCrm(
+      `negociacoes/${encodeURIComponent(id)}/fechamento`,
+      15_000,
+    )
     if (!ok) throw new Error(corpo.error || corpo.message || 'Não foi possível preparar a venda.')
-    if (!Array.isArray(corpo.produtos) || !Array.isArray(corpo.equipamentos) ||
-        !Array.isArray(corpo.selecionados) || typeof corpo.tem_servico !== 'boolean' ||
-        typeof corpo.referencia_orcamento !== 'string') {
+    if (
+      !Array.isArray(corpo.produtos) ||
+      !Array.isArray(corpo.equipamentos) ||
+      !Array.isArray(corpo.selecionados) ||
+      typeof corpo.tem_servico !== 'boolean' ||
+      typeof corpo.referencia_orcamento !== 'string'
+    ) {
       throw new Error('A resposta de fechamento da venda está incompleta.')
     }
     return corpo as DadosFechamentoVenda

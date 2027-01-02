@@ -7,7 +7,12 @@ const funcoes = new Map(
   Array.from(fonte.matchAll(/^function (\w+)\([\s\S]*?^}/gm), ([codigo, nome]) => [nome, codigo]),
 )
 const dependencias = {
-  lerOrcamento: ['orcamentoAtual', 'catalogoDoItem', 'classificarPorTexto', 'equipamentoInstalavel'],
+  lerOrcamento: [
+    'orcamentoAtual',
+    'catalogoDoItem',
+    'classificarPorTexto',
+    'equipamentoInstalavel',
+  ],
   validarVenda: ['lerOrcamento', 'documentoValido'],
   prepararFechamento: ['contextoFechamento'],
   contextoFechamento: ['orcamentoAtual'],

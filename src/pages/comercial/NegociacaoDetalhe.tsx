@@ -121,7 +121,8 @@ export default function NegociacaoDetalhe() {
   const [movimentoIncerto, setMovimentoIncerto] = useState<{ id: string; aviso: string }>()
   const movimentoEmCurso = useRef(false)
   const etapaDestino = etapas.find((e) => e.id === moverEtapa)
-  const fecharVenda = moverAberto && !!etapaDestino?.eh_ganho && dados?.negociacao.status !== 'ganha'
+  const fecharVenda =
+    moverAberto && !!etapaDestino?.eh_ganho && dados?.negociacao.status !== 'ganha'
   const fechamento = useFechamentoVenda(fecharVenda ? id : undefined)
 
   const carregar = useCallback(
@@ -639,17 +640,33 @@ export default function NegociacaoDetalhe() {
             )}
 
             {fecharVenda && (
-              <CamposFechamentoVenda fechamento={fechamento} ocupado={movendo} grupo="venda-detalhe" />
+              <CamposFechamentoVenda
+                fechamento={fechamento}
+                ocupado={movendo}
+                grupo="venda-detalhe"
+              />
             )}
             <Button
               onClick={mover}
-              disabled={!moverEtapa || movendo || movimentoIncerto?.id === id ||
-                (etapaDestino?.eh_perdido && !moverMotivo) || (fecharVenda && !fechamento.pronto)}
+              disabled={
+                !moverEtapa ||
+                movendo ||
+                movimentoIncerto?.id === id ||
+                (etapaDestino?.eh_perdido && !moverMotivo) ||
+                (fecharVenda && !fechamento.pronto)
+              }
               className="w-full bg-[#81C64D] hover:bg-[#72b442] text-[#121926] font-semibold h-9"
             >
               {movendo ? (
-                <><Loader2 className="mr-2 w-4 h-4 animate-spin" /> {fecharVenda ? 'Confirmando venda…' : 'Movendo…'}</>
-              ) : fecharVenda ? 'Confirmar venda' : 'Mover'}
+                <>
+                  <Loader2 className="mr-2 w-4 h-4 animate-spin" />{' '}
+                  {fecharVenda ? 'Confirmando venda…' : 'Movendo…'}
+                </>
+              ) : fecharVenda ? (
+                'Confirmar venda'
+              ) : (
+                'Mover'
+              )}
             </Button>
             {movimentoIncerto?.id === id && movimentoIncerto && (
               <p role="status" className="text-xs text-amber-300">
