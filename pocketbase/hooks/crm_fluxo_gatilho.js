@@ -1,90 +1,26 @@
 /// <reference path="../pb_data/types.d.ts" />
 
-/**
- * GATILHO AUTOMÁTICO: VENDA → PRODUÇÃO/AGENDA (08/12/2026 · v2).
- *
- * PEDIDO DO DONO, completo:
- *  - instalação → OP de fabricação + OS de instalação (com feriados, fila de OP
- *    e regra de reserva do dia seguinte);
- *  - "Para negociações de serviço, ou seja apenas de OS, quando ela entra para
- *    venda realizada, precisa também criar a OS de serviço, seguindo suas
- *    informações e seu tipo (preventiva, corretiva, visita)."
- *
- * CAPACIDADE DA AGENDA, por técnico e por dia (dia = 2 meios-dias):
- *   instalação → toma o dia e RESERVA o seguinte
- *   preventiva → dia todo (1 por dia)
- *   corretiva  → meio dia (cabem 2 no mesmo dia)
- *   inspeção   → meio dia (visita é curta, mesma medida da corretiva)
- *
- * FERIADO: só `nacional` bloqueia. Facultativo (Carnaval, Corpus Christi) é dia
- * útil — a Perferro atende cliente que está aberto.
- *
- * POR QUE O GATILHO FICA NO BANCO
- * A tela move a negociação pela rota `/crm/negociacoes/{id}/mover`, e o
- * assistente comercial move por ferramenta. Regra só na tela deixaria o
- * assistente vender sem gerar nada.
- *
- * ARMADILHAS RESPEITADAS (todas já custaram caro neste projeto)
- *  - `order_number` NÃO é gerado pelo hook de regras quando a OS nasce dentro de
- *    outro hook (`onRecordCreateRequest` só roda em requisição HTTP) → número
- *    gerado aqui na mão.
- *  - nada de laço de espera: o motor é uma thread só.
- *  - `e.next()` sempre, inclusive no erro.
- *
- * ⚠ O QUE APRENDI EM 16/12/2026 (relato do dono: "a OS não foi criada
- * automaticamente" numa das duas vendas do Régis):
- *
- * O hook só gera OS quando `status = 'ganha'`. As duas negociações TÊM
- * `status = 'ganha'`, mas o campo `tipo_servico` estava VAZIO nas duas. Vazio cai
- * no ramo `ehServico = true`, então gerou OS — e de fato a do Mercado Tradição
- * (OS-2026-1206) nasceu na hora da venda.
- *
- * A do Vidroscape (que virou ganha em 15/12, antes deste hook existir) só ganhou
- * OS quando o registro foi salvo de novo em 16/12 — o gatilho é `AfterUpdate`,
- * então não há como gerar para uma venda antiga que nunca mais é tocada.
- *
- * LIÇÃO: venda antiga que não gerou OS precisa de UM save para destravar. Não
- * existe backfill automático, e inventar OS retroativa em massa geraria agenda
- * falsa.
- */
-onRecordAfterUpdateSuccess((e) => {
-  const gerar = (app) => {
-    const neg = app.findRecordById('crm_negociacoes', e.record.id)
-    if (neg.getString('status') !== 'ganha') return
-    if (!neg.getString('client_id')) return
+// Equipamentos, OP, agenda e fechamento local são gravados na mesma transação.
+// As integrações existentes com o Bling ainda rodam após a confirmação da venda.
+// fluxo_em preserva a idempotência e evita recriar OS que foram apagadas.
 
-    /**
-     * A OS APAGADA NÃO PODE VOLTAR (dono, 17/12/2026).
-     *
-     * RELATO: "tentei apagar uma OS duplicada no Rota, aparece a mensagem OS
-     * apagada mas ela continua listando".
-     *
-     * CAUSA MEDIDA NOS LOGS do servidor (17/12, 13:05:03):
-     *   13:05:03.905  — o servidor CRIA a OS zyu52jw963v4w1g (a gêmea)
-     *   13:05:03.984  — 79 ms depois, o DELETE da OS que o dono apagou
-     *
-     * A sequência não é coincidência: quando a OS é apagada, o PocketBase ESVAZIA
-     * o campo `os_id` desta negociação (a relação perde o alvo). Esse UPDATE na
-     * negociação dispara `onRecordAfterUpdateSuccess`, que recomeça o fluxo —
-     * encontra `status = 'ganha'`, encontra `os_id` VAZIO (acabou de ser
-     * esvaziado) e cria uma OS NOVA. O resultado engana: a OS apagada some de
-     * verdade, mas nasce outra idêntica na hora, e a lista continua mostrando
-     * exatamente a mesma coisa.
-     *
-     * POR QUE `fluxo_em` RESOLVE: é o carimbo que o próprio fluxo grava
-     * (`neg.set('fluxo_em', ...)`) sempre que gera OS ou OP com sucesso. Se ele
-     * já tem valor, a automação JÁ RODOU para esta venda — e rodar de novo só
-     * pode fazer mal. Sem isso, qualquer UPDATE futuro na negociação (trocar uma
-     * observação, mover etapa) recriaria a OS outra vez.
-     *
-     * O QUE NÃO SE PERDE: esta trava é só para o fluxo de GERAÇÃO. O que o
-     * vendedor faz na negociação (etapa, orçamento, tarefas) continua normal.
-     */
-    if (neg.getString('fluxo_em')) {
-      return
+onRecordUpdate((e) => {
+  const neg = e.record
+  const original = neg.original()
+  const etapaMudou = neg.getString('etapa_id') !== original.getString('etapa_id')
+  const etapaId = neg.getString('etapa_id')
+  const etapaGanha = etapaMudou && etapaId && e.app.findRecordById('crm_etapas', etapaId).getBool('eh_ganho')
+  if (etapaGanha) neg.set('status', 'ganha')
+  if (neg.getString('status') !== 'ganha' || original.getString('fluxo_em')) return e.next()
+  const decisao = JSON.parse(neg.getString('fechamento_local') || 'null')
+  if (original.getString('status') === 'ganha' && !decisao) return e.next()
+  const gerar = (app) => {
+    const persistida = app.findRecordById('crm_negociacoes', neg.id)
+    if (persistida.getString('updated') !== original.getString('updated')) {
+      throw new ApiError(409, 'A negociação mudou. Abra a confirmação de venda novamente.')
     }
 
-    // CRM inline: lerOrcamento, garantirOp
+    // CRM inline: lerOrcamento, garantirOp, validarVenda, prepararFechamento
     function lerOrcamento(app, negociacao) {
       const proposta = orcamentoAtual(app, negociacao)
       const bruto = proposta?.getString('itens')
@@ -92,12 +28,12 @@ onRecordAfterUpdateSuccess((e) => {
       return (Array.isArray(itens) ? itens : []).map((linha) => {
         const item = linha || {}
         const catalogo = catalogoDoItem(app, item)
+        const tipo = catalogo?.getString('type') || classificarPorTexto(item)
         return {
           catalogo: catalogo?.id || '',
-          nome: String(
-            item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome',
-          ),
-          tipo: catalogo?.getString('type') || classificarPorTexto(item),
+          nome: String(item.descricao || catalogo?.getString('name') || item.modelo || 'Item sem nome'),
+          tipo,
+          instalavel: tipo === 'product' && equipamentoInstalavel(catalogo, item),
           quantidade: Number(item.quantidade),
         }
       })
@@ -138,12 +74,10 @@ onRecordAfterUpdateSuccess((e) => {
         .replace(/[\u0300-\u036f]/g, '')
         .trim()
 
-      if (
-        /mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)
-      ) {
+      if (/mao de obra|servico|visita|instalacao|manutencao|laudo|pmoc|relocacao|limpeza/.test(texto)) {
         return 'service'
       }
-      if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack/.test(texto)) {
+      if (/^cp\s*-?\s*\d|cp1500|exaustor|^ex\s*-?\s*\d|climatizador|rack|\bequipamentos?\b/.test(texto)) {
         return 'product'
       }
       if (
@@ -154,6 +88,23 @@ onRecordAfterUpdateSuccess((e) => {
         return 'part'
       }
       return ''
+    }
+
+    function equipamentoInstalavel(catalogo, item) {
+      const nome = catalogo?.getString('name') || item.descricao || item.modelo || ''
+      const modelo = catalogo?.getString('model') || item.modelo || ''
+      const codigo = catalogo?.getString('code') || item.produto_codigo || item.codigo || ''
+      const normalizar = (valor) => String(valor).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+      const componente = /\b(?:filtro|motor|peca|kit|refil|placa|bomba|suporte|tampa|correia|acessorio|componente)\b/
+      const nomeNormalizado = normalizar(nome)
+      const descreveEquipamentoCompleto = /^(?:climatizador|exaustor|equipamento)\b/.test(nomeNormalizado)
+      if (componente.test(normalizar(codigo)) || (componente.test(nomeNormalizado) && !descreveEquipamentoCompleto)) {
+        return false
+      }
+      const identificaModelo = (valor) => /(?:^|\b)(?:cp|ex)\s*-?\s*\d/i.test(String(valor))
+      if (identificaModelo(codigo) || identificaModelo(modelo)) return true
+      return classificarPorTexto({ descricao: nome }) === 'product' ||
+        classificarPorTexto({ descricao: modelo }) === 'product'
     }
 
     function garantirOp(app, negociacao, itens, datas) {
@@ -218,23 +169,213 @@ onRecordAfterUpdateSuccess((e) => {
       app.save(ordem)
       return ordem
     }
+
+    function validarVenda(app, negociacao) {
+      if (!negociacao.getString('empresa_id')) {
+        throw new BadRequestError('Defina a empresa da negociação antes de concluir a venda.')
+      }
+      const [cliente] = app.findRecordsByFilter('clients', 'id = {:id}', '', 1, 0, {
+        id: negociacao.getString('client_id'),
+      })
+      if (!cliente || !documentoValido(cliente.getString('document'))) {
+        throw new BadRequestError(
+          'Preencha um CPF ou CNPJ válido no cadastro do cliente antes de concluir a venda.',
+        )
+      }
+
+      const itens = lerOrcamento(app, negociacao)
+      if (!itens.length)
+        throw new BadRequestError('Inclua os itens no orçamento antes de concluir a venda.')
+      const demanda = new Map()
+      for (const item of itens) {
+        if (!['part', 'product', 'service'].includes(item.tipo)) {
+          throw new BadRequestError(
+            'Vincule o item “' +
+              item.nome +
+              '” ao catálogo para identificar se é produto, peça ou serviço.',
+          )
+        }
+        if (!(item.quantidade > 0) || !Number.isFinite(item.quantidade)) {
+          throw new BadRequestError(
+            'Informe uma quantidade válida no orçamento para “' + item.nome + '”.',
+          )
+        }
+        if (item.tipo === 'service' || item.instalavel) continue
+        if (!item.catalogo) {
+          throw new BadRequestError(
+            'Vincule o item “' + item.nome + '” ao catálogo para conferir o estoque.',
+          )
+        }
+        const atual = demanda.get(item.catalogo)
+        if (atual) atual.quantidade += item.quantidade
+        else demanda.set(item.catalogo, { ...item })
+      }
+
+      const faltas = []
+      for (const [id, item] of demanda) {
+        const estoque = app.findRecordsByFilter(
+          'stock_items',
+          'catalog_item_id = {:id} && stock_type = "team"',
+          '',
+          0,
+          0,
+          { id },
+        )
+        const saldo = estoque.reduce(
+          (total, registro) => total + Number(registro.get('quantity') || 0),
+          0,
+        )
+        if (saldo + 1e-9 < item.quantidade) {
+          faltas.push(item.nome + ' (necessário ' + item.quantidade + ', disponível ' + saldo + ')')
+        }
+      }
+      if (faltas.length)
+        throw new BadRequestError('Estoque geral insuficiente: ' + faltas.join('; ') + '.')
+    }
+
+    function documentoValido(valor) {
+      const documento = String(valor || '').replace(/\D/g, '')
+      if (![11, 14].includes(documento.length) || /^(\d)\1+$/.test(documento)) return false
+
+      function digito(base, pesos) {
+        const resto = pesos.reduce((soma, peso, i) => soma + Number(base[i]) * peso, 0) % 11
+        return resto < 2 ? 0 : 11 - resto
+      }
+
+      const cpf = documento.length === 11
+      const base = documento.slice(0, -2)
+      const pesos = cpf ? [10, 9, 8, 7, 6, 5, 4, 3, 2] : [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]
+      const primeiro = digito(base, pesos)
+      const segundo = digito(base + primeiro, [cpf ? 11 : 6, ...pesos])
+      return documento === base + primeiro + segundo
+    }
+
+    function prepararFechamento(app, negociacao, itens, decisao) {
+      const contexto = contextoFechamento(app, negociacao, itens)
+      const { produtos, tem_servico, equipamentos } = contexto
+      const opcoes = decisao || {}
+      if (opcoes.referencia_orcamento !== undefined && opcoes.referencia_orcamento !== contexto.referencia_orcamento) {
+        throw new BadRequestError('O orçamento mudou. Abra a confirmação de venda novamente.')
+      }
+      if (produtos.length && typeof opcoes.criar_equipamentos !== 'boolean') {
+        throw new BadRequestError('Informe se os equipamentos vendidos devem ser cadastrados e instalados.')
+      }
+      const criar = produtos.length > 0 && opcoes.criar_equipamentos === true
+      const usarNovos = opcoes.usar_equipamentos_da_venda === true
+      const ids = opcoes.equipamentos_ids ?? []
+      const novo = opcoes.novo_equipamento
+      if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string') ||
+          ids.length !== new Set(ids).size || ids.length > 99) {
+        throw new BadRequestError('Selecione até 99 equipamentos distintos.')
+      }
+      const disponiveis = new Set(equipamentos.map((equipamento) => equipamento.id))
+      if (ids.some((id) => !disponiveis.has(id))) {
+        throw new BadRequestError('Os equipamentos selecionados devem pertencer ao cliente da negociação.')
+      }
+      if (tem_servico) {
+        if (usarNovos && (!criar || novo || ids.length)) {
+          throw new BadRequestError('Para usar os equipamentos da venda, confirme o cadastro e escolha somente essa opção.')
+        }
+        if (!usarNovos && (equipamentos.length ? !ids.length || novo : !novo || ids.length)) {
+          throw new BadRequestError(equipamentos.length
+            ? 'Selecione os equipamentos do cliente que vão receber o serviço.'
+            : 'Cadastre um equipamento para executar o serviço.')
+        }
+      } else if (usarNovos || novo || ids.length) {
+        throw new BadRequestError('Só selecione equipamentos para um serviço no orçamento.')
+      }
+      if (criar && (produtos.some((item) => !Number.isInteger(item.quantidade)) ||
+          produtos.reduce((total, item) => total + item.quantidade, 0) > 99)) {
+        throw new BadRequestError('Informe quantidades inteiras para cadastrar até 99 equipamentos nesta venda.')
+      }
+      const cadastro = {}
+      if (novo) {
+        for (const chave of ['nome', 'tipo', 'marca', 'modelo', 'serie', 'local']) {
+          if (novo[chave] !== undefined && typeof novo[chave] !== 'string') {
+            throw new BadRequestError('Informe dados válidos para o novo equipamento.')
+          }
+          cadastro[chave] = String(novo[chave] || '').trim()
+          if (cadastro[chave].length > 250) throw new BadRequestError('Limite de 250 caracteres por campo do equipamento.')
+        }
+        if (!cadastro.nome) throw new BadRequestError('Informe o nome do novo equipamento.')
+      }
+      function criarEquipamento(dados, ordem) {
+        const reg = new Record(app.findCollectionByNameOrId('equipments'))
+        reg.set('code', 'VENDA-' + negociacao.id + '-' + ordem)
+        reg.set('client_id', negociacao.getString('client_id'))
+        const empresa = negociacao.getString('empresa_id')
+        if (reg.collection().fields.getByName('empresa_id')) reg.set('empresa_id', empresa)
+        reg.set('name', dados.nome)
+        reg.set('type', dados.tipo || '')
+        reg.set('brand', dados.marca || '')
+        reg.set('model', dados.modelo || '')
+        reg.set('serial_number', dados.serie || '')
+        reg.set('location_area', dados.local || '')
+        app.save(reg)
+        return reg.id
+      }
+      const novos = []
+      if (criar) {
+        for (const item of produtos) {
+          for (let unidade = 0; unidade < item.quantidade; unidade++) {
+            novos.push(criarEquipamento({ nome: item.nome, modelo: item.nome }, novos.length + 1))
+          }
+        }
+      }
+      const servico = usarNovos ? novos : novo ? [criarEquipamento(cadastro, 'S')] : ids
+      const existentes = new Set(contexto.selecionados)
+      for (const id of new Set([...novos, ...servico])) {
+        if (existentes.has(id)) continue
+        const vinculo = new Record(app.findCollectionByNameOrId('crm_negociacao_equipamentos'))
+        vinculo.set('negociacao_id', negociacao.id)
+        vinculo.set('equipment_id', id)
+        vinculo.set('quantidade', 1)
+        app.save(vinculo)
+      }
+      return { novos, servico }
+    }
+
+    function contextoFechamento(app, negociacao, itens) {
+      const proposta = orcamentoAtual(app, negociacao)
+      const equipamentoId = (vinculo) => vinculo.getString('equipment_id')
+      const cliente = negociacao.getString('client_id')
+      const equipamentos = cliente ? app.findRecordsByFilter('equipments', 'client_id = {:id}', 'name,id', 0, 0, { id: cliente })
+        .map((reg) => ({ id: reg.id, nome: reg.getString('name'), codigo: reg.getString('code') })) : []
+      const disponiveis = new Set(equipamentos.map((equipamento) => equipamento.id))
+      const selecionados = app.findRecordsByFilter('crm_negociacao_equipamentos', 'negociacao_id = {:id}', '', 0, 0, { id: negociacao.id })
+        .map(equipamentoId).filter((id) => disponiveis.has(id))
+      return {
+        referencia_orcamento: proposta ? $security.sha256(JSON.stringify([
+          proposta.id,
+          proposta.getString('versao'),
+          proposta.getString('updated') || proposta.getString('criado_em'),
+          proposta.getString('itens'),
+        ])) : '',
+        produtos: itens.flatMap((item, indice) => item.instalavel ? [{ indice, nome: item.nome, quantidade: item.quantidade }] : []),
+        tem_servico: itens.some((item) => item.tipo === 'service'),
+        equipamentos,
+        selecionados: [...new Set(selecionados)],
+      }
+    }
     // Fim CRM inline
-    const itens = lerOrcamento(app, neg).filter((item) => item.quantidade > 0)
+    validarVenda(app, neg)
+    const itens = lerOrcamento(app, neg)
+    const { novos, servico } = prepararFechamento(app, neg, itens, decisao)
     const mercadorias = itens.filter((item) => item.tipo === 'part' || item.tipo === 'product')
     const ehServico = itens.some((item) => item.tipo === 'service')
     const tipoCru = neg.getString('tipo_servico').toLowerCase()
     const ehInstalacao = ehServico && (tipoCru === 'instalacao' || tipoCru === 'instalação')
-    const instalacaoComOp = ehInstalacao && mercadorias.length > 0
-    const osExistente = neg.getString('os_id') || neg.getString('os_instalacao_id')
+    const instalacaoComOp = novos.length > 0 || (ehInstalacao && mercadorias.length > 0)
+    const servicoSeparado = ehServico && (!instalacaoComOp ||
+      (novos.length > 0 && (!ehInstalacao || servico.length !== novos.length || servico.some((id) => !novos.includes(id)))))
     if (!ehServico && !mercadorias.length) return
 
-    if (mercadorias.length && (!instalacaoComOp || osExistente)) {
+    if (mercadorias.length && !instalacaoComOp) {
       const ordem = garantirOp(app, neg, mercadorias)
       neg.set('producao_ordem_id', ordem.id)
     }
-    if (!ehServico || osExistente) {
+    if (!ehServico && !instalacaoComOp) {
       neg.set('fluxo_em', new Date().toISOString())
-      app.save(neg)
       return
     }
 
@@ -292,7 +433,7 @@ onRecordAfterUpdateSuccess((e) => {
     const hojeIso = isoDe(Date.now())
 
     // ---------- tipo ----------
-    const tipoFila = ehInstalacao
+    let tipoFila = ehInstalacao
       ? 'instalacao'
       : tipoCru === 'preventiva'
         ? 'preventiva'
@@ -431,22 +572,24 @@ onRecordAfterUpdateSuccess((e) => {
     const modelo = itens[0]?.nome || ''
     const descricaoNeg = neg.getString('titulo')
 
-    // ---------- equipamentos ----------
-    const equipamentos = []
-    try {
-      const regs = app.findRecordsByFilter(
-        'crm_negociacao_equipamentos',
-        'negociacao_id = {:n}',
-        '',
-        50,
-        0,
-        { n: neg.id },
-      )
-      for (let i = 0; i < regs.length; i++) {
-        const eq = regs[i].getString('equipment_id')
-        if (eq) equipamentos.push(eq)
+    function conferirOsVinculada(id, equipamentos) {
+      if (!id) return null
+      const os = app.findRecordById('service_orders', id)
+      if (os.getString('client_id') !== neg.getString('client_id') ||
+          os.getString('empresa_id') !== neg.getString('empresa_id')) {
+        throw new BadRequestError('A OS vinculada não pertence ao cliente e à empresa desta negociação.')
       }
-    } catch (_) {}
+      const atuais = os.getStringSlice('equipment_ids')
+      if (atuais.length === equipamentos.length && atuais.every((item) => equipamentos.includes(item))) return os
+      const temRelatorio = app.findRecordsByFilter('service_reports', 'service_order_id = {:id}', '', 1, 0, { id }).length
+      if (temRelatorio || !['open', 'delayed'].includes(os.getString('status'))) {
+        throw new BadRequestError('A OS vinculada já tem execução. Confira os equipamentos no atendimento antes de fechar.')
+      }
+      os.set('equipment_id', equipamentos[0])
+      os.set('equipment_ids', equipamentos)
+      app.save(os)
+      return os
+    }
 
     // gerador de número da OS (ver comentário do topo)
     const novoNumeroOs = function () {
@@ -487,17 +630,15 @@ onRecordAfterUpdateSuccess((e) => {
         fim: fimFabrica,
       })
 
-      let os = null
-      const osIdInst = neg.getString('os_instalacao_id')
-      if (osIdInst) {
-        try {
-          os = app.findRecordById('service_orders', osIdInst)
-        } catch (_) {}
-      }
+      const equipamentos = novos.length ? novos : servico
+      let os = conferirOsVinculada(neg.getString('os_instalacao_id'), equipamentos)
       let dataInstalacao = ''
       let diaReserva = ''
       if (!os) {
+        const filaServico = tipoFila
+        tipoFila = 'instalacao'
         const escolhido = acharDia(proximoUtil(fimFabrica))
+        tipoFila = filaServico
         dataInstalacao = escolhido.data
         diaReserva = escolhido.diaReserva
 
@@ -529,10 +670,13 @@ onRecordAfterUpdateSuccess((e) => {
         // Técnico padrão também na instalação (dono, 16/12/2026): sem isso a
         // instalação nasce sem responsável e não aparece na agenda de ninguém.
         if (tecnicoPadrao) os.set('technician_id', tecnicoPadrao)
-        if (equipamentos.length) os.set('equipment_ids', equipamentos)
+        os.set('equipment_id', equipamentos[0])
+        os.set('equipment_ids', equipamentos)
         os.set('aguarda_producao', true)
         app.save(os)
 
+      }
+      if (ordem.getString('os_id') !== os.id) {
         ordem.set('os_id', os.id)
         app.save(ordem)
       }
@@ -540,7 +684,6 @@ onRecordAfterUpdateSuccess((e) => {
       neg.set('producao_ordem_id', ordem.id)
       if (os) neg.set('os_instalacao_id', os.id)
       neg.set('fluxo_em', new Date().toISOString())
-      app.save(neg)
 
       try {
         const colI = app.findCollectionByNameOrId('crm_interacoes')
@@ -578,13 +721,18 @@ onRecordAfterUpdateSuccess((e) => {
           'op',
           ordem.getString('numero'),
         )
-      return
     }
 
     // =====================================================================
     // SERVIÇO (só OS)
     // =====================================================================
-    if (ehServico) {
+    if (servicoSeparado) {
+      const vinculo = ehInstalacao && !instalacaoComOp ? 'os_instalacao_id' : 'os_id'
+      const existente = conferirOsVinculada(neg.getString(vinculo), servico)
+      if (existente) {
+        neg.set('fluxo_em', new Date().toISOString())
+        return
+      }
       const escolhido = acharDia(hojeIso)
       const colOs = app.findCollectionByNameOrId('service_orders')
       const os = new Record(colOs)
@@ -657,12 +805,12 @@ onRecordAfterUpdateSuccess((e) => {
       // Sem empresa a OS some das listas filtradas — medido em 18/12.
       const empresaOsServico = neg.getString('empresa_id')
       if (empresaOsServico) os.set('empresa_id', empresaOsServico)
-      if (equipamentos.length) os.set('equipment_ids', equipamentos)
+      os.set('equipment_id', servico[0])
+      os.set('equipment_ids', servico)
       app.save(os)
 
-      neg.set(ehInstalacao ? 'os_instalacao_id' : 'os_id', os.id)
+      neg.set(vinculo, os.id)
       neg.set('fluxo_em', new Date().toISOString())
-      app.save(neg)
 
       try {
         const colI = app.findCollectionByNameOrId('crm_interacoes')
@@ -698,14 +846,51 @@ onRecordAfterUpdateSuccess((e) => {
         )
     }
   }
-  try {
-    if (e.record.getString('status') === 'ganha' && !e.record.getString('fluxo_em')) {
-      e.app.runInTransaction(gerar)
+  const app = e.app
+  return app.runInTransaction((tx) => {
+    gerar(tx)
+    e.app = tx
+    try {
+      return e.next()
+    } finally {
+      e.app = app
     }
-  } catch (err) {
-    // Registra, mas NUNCA impede a mudança de etapa que o vendedor já fez.
-    e.app.logger().error('fluxo: falha ao gerar OP/OS da venda', 'erro', String(err))
-  } finally {
-    e.next()
+  })
+}, 'crm_negociacoes')
+
+// A decisão via JSON é aceita somente na rota autenticada de fechamento.
+onRecordUpdateRequest((e) => {
+  const original = e.record.original()
+  e.record.set('fechamento_local', '')
+  e.record.set('fluxo_em', original.getString('fluxo_em'))
+  if (original.getString('status') !== 'ganha' && !e.hasSuperuserAuth()) {
+    const etapa = e.record.getString('etapa_id')
+    const etapaGanha = etapa && etapa !== original.getString('etapa_id') &&
+      e.app.findRecordById('crm_etapas', etapa).getBool('eh_ganho')
+    if (etapaGanha || e.record.getString('status') === 'ganha') {
+      // CRM inline: podeFecharCrm
+      function podeFecharCrm(auth, negociacao) {
+        if (auth.getString('role') === 'admin') return true
+        const empresas = auth.getStringSlice('empresas')
+        const permissoes = JSON.parse(auth.getString('permissions') || 'null')
+        return (!empresas.length || empresas.includes(negociacao.getString('empresa_id'))) &&
+          (negociacao.getString('responsavel_id') === auth.id || permissoes?.crm?.edit === true)
+      }
+      // Fim CRM inline
+      if (!e.auth || !podeFecharCrm(e.auth, original) || !podeFecharCrm(e.auth, e.record)) {
+        throw new ForbiddenError('Sem permissão para fechar esta negociação.')
+      }
+    }
   }
+  return e.next()
+}, 'crm_negociacoes')
+
+onRecordCreateRequest((e) => {
+  e.record.set('fluxo_em', '')
+  const etapa = e.record.getString('etapa_id')
+  if (e.record.getString('status') === 'ganha' ||
+      (etapa && e.app.findRecordById('crm_etapas', etapa).getBool('eh_ganho'))) {
+    throw new BadRequestError('Crie a negociação em uma etapa aberta e use o fechamento da venda.')
+  }
+  return e.next()
 }, 'crm_negociacoes')

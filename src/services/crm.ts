@@ -2,6 +2,22 @@ import pb from '@/lib/pocketbase/client'
 import { empresaAtivaIdSincrono } from '@/lib/empresaAtiva'
 import { comPrazo, PRAZO_GRAVACAO } from '@/lib/prazoRequisicao'
 
+export interface FechamentoVenda {
+  referencia_orcamento?: string
+  criar_equipamentos?: boolean
+  equipamentos_ids?: string[]
+  novo_equipamento?: { nome: string; tipo?: string; marca?: string; modelo?: string; serie?: string; local?: string }
+  usar_equipamentos_da_venda?: boolean
+}
+
+export interface DadosFechamentoVenda {
+  referencia_orcamento: string
+  produtos: Array<{ indice: number; nome: string; quantidade: number }>
+  tem_servico: boolean
+  equipamentos: Array<{ id: string; nome: string; codigo: string }>
+  selecionados: string[]
+}
+
 /**
  * Serviço do módulo comercial (CRM).
  *
@@ -749,11 +765,22 @@ export const crmService = {
     }
   },
 
+  async dadosFechamento(id: string): Promise<DadosFechamentoVenda> {
+    const { ok, corpo } = await consultarCrm(`negociacoes/${encodeURIComponent(id)}/fechamento`, 15_000)
+    if (!ok) throw new Error(corpo.error || corpo.message || 'Não foi possível preparar a venda.')
+    if (!Array.isArray(corpo.produtos) || !Array.isArray(corpo.equipamentos) ||
+        !Array.isArray(corpo.selecionados) || typeof corpo.tem_servico !== 'boolean' ||
+        typeof corpo.referencia_orcamento !== 'string') {
+      throw new Error('A resposta de fechamento da venda está incompleta.')
+    }
+    return corpo as DadosFechamentoVenda
+  },
+
   /** Move de etapa. O histórico é registrado pelo servidor. */
   async moverNegociacao(
     id: string,
     etapaId: string,
-    extra?: { motivo_perda_id?: string; motivo_perda_texto?: string },
+    extra?: { motivo_perda_id?: string; motivo_perda_texto?: string; fechamento?: FechamentoVenda },
   ): Promise<{ ok: boolean; erro?: string; exigeMotivo?: boolean; incerto?: boolean }> {
     try {
       const { ok, corpo } = await gravarCrm(`negociacoes/${id}/mover`, {

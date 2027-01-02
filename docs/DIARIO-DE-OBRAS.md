@@ -203,3 +203,11 @@ Apaguei **nada**, porque a limpeza exige `role='admin'` e eu não tenho a senha 
 - A migration 0134 permite saldo zero. A migration 0138 guarda em campo interno quais quantidades foram efetivamente baixadas. A edição, o cancelamento pelo app atualizado e a exclusão explícita do relatório só devolvem quantidades com baixa registrada. Registros anteriores sem evidência de baixa exigem conferência para ajuste de saldo.
 - O download guarda uma cópia do estoque do veículo para selecionar peças sem sinal. O saldo atual é conferido no envio. Se não houver quantidade suficiente, o servidor preserva o saldo, a OS e o relatório anteriores, e o aparelho mantém a pendência.
 - A bancada isolada testou o técnico padrão online e offline, o bloqueio da edição direta de estoque, saldo zero, resposta perdida, duas abas e envio após reposição. Os cenários estão em `tests/e2e/os-offline.mjs` e `tests/e2e/estoque-os.mjs`. Nenhuma publicação realizada.
+
+## Equipamentos no fechamento da venda
+
+- O funil e o detalhe pedem confirmação para cadastrar os equipamentos vendidos e abrir sua OS de instalação. O vendedor pode recusar essa parte e concluir a venda com OP e pedido.
+- Os serviços exigem a seleção de equipamentos do próprio cliente ou o cadastro de um quando o cliente ainda não tem nenhum. Em orçamento misto, também é possível usar os equipamentos vendidos para o serviço.
+- A decisão usa a versão do orçamento exibida ao vendedor. A venda, os equipamentos e as ordens locais são salvos juntos. O pedido em aberto segue a conta e a unidade fiscal do Bling da empresa da negociação.
+- A opção de instalação usa os modelos e termos de equipamento reconhecidos no catálogo. Produtos genéricos entram no fechamento com OP, pedido e validação do estoque geral.
+- A bancada isolada de `tests/e2e/fechamento-venda.mjs` verificou os pedidos na Perferro, GF PR e GF MT com o Bling simulado. Para repetir, execute `node scripts/qa-fechamento.mjs` com `ROTA_QA_POCKETBASE_BIN` apontando para o PocketBase local e Playwright instalado. `ROTA_QA_PLAYWRIGHT` aceita o caminho do Playwright da bancada quando ele está fora das dependências do projeto. Nenhuma publicação realizada.

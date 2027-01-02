@@ -34,7 +34,8 @@ function bancada({ linhas = itens, saldo = 4, documento = '529.982.247-25' } = {
       if (colecao === 'catalog_items') {
         return [registro({
           id: parametros.id,
-          type: { bomba: 'part', 'mao-de-obra': 'service', climatizador: 'product' }[parametros.id],
+          type: { bomba: 'part', 'mao-de-obra': 'service', climatizador: 'product', insumo: 'product', filtro: 'product' }[parametros.id],
+          ...(parametros.id === 'filtro' ? { name: 'Filtro para climatizador', code: 'CP1500-FILTRO' } : {}),
         })]
       }
       if (colecao === 'stock_items') {
@@ -62,6 +63,21 @@ test('serviço e equipamento são classificados pelo catálogo e não consultam 
   validarVenda(app, negociacao)
   assert.equal(lerOrcamento(app, negociacao).map(({ tipo }) => tipo).join(','), 'service,product')
   assert.deepEqual(estoqueConsultado, [])
+})
+
+test('produto genérico exige saldo geral e não é identificado como equipamento', () => {
+  const linhas = [{ catalog_item_id: 'insumo', descricao: 'Galão de limpeza', quantidade: 3 }]
+  const { app, estoqueConsultado } = bancada({ linhas, saldo: 1 })
+  assert.throws(() => validarVenda(app, negociacao), /Galão de limpeza \(necessário 3, disponível 1\)/)
+  assert.deepEqual(estoqueConsultado, ['insumo'])
+})
+
+test('código que menciona o modelo do climatizador não transforma um filtro em equipamento', () => {
+  const linhas = [{ catalog_item_id: 'filtro', descricao: 'Filtro para climatizador', quantidade: 2 }]
+  const { app, estoqueConsultado } = bancada({ linhas, saldo: 0 })
+  assert.equal(lerOrcamento(app, negociacao)[0].instalavel, false)
+  assert.throws(() => validarVenda(app, negociacao), /Filtro para climatizador \(necessário 2, disponível 0\)/)
+  assert.deepEqual(estoqueConsultado, ['filtro'])
 })
 
 test('documento ausente ou inválido impede o fechamento', () => {
